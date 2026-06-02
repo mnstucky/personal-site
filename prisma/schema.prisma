@@ -1,0 +1,108 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SkillLevel {
+  TRAINED
+  SPECIALIZED
+}
+
+enum StatType {
+  MIGHT
+  SPEED
+  INTELLECT
+}
+
+enum DamageTrack {
+  HALE
+  IMPAIRED
+  DEBILITATED
+  DEAD
+}
+
+model Character {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  name       String
+  descriptor String
+  type       String
+  focus      String
+
+  tier   Int @default(1)
+  effort Int @default(1)
+  xp     Int @default(0)
+
+  mightPool Int
+  mightEdge Int @default(0)
+  mightMax  Int
+
+  speedPool Int
+  speedEdge Int @default(0)
+  speedMax  Int
+
+  intellectPool Int
+  intellectEdge Int @default(0)
+  intellectMax  Int
+
+  recoveryRollsUsed Int         @default(0)
+  damageTrack       DamageTrack @default(HALE)
+  armor             Int         @default(0)
+
+  skills    Skill[]
+  abilities Ability[]
+  cyphers   Cypher[]
+  artifacts Artifact[]
+  inventory Item[]
+}
+
+model Skill {
+  id          Int        @id @default(autoincrement())
+  name        String
+  level       SkillLevel
+  characterId Int
+  character   Character  @relation(fields: [characterId], references: [id], onDelete: Cascade)
+}
+
+model Ability {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  cost        Int       @default(0)
+  statType    StatType?
+  characterId Int
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+}
+
+model Cypher {
+  id          Int       @id @default(autoincrement())
+  name        String
+  level       Int?
+  effect      String?
+  characterId Int
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+}
+
+model Artifact {
+  id          Int       @id @default(autoincrement())
+  name        String
+  level       Int?
+  effect      String?
+  depletion   String?
+  characterId Int
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+}
+
+model Item {
+  id          Int       @id @default(autoincrement())
+  name        String
+  description String?
+  characterId Int
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+}
