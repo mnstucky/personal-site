@@ -16,6 +16,7 @@ import {
   getArmorModifiers,
   getEffortCost,
   makeId,
+  removeWound,
   rollD20,
 } from '../../lib/cypherRules';
 
@@ -247,6 +248,19 @@ export function DiceRollerModal({
       };
     }
 
+    if (
+      outcome.succeeded &&
+      !lastRoll?.succeeded &&
+      preset?.kind === 'treatment' &&
+      preset.treatmentSeverity &&
+      updatedChar.wounds[preset.treatmentSeverity].current > 0
+    ) {
+      updatedChar = {
+        ...updatedChar,
+        wounds: removeWound(updatedChar.wounds, preset.treatmentSeverity),
+      };
+    }
+
     if (updatedChar !== character) {
       onUpdateCharacter(updatedChar);
     }
@@ -353,12 +367,12 @@ export function DiceRollerModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
+        className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
-          <div>
+        <div className="flex items-start justify-between gap-3 px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
                 {isAttack ? 'Attack Roll' : preset.kind}
@@ -373,7 +387,7 @@ export function DiceRollerModal({
           </div>
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-white text-xl leading-none px-1"
+            className="text-zinc-400 hover:text-white text-xl leading-none px-1 shrink-0"
             aria-label="Close dice roller"
           >
             &times;
@@ -416,19 +430,28 @@ export function DiceRollerModal({
           {/* Stat & Attack Mode */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Stat</p>
+              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
+                {preset.kind === 'treatment' ? 'Stat (Locked to Intellect)' : 'Stat'}
+              </p>
               <div className="grid grid-cols-3 gap-1.5">
                 {(['might', 'speed', 'intellect'] as StatName[]).map((s) => {
                   const meta = STAT_META[s];
                   const active = stat === s;
+                  const statLocked = preset.kind === 'treatment' && !active;
                   return (
                     <button
                       key={s}
-                      onClick={() => setStat(s)}
+                      onClick={() => {
+                        if (preset.kind === 'treatment') return;
+                        setStat(s);
+                      }}
+                      disabled={statLocked}
                       className={`px-2 py-1.5 rounded-lg border text-xs font-bold transition-all ${
                         active
                           ? `${meta.bg} ${meta.ring} ${meta.color}`
-                          : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                          : statLocked
+                            ? 'bg-zinc-950/40 border-zinc-800/60 text-zinc-600 opacity-50 cursor-not-allowed'
+                            : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                       }`}
                     >
                       <div>{meta.label}</div>
@@ -443,24 +466,23 @@ export function DiceRollerModal({
 
             <div>
               <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
-                {hideTarget ? 'Difficulty (Target Hidden by GM)' : 'Base Difficulty (0–10)'}
+                {hideTarget
+                  ? 'Difficulty (Target Hidden by GM)'
+                  : gmTask
+                    ? 'Difficulty (Set by GM)'
+                    : 'Difficulty (Fixed)'}
               </p>
               {hideTarget ? (
                 <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-amber-700/40 text-xs text-amber-200">
                   {buildDiegeticDifficultyCue(baseDifficulty)}
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    value={baseDifficulty}
-                    onChange={(e) => setBaseDifficulty(parseInt(e.target.value, 10))}
-                    className="flex-1 accent-violet-500"
-                  />
-                  <span className="w-16 text-center px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-sm font-bold text-violet-300">
-                    {baseDifficulty} <span className="text-[10px] text-zinc-500">({baseDifficulty * 3})</span>
+                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80">
+                  <span className="text-sm font-bold text-violet-300">
+                    {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
+                  </span>
+                  <span className="text-[10px] text-zinc-500 font-normal">
+                    (Diff {baseDifficulty})
                   </span>
                 </div>
               )}
@@ -532,7 +554,7 @@ export function DiceRollerModal({
 
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
-                Effort (Ease) · Cap {character.maxEffort}
+                Effort
               </label>
               <div className="flex items-center gap-1">
                 <button
@@ -723,7 +745,7 @@ export function DiceRollerModal({
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950 border border-violet-500/40">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Final Diff → TN
+                Final Target Number
               </div>
               {hideTarget ? (
                 <div className="text-sm font-bold text-amber-300 py-1">
@@ -731,14 +753,16 @@ export function DiceRollerModal({
                 </div>
               ) : (
                 <div className="text-xl font-bold text-violet-300">
-                  {calc.finalDifficulty}{' '}
-                  <span className="text-sm text-zinc-400">
-                    {calc.autoSuccess
-                      ? '(Auto)'
-                      : calc.impossible
-                        ? '(TN ' + calc.targetNumber + ' — Imp.)'
-                        : `(TN ${calc.targetNumber})`}
-                  </span>
+                  {calc.autoSuccess ? (
+                    'Auto'
+                  ) : calc.impossible ? (
+                    <>
+                      {calc.targetNumber}{' '}
+                      <span className="text-sm text-zinc-400">(Imp.)</span>
+                    </>
+                  ) : (
+                    calc.targetNumber
+                  )}
                 </div>
               )}
             </div>
@@ -808,23 +832,30 @@ export function DiceRollerModal({
             </div>
           </div>
 
-          {/* Roll Result Banner */}
-          {lastRoll && (
+        </div>
+
+        {/* Roll Result Overlay */}
+        {lastRoll && (
+          <div
+            className="absolute inset-0 z-10 flex items-center justify-center bg-zinc-950/85 backdrop-blur-sm p-6 rounded-xl"
+            onClick={onClose}
+          >
             <div
-              className={`p-4 rounded-xl border transition-all ${
+              className={`w-full max-w-md p-5 rounded-xl border shadow-2xl transition-all ${
                 lastRoll.d20 === 1
-                  ? 'bg-red-950/50 border-red-700'
+                  ? 'bg-red-950/90 border-red-700'
                   : lastRoll.d20 === 20
-                    ? 'bg-amber-950/40 border-amber-500'
+                    ? 'bg-amber-950/90 border-amber-500'
                     : lastRoll.succeeded
-                      ? 'bg-emerald-950/40 border-emerald-600'
-                      : 'bg-zinc-950 border-red-800/70'
+                      ? 'bg-emerald-950/90 border-emerald-600'
+                      : 'bg-zinc-950 border-red-800/80'
               }`}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center text-2xl font-extrabold ${
+                    className={`w-14 h-14 shrink-0 rounded-xl border-2 flex items-center justify-center text-2xl font-extrabold ${
                       lastRoll.d20 === 1
                         ? 'border-red-500 bg-red-900/30 text-red-300'
                         : lastRoll.d20 === 20
@@ -890,23 +921,24 @@ export function DiceRollerModal({
                     )}
                   </div>
                 </div>
+              </div>
 
-                {/* XP Reroll */}
-                <button
-                  onClick={() => executeRoll(true)}
-                  disabled={character.advancement.xpCurrent < 1}
-                  className="px-3 py-1.5 rounded-lg border border-violet-500/50 bg-violet-500/10 text-violet-200 text-xs font-bold hover:bg-violet-500/20 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                  title="Spend 1 XP to reroll and keep the new result"
-                >
-                  Reroll (1 XP)
-                  <div className="text-[9px] font-normal text-zinc-400">
-                    XP: {character.advancement.xpCurrent}
-                  </div>
-                </button>
+              <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
+                <span className="text-[11px] text-zinc-500">Click outside to close</span>
+                {!lastRoll.succeeded && (
+                  <button
+                    onClick={() => executeRoll(true)}
+                    disabled={character.advancement.xpCurrent < 1}
+                    className="px-3 py-1.5 rounded-lg border border-violet-500/50 bg-violet-500/10 text-violet-200 text-xs font-bold hover:bg-violet-500/20 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="Spend 1 XP to reroll and keep the new result"
+                  >
+                    Reroll (1 XP · {character.advancement.xpCurrent} left)
+                  </button>
+                )}
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

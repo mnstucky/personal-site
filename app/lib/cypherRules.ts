@@ -403,21 +403,51 @@ export function applyPoolDamageOverflow(
   };
 }
 
+export const RALLY_SPECS: Partial<
+  Record<WoundSeverity, { mightCost: number; time: string; note: string }>
+> = {
+  minor: {
+    mightCost: 2,
+    time: 'One action',
+    note: 'Spend 2 Might (Edge does not apply)',
+  },
+  moderate: {
+    mightCost: 5,
+    time: 'One action',
+    note: 'Spend 5 Might (Edge does not apply)',
+  },
+};
+
 export const TREATMENT_SPECS: Record<
   WoundSeverity,
-  { difficulty: number; time: string; note: string }
+  {
+    difficulty: number;
+    time: string;
+    note: string;
+  }
 > = {
-  minor: { difficulty: 0, time: '1 minute', note: 'Routine healing / first aid' },
+  minor: {
+    difficulty: 0,
+    time: '1 minute',
+    note: 'Routine Intellect task (healing skill relevant)',
+  },
   moderate: {
     difficulty: 3,
     time: '10 minutes',
-    note: 'Or trade removing 1 moderate to clear all minor wounds',
+    note: 'Intellect task (healing skill relevant)',
   },
   major: {
     difficulty: 6,
     time: '1 hour',
-    note: 'Cannot be removed via a standard rally/recovery',
+    note: 'Intellect task (healing skill relevant)',
   },
+};
+
+export const RECOVERY_WOUND_NOTES: Record<RecoveryDuration, string> = {
+  one_action: 'No wound removal (+2 if Last action)',
+  ten_minute: 'Removes all minor wounds',
+  one_hour: 'Removes 1 moderate or all minor',
+  ten_hour: 'Removes all minor & mod; D6 Might for 1 major',
 };
 
 // ============================================================================
