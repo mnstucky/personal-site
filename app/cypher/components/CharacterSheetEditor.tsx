@@ -24,7 +24,11 @@ import {
   RECOVERY_LINKED_LABELS,
   SKILL_LEVEL_LABELS,
   clampTier,
+  getWeaponActionReminder,
+  getWeaponAttackMode,
+  getWeaponBaseDamage,
   makeId,
+  setWeaponAttackMode,
 } from '../../lib/cypherRules';
 
 interface CharacterSheetEditorProps {
@@ -792,8 +796,8 @@ export function CharacterSheetEditor({
                         id: makeId('wpn'),
                         name: '',
                         weight: 'light',
-                        traits: ['melee', 'bladed'],
-                        baseDamage: 2,
+                        traits: ['melee'],
+                        baseDamage: getWeaponBaseDamage('light'),
                         range: 'Immediate',
                         equipped: true,
                         quantity: 1,
@@ -807,90 +811,137 @@ export function CharacterSheetEditor({
               + Add Weapon
             </button>
           </div>
-          {form.inventory.weapons.map((w, i) => (
-            <div key={w.id} className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1.5">
-              <div className="flex gap-1.5">
-                <input
-                  value={w.name}
-                  onChange={(e) => {
-                    const weapons = [...form.inventory.weapons];
-                    weapons[i] = { ...w, name: e.target.value };
-                    setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                  }}
-                  placeholder="Weapon Name"
-                  className={`${inputCls} flex-1`}
-                />
-                <select
-                  value={w.weight}
-                  onChange={(e) => {
-                    const weapons = [...form.inventory.weapons];
-                    weapons[i] = { ...w, weight: e.target.value as WeaponWeight };
-                    setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                  }}
-                  className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
-                >
-                  <option value="light">Light (+1)</option>
-                  <option value="medium">Medium</option>
-                  <option value="heavy">Heavy</option>
-                  <option value="unarmed">Unarmed</option>
-                </select>
-                <input
-                  type="number"
-                  value={w.baseDamage}
-                  onChange={(e) => {
-                    const weapons = [...form.inventory.weapons];
-                    weapons[i] = { ...w, baseDamage: numVal(e.target.value, 2) };
-                    setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                  }}
-                  className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
-                  title="Base Damage"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm({
-                      ...form,
-                      inventory: {
-                        ...form.inventory,
-                        weapons: form.inventory.weapons.filter((_, idx) => idx !== i),
-                      },
-                    })
-                  }
-                  className="text-zinc-500 hover:text-red-400 text-base px-1"
-                >
-                  &times;
-                </button>
-              </div>
-              <div className="flex gap-1.5">
-                <input
-                  value={w.traits.join(', ')}
-                  onChange={(e) => {
-                    const weapons = [...form.inventory.weapons];
-                    weapons[i] = {
-                      ...w,
-                      traits: e.target.value
-                        .split(',')
-                        .map((t) => t.trim())
-                        .filter(Boolean),
-                    };
-                    setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                  }}
-                  placeholder="Traits: melee, bladed, ranged..."
-                  className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-2 py-0.5 text-[10px]"
-                />
-                <input
-                  value={w.range}
-                  onChange={(e) => {
-                    const weapons = [...form.inventory.weapons];
-                    weapons[i] = { ...w, range: e.target.value };
-                    setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                  }}
-                  placeholder="Range"
-                  className="w-24 bg-zinc-800 border border-zinc-700 rounded px-2 py-0.5 text-[10px]"
-                />
-              </div>
+          {!form.inventory.weapons.some(
+            (w) => w.id === 'wpn_unarmed' || w.weight === 'unarmed'
+          ) && (
+            <div className="p-2 rounded bg-zinc-900/40 border border-zinc-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="font-bold text-zinc-200">Unarmed</span>
+              <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">Light</span>
+              <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Melee</span>
+              <span className="font-bold text-orange-300">2 dmg</span>
+              <span className="text-zinc-500">Immediate</span>
+              <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-900/60">
+                First Action
+              </span>
+              <span className="text-zinc-600 ml-auto italic">Always available</span>
             </div>
-          ))}
+          )}
+          {form.inventory.weapons.map((w, i) => {
+            const attackMode = getWeaponAttackMode(w);
+            const categoryDamage = getWeaponBaseDamage(w.weight);
+            const actionReminder = getWeaponActionReminder(w.weight);
+            const isBuiltInUnarmed = w.id === 'wpn_unarmed';
+            return (
+              <div key={w.id} className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={w.name}
+                    onChange={(e) => {
+                      const weapons = [...form.inventory.weapons];
+                      weapons[i] = { ...w, name: e.target.value };
+                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                    }}
+                    placeholder="Weapon Name"
+                    className={`${inputCls} flex-1`}
+                    disabled={isBuiltInUnarmed}
+                  />
+                  <select
+                    value={w.weight}
+                    onChange={(e) => {
+                      const nextWeight = e.target.value as WeaponWeight;
+                      const weapons = [...form.inventory.weapons];
+                      weapons[i] = {
+                        ...w,
+                        weight: nextWeight,
+                        baseDamage: getWeaponBaseDamage(nextWeight),
+                      };
+                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                    }}
+                    className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
+                    disabled={isBuiltInUnarmed}
+                  >
+                    <option value="light">Light (+1)</option>
+                    <option value="medium">Medium</option>
+                    <option value="heavy">Heavy</option>
+                    <option value="unarmed">Unarmed (Light, +1)</option>
+                  </select>
+                  <span
+                    className="px-1.5 py-1 rounded bg-zinc-800/80 border border-zinc-700 text-[10px] font-bold text-orange-300 whitespace-nowrap"
+                    title="Damage is determined by weapon type"
+                  >
+                    {categoryDamage} dmg
+                  </span>
+                  {!isBuiltInUnarmed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          inventory: {
+                            ...form.inventory,
+                            weapons: form.inventory.weapons.filter((_, idx) => idx !== i),
+                          },
+                        })
+                      }
+                      className="text-zinc-500 hover:text-red-400 text-base px-1"
+                    >
+                      &times;
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={attackMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as 'melee' | 'ranged';
+                      const weapons = [...form.inventory.weapons];
+                      weapons[i] = {
+                        ...w,
+                        traits: setWeaponAttackMode(w.traits, nextMode),
+                        range:
+                          nextMode === 'melee'
+                            ? 'Immediate'
+                            : w.range === 'Immediate'
+                              ? ''
+                              : w.range,
+                      };
+                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                    }}
+                    className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px]"
+                    disabled={isBuiltInUnarmed}
+                  >
+                    <option value="melee">Melee</option>
+                    <option value="ranged">Ranged</option>
+                  </select>
+                  {attackMode === 'ranged' ? (
+                    <input
+                      value={w.range}
+                      onChange={(e) => {
+                        const weapons = [...form.inventory.weapons];
+                        weapons[i] = { ...w, range: e.target.value };
+                        setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                      }}
+                      placeholder="Max Range (e.g. Short)"
+                      className="w-36 bg-zinc-800 border border-zinc-700 rounded px-2 py-0.5 text-[10px]"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-zinc-500 px-1">Immediate range</span>
+                  )}
+                  {actionReminder && (
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
+                        actionReminder === 'First Action'
+                          ? 'bg-emerald-950/50 text-emerald-300 border-emerald-900/60'
+                          : 'bg-amber-950/50 text-amber-300 border-amber-900/60'
+                      }`}
+                    >
+                      {actionReminder}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </section>
 
         <section className="space-y-2 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">

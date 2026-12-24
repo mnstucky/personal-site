@@ -27,6 +27,7 @@ import {
   TaskRollResult,
   Tier,
   WeaponItem,
+  WeaponTrait,
   WeaponWeight,
   WoundSeverity,
   WoundTrack,
@@ -494,6 +495,65 @@ export function getArmorModifiers(char: CypherCharacter): {
   };
 }
 
+export const WEAPON_BASE_DAMAGE: Record<WeaponWeight, number> = {
+  light: 2,
+  medium: 4,
+  heavy: 6,
+  unarmed: 2,
+};
+
+export function getWeaponBaseDamage(weight: WeaponWeight): number {
+  return WEAPON_BASE_DAMAGE[weight] ?? 2;
+}
+
+export function getWeaponActionReminder(
+  weight: WeaponWeight
+): 'First Action' | 'Last Action' | null {
+  if (weight === 'light' || weight === 'unarmed') return 'First Action';
+  if (weight === 'heavy') return 'Last Action';
+  return null;
+}
+
+export function getWeaponAttackMode(weapon: WeaponItem): 'melee' | 'ranged' {
+  const traits = weapon.traits.map((t) => t.toLowerCase());
+  if (traits.includes('ranged') || traits.includes('thrown') || traits.includes('gun')) {
+    return 'ranged';
+  }
+  return 'melee';
+}
+
+export function setWeaponAttackMode(
+  traits: WeaponTrait[],
+  mode: 'melee' | 'ranged'
+): WeaponTrait[] {
+  const filtered = traits.filter((t) => {
+    const lower = t.toLowerCase();
+    return lower !== 'melee' && lower !== 'ranged';
+  });
+  return [mode, ...filtered];
+}
+
+export function createUnarmedWeapon(): WeaponItem {
+  return {
+    id: 'wpn_unarmed',
+    name: 'Unarmed',
+    weight: 'unarmed',
+    traits: ['melee', 'bashing'],
+    baseDamage: WEAPON_BASE_DAMAGE.unarmed,
+    range: 'Immediate',
+    notes: 'Always available',
+    equipped: true,
+    quantity: 1,
+  };
+}
+
+export function ensureUnarmedWeapon(weapons: WeaponItem[]): WeaponItem[] {
+  const hasUnarmed = weapons.some(
+    (w) => w.id === 'wpn_unarmed' || w.weight === 'unarmed'
+  );
+  return hasUnarmed ? weapons : [createUnarmedWeapon(), ...weapons];
+}
+
 export function isProficientWithWeapon(char: CypherCharacter, weight: WeaponWeight): boolean {
   if (weight === 'unarmed') {
     return true;
@@ -516,7 +576,7 @@ export function getWeaponAttackModifiers(
   const notes: string[] = [];
   let steps = 0;
 
-  if (weapon.weight === 'light') {
+  if (weapon.weight === 'light' || weapon.weight === 'unarmed') {
     steps += 1;
     notes.push('Light weapon (+1 eased)');
   }
@@ -564,10 +624,9 @@ export function getWeaponAttackModifiers(
   }
 
   const isRangedOrLight =
-    weaponTraits.includes('ranged') ||
-    weaponTraits.includes('thrown') ||
-    weaponTraits.includes('gun') ||
-    weapon.weight === 'light';
+    getWeaponAttackMode(weapon) === 'ranged' ||
+    weapon.weight === 'light' ||
+    weapon.weight === 'unarmed';
 
   return {
     steps,
@@ -575,7 +634,7 @@ export function getWeaponAttackModifiers(
     skillSteps,
     stat: isRangedOrLight ? 'speed' : 'might',
     proficient,
-    totalBaseDamage: weapon.baseDamage + bonusDmg,
+    totalBaseDamage: getWeaponBaseDamage(weapon.weight) + bonusDmg,
   };
 }
 

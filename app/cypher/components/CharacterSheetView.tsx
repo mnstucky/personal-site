@@ -31,12 +31,15 @@ import {
   applyWound,
   buildDiegeticDifficultyCue,
   buildGmTaskPreset,
+  ensureUnarmedWeapon,
   expireActiveEffectsForRecovery,
   getArmorModifiers,
   getDefenseModifiers,
   getEffectivePoolCost,
   getSkillSteps,
   getSkillTierWarning,
+  getWeaponActionReminder,
+  getWeaponAttackMode,
   getWeaponAttackModifiers,
   isCharacterDead,
   isSkillRelevantToTask,
@@ -1435,89 +1438,100 @@ export function CharacterSheetView({
           <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
             Weapons (Click Attack to Roll)
           </h3>
-          {character.inventory.weapons.length === 0 ? (
-            <p className="text-xs italic text-zinc-600">No weapons listed.</p>
-          ) : (
-            <div className="space-y-1.5">
-              {character.inventory.weapons.map((w) => {
-                const mod = getWeaponAttackModifiers(character, w);
-                return (
-                  <div
-                    key={w.id}
-                    className={`flex items-center justify-between gap-2 p-2 rounded border transition-all ${
-                      isAttackTaskFocused
-                        ? 'bg-amber-950/30 border-amber-400 ring-1 ring-amber-500/40'
-                        : 'bg-zinc-900/70 border-zinc-800'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-bold text-zinc-100">{w.name}</span>
-                        {isAttackTaskFocused && (
-                          <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
-                            Suggested
-                          </span>
-                        )}
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 capitalize">
-                          {w.weight}
+          <div className="space-y-1.5">
+            {ensureUnarmedWeapon(character.inventory.weapons).map((w) => {
+              const mod = getWeaponAttackModifiers(character, w);
+              const attackMode = getWeaponAttackMode(w);
+              const actionReminder = getWeaponActionReminder(w.weight);
+              const weightLabel = w.weight === 'unarmed' ? 'Light' : w.weight;
+              const rangeLabel = attackMode === 'melee' ? 'Immediate' : w.range || 'Ranged';
+              return (
+                <div
+                  key={w.id}
+                  className={`flex items-center justify-between gap-2 p-2 rounded border transition-all ${
+                    isAttackTaskFocused
+                      ? 'bg-amber-950/30 border-amber-400 ring-1 ring-amber-500/40'
+                      : 'bg-zinc-900/70 border-zinc-800'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-bold text-zinc-100">{w.name}</span>
+                      {isAttackTaskFocused && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
+                          Suggested
                         </span>
-                        <span className="text-[10px] text-orange-300 font-bold">
-                          {mod.totalBaseDamage} dmg
+                      )}
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 capitalize">
+                        {weightLabel}
+                      </span>
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-400 capitalize">
+                        {attackMode}
+                      </span>
+                      <span className="text-[10px] text-orange-300 font-bold">
+                        {mod.totalBaseDamage} dmg
+                      </span>
+                      <span className="text-[10px] text-zinc-500">{rangeLabel}</span>
+                      {actionReminder && (
+                        <span
+                          className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
+                            actionReminder === 'First Action'
+                              ? 'bg-emerald-950/50 text-emerald-300 border-emerald-900/60'
+                              : 'bg-amber-950/50 text-amber-300 border-amber-900/60'
+                          }`}
+                        >
+                          {actionReminder}
                         </span>
-                        <span className="text-[10px] text-zinc-500">{w.range}</span>
-                        {!mod.proficient && (
-                          <span className="text-[9px] px-1 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/60">
-                            Unproficient (−1)
-                          </span>
-                        )}
-                      </div>
-                      {w.traits.length > 0 && (
-                        <div className="text-[10px] text-zinc-500">
-                          {w.traits.join(', ')}
-                          {w.notes ? ` · ${w.notes}` : ''}
-                        </div>
+                      )}
+                      {!mod.proficient && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/60">
+                          Unproficient (−1)
+                        </span>
                       )}
                     </div>
-                    <button
-                      onClick={() =>
-                        isAttackTaskFocused && focusedTask
-                          ? onOpenRoller(
-                              buildGmTaskPreset(focusedTask, character, {
-                                label: `Attack: ${w.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
-                                stat: mod.stat,
-                                skillSteps: mod.skillSteps,
-                                situationalSteps: mod.steps,
-                                situationalNotes: mod.notes,
-                                weaponId: w.id,
-                                weaponBaseDamage: mod.totalBaseDamage,
-                              })
-                            )
-                          : onOpenRoller({
-                              label: `Attack: ${w.name}`,
-                              kind: 'attack',
+                    {w.notes && (
+                      <div className="text-[10px] text-zinc-500">{w.notes}</div>
+                    )}
+                  </div>
+                  <button
+                    onClick={() =>
+                      isAttackTaskFocused && focusedTask
+                        ? onOpenRoller(
+                            buildGmTaskPreset(focusedTask, character, {
+                              label: `Attack: ${w.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
                               stat: mod.stat,
-                              baseDifficulty: 3,
                               skillSteps: mod.skillSteps,
                               situationalSteps: mod.steps,
                               situationalNotes: mod.notes,
                               weaponId: w.id,
                               weaponBaseDamage: mod.totalBaseDamage,
-                              isAttack: true,
                             })
-                      }
-                      className={`px-2.5 py-1 rounded text-white text-[10px] font-bold shrink-0 ${
-                        isAttackTaskFocused
-                          ? 'bg-amber-600 hover:bg-amber-500'
-                          : 'bg-orange-600/80 hover:bg-orange-500'
-                      }`}
-                    >
-                      Attack
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                          )
+                        : onOpenRoller({
+                            label: `Attack: ${w.name}`,
+                            kind: 'attack',
+                            stat: mod.stat,
+                            baseDifficulty: 3,
+                            skillSteps: mod.skillSteps,
+                            situationalSteps: mod.steps,
+                            situationalNotes: mod.notes,
+                            weaponId: w.id,
+                            weaponBaseDamage: mod.totalBaseDamage,
+                            isAttack: true,
+                          })
+                    }
+                    className={`px-2.5 py-1 rounded text-white text-[10px] font-bold shrink-0 ${
+                      isAttackTaskFocused
+                        ? 'bg-amber-600 hover:bg-amber-500'
+                        : 'bg-orange-600/80 hover:bg-orange-500'
+                    }`}
+                  >
+                    Attack
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Armor & Shields */}
