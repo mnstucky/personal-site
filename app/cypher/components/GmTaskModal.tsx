@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   CypherCharacter,
   GmTask,
@@ -81,7 +81,7 @@ export function GmTaskModal({
   const [intrusionDescription, setIntrusionDescription] = useState('');
   const [intrusionAwardXp, setIntrusionAwardXp] = useState(true);
 
-  const selectedPcSet = useMemo(() => new Set(selectedPcIds), [selectedPcIds]);
+  const selectedPcSet = new Set(selectedPcIds);
   const diffMeta = getDifficultyMeta(baseDifficulty);
 
   const togglePc = (id: string) => {

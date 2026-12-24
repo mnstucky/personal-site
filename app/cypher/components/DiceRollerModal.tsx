@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
   CypherCharacter,
   DefenseKind,
@@ -114,13 +114,10 @@ export function DiceRollerModal({
 
   const isDefenseRoll = preset?.kind === 'defense' || !!activeDefenseKind;
   const isAutoHit = !!gmTask?.defenseAutoHit;
-  const equippedShield = useMemo(
-    () =>
-      (character.inventory?.shields ?? []).find(
-        (s) => s.equipped && s.status !== 'broken'
-      ) ?? null,
-    [character.inventory?.shields]
-  );
+  const equippedShield =
+    (character.inventory?.shields ?? []).find(
+      (s) => s.equipped && s.status !== 'broken'
+    ) ?? null;
 
   const switchConventionalDefense = (nextKind: DefenseKind) => {
     setActiveDefenseKind(nextKind);
@@ -146,7 +143,7 @@ export function DiceRollerModal({
   const needsTargetStep = showTargetSelector && !targetChosen;
   const showDifficultySlider = !gmTask && targetChosen && (!isAttack || selectedTargetId === 'custom' || !selectedTarget) && (preset?.kind === 'custom' || isAttack);
 
-  const armorMods = useMemo(() => getArmorModifiers(character), [character]);
+  const armorMods = getArmorModifiers(character);
   const majorWounds = character.wounds.major.current;
 
   // Automatic unproficient armor penalty applies to Speed tasks in general (not just Dodge if Dodge is already accounted for)
@@ -157,47 +154,30 @@ export function DiceRollerModal({
 
   const guardingEase = isDefenseRoll && isGuarding ? 1 : 0;
 
-  const activeEffectsSteps = useMemo(() => {
-    if (!applyActiveEffects) return 0;
-    return (character.activeEffects ?? []).reduce(
-      (sum, eff) => sum + (eff.stepModifier ?? 0),
-      0
-    );
-  }, [applyActiveEffects, character.activeEffects]);
+  const activeEffectsSteps = applyActiveEffects
+    ? (character.activeEffects ?? []).reduce(
+        (sum, eff) => sum + (eff.stepModifier ?? 0),
+        0
+      )
+    : 0;
 
   const combinedSituational =
     extraSituational + autoArmorSpeedPenalty + guardingEase + activeEffectsSteps;
 
   const statBlock = character.stats[stat];
 
-  const calc = useMemo(
-    () =>
-      calculateTaskRoll({
-        baseDifficulty,
-        skillSteps,
-        assetSteps,
-        effortLevels,
-        effortForDamageOrOther: effortForDamage + effortForEffect,
-        freeEffortLevels,
-        situationalSteps: combinedSituational,
-        majorWounds,
-        abilityCost,
-        statEdge: statBlock.edge,
-      }),
-    [
-      baseDifficulty,
-      skillSteps,
-      assetSteps,
-      effortLevels,
-      effortForDamage,
-      effortForEffect,
-      freeEffortLevels,
-      combinedSituational,
-      majorWounds,
-      abilityCost,
-      statBlock.edge,
-    ]
-  );
+  const calc = calculateTaskRoll({
+    baseDifficulty,
+    skillSteps,
+    assetSteps,
+    effortLevels,
+    effortForDamageOrOther: effortForDamage + effortForEffect,
+    freeEffortLevels,
+    situationalSteps: combinedSituational,
+    majorWounds,
+    abilityCost,
+    statEdge: statBlock.edge,
+  });
 
   const totalEffort = calc.totalEffortLevels;
   const paidEffort = calc.paidEffortLevels;

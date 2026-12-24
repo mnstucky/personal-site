@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AdvancementChoiceType,
   CoopAction,
@@ -125,40 +125,29 @@ export function CharacterSheetView({
 
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
 
-  const focusedTask = useMemo(
-    () => pendingTasks.find((t) => t.id === focusedTaskId) ?? pendingTasks[0] ?? null,
-    [pendingTasks, focusedTaskId]
-  );
+  const focusedTask =
+    pendingTasks.find((t) => t.id === focusedTaskId) ?? pendingTasks[0] ?? null;
   const focusedDefenseKind = focusedTask ? taskTypeToDefenseKind(focusedTask.taskType) : undefined;
   const isAttackTaskFocused =
     focusedTask?.taskType === 'attack' || focusedTask?.taskType === 'object_damage';
 
-  const allies = useMemo(
-    () => allCharacters.filter((c) => c.id !== character.id),
-    [allCharacters, character.id]
-  );
-  const armorMods = useMemo(() => getArmorModifiers(character), [character]);
-  const weaponsWithUnarmed = useMemo(
-    () => ensureUnarmedWeapon(character.inventory.weapons),
-    [character.inventory.weapons]
-  );
-  const defenseModifiersByKind = useMemo(
-    () => ({
-      block: getDefenseModifiers(character, 'block'),
-      dodge: getDefenseModifiers(character, 'dodge'),
-      might_endure: getDefenseModifiers(character, 'might_endure'),
-      intellect_resist: getDefenseModifiers(character, 'intellect_resist'),
-    }),
-    [character]
-  );
+  const allies = allCharacters.filter((c) => c.id !== character.id);
+  const armorMods = getArmorModifiers(character);
+  const weaponsWithUnarmed = ensureUnarmedWeapon(character.inventory.weapons);
+  const defenseModifiersByKind = {
+    block: getDefenseModifiers(character, 'block'),
+    dodge: getDefenseModifiers(character, 'dodge'),
+    might_endure: getDefenseModifiers(character, 'might_endure'),
+    intellect_resist: getDefenseModifiers(character, 'intellect_resist'),
+  };
 
   const dead = isCharacterDead(character.wounds);
   const majorPenalty = character.wounds.major.current;
 
-  const flashNotice = useCallback((message: string) => {
+  const flashNotice = (message: string) => {
     noticeIdRef.current += 1;
     setStatusNotice({ id: noticeIdRef.current, message });
-  }, []);
+  };
 
   // --- Stat Pool Adjusters ---
   const adjustPool = (stat: StatName, delta: number) => {

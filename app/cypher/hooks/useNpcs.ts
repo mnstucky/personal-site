@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { NpcTarget } from '../../types/cypher';
 import { EntitySyncQueue } from '../../lib/entitySyncQueue';
 
@@ -26,7 +26,7 @@ export function useNpcs({ onError }: UseNpcsOptions) {
     };
   }, []);
 
-  const getSyncQueue = useCallback(() => {
+  const getSyncQueue = () => {
     if (!syncQueueRef.current) {
       syncQueueRef.current = new EntitySyncQueue<NpcTarget>({
         persist: async (npc, signal) => {
@@ -60,7 +60,20 @@ export function useNpcs({ onError }: UseNpcsOptions) {
       });
     }
     return syncQueueRef.current;
-  }, []);
+  };
+
+  const onFetchLoaded = useEffectEvent((data: NpcTarget[]) => {
+    getSyncQueue().seedMany(data);
+    setNpcs((prev) => {
+      if (prev.length === 0) return data;
+      const fetchedIds = new Set(data.map((n) => n.id));
+      return [...data, ...prev.filter((n) => !fetchedIds.has(n.id))];
+    });
+  });
+
+  const onFetchError = useEffectEvent((message: string) => {
+    onError(message);
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,21 +88,16 @@ export function useNpcs({ onError }: UseNpcsOptions) {
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok || !Array.isArray(data)) {
-          onErrorRef.current(
+          onFetchError(
             typeof data?.error === 'string' ? data.error : 'Failed to load NPCs.'
           );
           return;
         }
-        getSyncQueue().seedMany(data);
-        setNpcs((prev) => {
-          if (prev.length === 0) return data;
-          const fetchedIds = new Set(data.map((n: NpcTarget) => n.id));
-          return [...data, ...prev.filter((n) => !fetchedIds.has(n.id))];
-        });
+        onFetchLoaded(data);
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.error('Failed to fetch NPCs:', err);
-        onErrorRef.current('Failed to load NPCs.');
+        onFetchError('Failed to load NPCs.');
       }
     })();
 
@@ -97,68 +105,59 @@ export function useNpcs({ onError }: UseNpcsOptions) {
       cancelled = true;
       controller.abort();
     };
-  }, [getSyncQueue]);
+  }, []);
 
-  const createNpc = useCallback(
-    async (npc: NpcTarget): Promise<NpcTarget | null> => {
-      try {
-        const res = await fetch('/api/npcs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(npc),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          onErrorRef.current(
-            typeof data?.error === 'string' ? data.error : 'Failed to create NPC.'
-          );
-          return null;
-        }
-        onErrorRef.current(null);
-        const created = data as NpcTarget;
-        getSyncQueue().seed(created);
-        setNpcs((prev) => [...prev, created]);
-        return created;
-      } catch (err) {
-        console.error('Failed to create NPC:', err);
-        onErrorRef.current('Failed to create NPC.');
+  const createNpc = async (npc: NpcTarget): Promise<NpcTarget | null> => {
+    try {
+      const res = await fetch('/api/npcs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(npc),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        onError(
+          typeof data?.error === 'string' ? data.error : 'Failed to create NPC.'
+        );
         return null;
       }
-    },
-    [getSyncQueue]
-  );
+      onError(null);
+      const created = data as NpcTarget;
+      getSyncQueue().seed(created);
+      setNpcs((prev) => [...prev, created]);
+      return created;
+    } catch (err) {
+      console.error('Failed to create NPC:', err);
+      onError('Failed to create NPC.');
+      return null;
+    }
+  };
 
-  const updateNpc = useCallback(
-    (updated: NpcTarget) => {
-      setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-      return getSyncQueue().enqueue(updated);
-    },
-    [getSyncQueue]
-  );
+  const updateNpc = (updated: NpcTarget) => {
+    setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+    return getSyncQueue().enqueue(updated);
+  };
 
-  const deleteNpc = useCallback(
-    async (id: string): Promise<boolean> => {
-      getSyncQueue().cancel(id);
-      try {
-        const res = await fetch(`/api/npcs/${id}`, { method: 'DELETE' });
-        if (!res.ok) {
-          const data = await res.json().catch(() => null);
-          onErrorRef.current(
-            typeof data?.error === 'string' ? data.error : 'Failed to delete NPC.'
-          );
-          return false;
-        }
-        onErrorRef.current(null);
-        setNpcs((prev) => prev.filter((n) => n.id !== id));
-        return true;
-      } catch (err) {
-        console.error('Failed to delete NPC:', err);
-        onErrorRef.current('Failed to delete NPC.');
+  const deleteNpc = async (id: string): Promise<boolean> => {
+    getSyncQueue().cancel(id);
+    try {
+      const res = await fetch(`/api/npcs/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        onError(
+          typeof data?.error === 'string' ? data.error : 'Failed to delete NPC.'
+        );
         return false;
       }
-    },
-    [getSyncQueue]
-  );
+      onError(null);
+      setNpcs((prev) => prev.filter((n) => n.id !== id));
+      return true;
+    } catch (err) {
+      console.error('Failed to delete NPC:', err);
+      onError('Failed to delete NPC.');
+      return false;
+    }
+  };
 
   return {
     npcs,

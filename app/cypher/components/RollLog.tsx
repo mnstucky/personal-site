@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useId, useMemo, useState } from 'react';
+import { useId, useState, useTransition } from 'react';
 import { DiceRollLogEntry, GmTask } from '../../types/cypher';
 import { COOP_ACTION_LABELS, GM_TASK_TYPE_META } from '../../lib/cypherRules';
 
@@ -99,7 +99,7 @@ interface RollLogEntryRowProps {
   onSelectTask?: (task: GmTask) => void;
 }
 
-const RollLogEntryRow = memo(function RollLogEntryRow({
+function RollLogEntryRow({
   entry,
   matchingTask,
   onSelectTask,
@@ -307,7 +307,7 @@ const RollLogEntryRow = memo(function RollLogEntryRow({
       </div>
     </div>
   );
-});
+}
 
 export function RollLog({
   entries,
@@ -322,27 +322,22 @@ export function RollLog({
   const isSidebar = variant === 'sidebar';
   const downloadDateId = useId();
   const [noteText, setNoteText] = useState('');
-  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [isSavingNote, startNoteTransition] = useTransition();
   const [showDownloadPanel, setShowDownloadPanel] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateKey);
 
-  const pendingTaskMap = useMemo(
-    () => new Map(pendingTasks.map((t) => [t.id, t])),
-    [pendingTasks]
-  );
+  const pendingTaskMap = new Map(pendingTasks.map((t) => [t.id, t]));
   const pendingCount = pendingTasks.length;
 
-  const entriesForSelectedDate = useMemo(() => {
-    if (!selectedDate) return [];
-    return entries
-      .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
-      .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
-  }, [entries, selectedDate]);
+  const entriesForSelectedDate = selectedDate
+    ? entries
+        .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
+        .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''))
+    : [];
 
-  const privateCountForSelectedDate = useMemo(
-    () => entriesForSelectedDate.filter((entry) => entry.isPrivate).length,
-    [entriesForSelectedDate]
-  );
+  const privateCountForSelectedDate = entriesForSelectedDate.filter(
+    (entry) => entry.isPrivate
+  ).length;
 
   const handleDownload = () => {
     if (entriesForSelectedDate.length === 0) return;
@@ -361,16 +356,13 @@ export function RollLog({
     URL.revokeObjectURL(url);
   };
 
-  const submitNote = async (isPrivate: boolean) => {
+  const submitNote = (isPrivate: boolean) => {
     const trimmed = noteText.trim();
     if (!trimmed || !onAddNote || isSavingNote) return;
-    setIsSavingNote(true);
-    try {
+    startNoteTransition(async () => {
       await onAddNote(trimmed, isPrivate);
       setNoteText('');
-    } finally {
-      setIsSavingNote(false);
-    }
+    });
   };
 
   const downloadPanel = showDownloadPanel && (
@@ -458,7 +450,7 @@ export function RollLog({
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();
-            void submitNote(false);
+            submitNote(false);
           }
         }}
         rows={2}
@@ -468,7 +460,7 @@ export function RollLog({
       <div className="flex items-center justify-end gap-1.5">
         <button
           type="button"
-          onClick={() => void submitNote(true)}
+          onClick={() => submitNote(true)}
           disabled={!noteText.trim() || isSavingNote}
           className="px-2 py-1 rounded border border-purple-700/70 bg-purple-950/60 hover:bg-purple-900/70 disabled:opacity-40 disabled:cursor-not-allowed text-purple-200 text-[10px] font-bold transition-colors"
           title="Save as a private note (stored in Firebase, marked private)"
@@ -477,7 +469,7 @@ export function RollLog({
         </button>
         <button
           type="button"
-          onClick={() => void submitNote(false)}
+          onClick={() => submitNote(false)}
           disabled={!noteText.trim() || isSavingNote}
           className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[10px] font-bold transition-colors"
           title="Post publicly to the game log (Ctrl/Cmd+Enter)"

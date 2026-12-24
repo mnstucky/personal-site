@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { CypherCharacter } from '../../types/cypher';
 import { EntitySyncQueue } from '../../lib/entitySyncQueue';
 
@@ -28,7 +28,7 @@ export function useCharacters({ onError }: UseCharactersOptions) {
     };
   }, []);
 
-  const getSyncQueue = useCallback(() => {
+  const getSyncQueue = () => {
     if (!syncQueueRef.current) {
       syncQueueRef.current = new EntitySyncQueue<CypherCharacter>({
         persist: async (char, signal) => {
@@ -62,7 +62,24 @@ export function useCharacters({ onError }: UseCharactersOptions) {
       });
     }
     return syncQueueRef.current;
-  }, []);
+  };
+
+  const onFetchLoaded = useEffectEvent((data: CypherCharacter[]) => {
+    onError(null);
+    getSyncQueue().seedMany(data);
+    setCharacters((prev) => {
+      if (prev.length === 0) return data;
+      const fetchedIds = new Set(data.map((c) => c.id));
+      return [...data, ...prev.filter((c) => !fetchedIds.has(c.id))];
+    });
+    setActiveIds((prev) =>
+      prev.size === 0 && data.length > 0 ? new Set(data.map((c) => c.id)) : prev
+    );
+  });
+
+  const onFetchError = useEffectEvent((message: string) => {
+    onError(message);
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,27 +94,16 @@ export function useCharacters({ onError }: UseCharactersOptions) {
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok || !Array.isArray(data)) {
-          onErrorRef.current(
+          onFetchError(
             typeof data?.error === 'string' ? data.error : 'Failed to load characters.'
           );
           return;
         }
-        onErrorRef.current(null);
-        getSyncQueue().seedMany(data);
-        setCharacters((prev) => {
-          if (prev.length === 0) return data;
-          const fetchedIds = new Set(data.map((c: CypherCharacter) => c.id));
-          return [...data, ...prev.filter((c) => !fetchedIds.has(c.id))];
-        });
-        setActiveIds((prev) =>
-          prev.size === 0 && data.length > 0
-            ? new Set(data.map((c: CypherCharacter) => c.id))
-            : prev
-        );
+        onFetchLoaded(data);
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.error('Failed to fetch characters:', err);
-        onErrorRef.current('Failed to load characters.');
+        onFetchError('Failed to load characters.');
       } finally {
         if (!cancelled) setIsLoadingCharacters(false);
       }
@@ -107,84 +113,75 @@ export function useCharacters({ onError }: UseCharactersOptions) {
       cancelled = true;
       controller.abort();
     };
-  }, [getSyncQueue]);
+  }, []);
 
-  const createCharacter = useCallback(
-    async (char: CypherCharacter): Promise<CypherCharacter | null> => {
-      try {
-        const res = await fetch('/api/characters', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(char),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          onErrorRef.current(
-            typeof data?.error === 'string' ? data.error : 'Failed to create character.'
-          );
-          return null;
-        }
-        onErrorRef.current(null);
-        const newChar: CypherCharacter = data;
-        getSyncQueue().seed(newChar);
-        setCharacters((prev) => [...prev, newChar]);
-        setActiveIds((prev) => {
-          const next = new Set(prev);
-          next.add(newChar.id);
-          return next;
-        });
-        return newChar;
-      } catch (err) {
-        console.error('Failed to create character:', err);
-        onErrorRef.current('Failed to create character.');
+  const createCharacter = async (char: CypherCharacter): Promise<CypherCharacter | null> => {
+    try {
+      const res = await fetch('/api/characters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(char),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        onError(
+          typeof data?.error === 'string' ? data.error : 'Failed to create character.'
+        );
         return null;
       }
-    },
-    [getSyncQueue]
-  );
+      onError(null);
+      const newChar: CypherCharacter = data;
+      getSyncQueue().seed(newChar);
+      setCharacters((prev) => [...prev, newChar]);
+      setActiveIds((prev) => {
+        const next = new Set(prev);
+        next.add(newChar.id);
+        return next;
+      });
+      return newChar;
+    } catch (err) {
+      console.error('Failed to create character:', err);
+      onError('Failed to create character.');
+      return null;
+    }
+  };
 
-  const persistCharacter = useCallback(
-    (char: CypherCharacter) => {
-      // Optimistically update local state so rapid pool/wound/roll actions feel instantaneous.
-      // Persistence is serialized & coalesced per character ID so stale DB responses never
-      // overwrite newer local edits or race out-of-order in Firestore.
-      setCharacters((prev) => prev.map((c) => (c.id === char.id ? char : c)));
-      return getSyncQueue().enqueue(char);
-    },
-    [getSyncQueue]
-  );
+  const persistCharacter = (char: CypherCharacter) => {
+    // Optimistically update local state so rapid pool/wound/roll actions feel instantaneous.
+    // Persistence is serialized & coalesced per character ID so stale DB responses never
+    // overwrite newer local edits or race out-of-order in Firestore.
+    setCharacters((prev) => prev.map((c) => (c.id === char.id ? char : c)));
+    return getSyncQueue().enqueue(char);
+  };
 
-  const deleteCharacter = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (!confirm('Are you sure you want to delete this character?')) return false;
-      getSyncQueue().cancel(id);
-      try {
-        const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
-        if (!res.ok) {
-          const data = await res.json().catch(() => null);
-          onErrorRef.current(
-            typeof data?.error === 'string' ? data.error : 'Failed to delete character.'
-          );
-          return false;
-        }
-        onErrorRef.current(null);
-        setCharacters((prev) => prev.filter((c) => c.id !== id));
-        setActiveIds((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        return true;
-      } catch (err) {
-        console.error('Failed to delete character:', err);
-        onErrorRef.current('Failed to delete character.');
+  const deleteCharacter = async (id: string): Promise<boolean> => {
+    if (!confirm('Are you sure you want to delete this character?')) return false;
+    getSyncQueue().cancel(id);
+    try {
+      const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        onError(
+          typeof data?.error === 'string' ? data.error : 'Failed to delete character.'
+        );
         return false;
       }
-    },
-    [getSyncQueue]
-  );
+      onError(null);
+      setCharacters((prev) => prev.filter((c) => c.id !== id));
+      setActiveIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      return true;
+    } catch (err) {
+      console.error('Failed to delete character:', err);
+      onError('Failed to delete character.');
+      return false;
+    }
+  };
 
-  const toggleActive = useCallback((id: string) => {
+  const toggleActive = (id: string) => {
     setActiveIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -194,16 +191,16 @@ export function useCharacters({ onError }: UseCharactersOptions) {
       }
       return next;
     });
-  }, []);
+  };
 
-  const activateCharacters = useCallback((ids: string[]) => {
+  const activateCharacters = (ids: string[]) => {
     if (ids.length === 0) return;
     setActiveIds((prev) => {
       const next = new Set(prev);
       for (const id of ids) next.add(id);
       return next;
     });
-  }, []);
+  };
 
   return {
     characters,

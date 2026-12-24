@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { useRef, useState } from 'react';
 import {
   CypherCharacter,
   DiceRollPreset,
@@ -74,201 +74,155 @@ export default function CypherDashboard() {
     onActivateCharacters: activateCharacters,
   });
 
-  const charactersRef = useRef(characters);
-  useEffect(() => {
-    charactersRef.current = characters;
-  }, [characters]);
-
-  const handleOpenRoller = useCallback((preset: DiceRollPreset) => {
+  const handleOpenRoller = (preset: DiceRollPreset) => {
     rollerKeyRef.current += 1;
     setRollerSession({ key: rollerKeyRef.current, preset });
-  }, []);
+  };
 
-  const handleCloseRoller = useCallback(() => {
+  const handleCloseRoller = () => {
     setRollerSession(null);
-  }, []);
+  };
 
-  const handleCreateNpc = useCallback(
-    async (npc: NpcTarget) => {
-      const created = await createNpc(npc);
-      if (created) {
-        setShowNpcModal(false);
-      }
-    },
-    [createNpc]
-  );
+  const handleCreateNpc = async (npc: NpcTarget) => {
+    const created = await createNpc(npc);
+    if (created) {
+      setShowNpcModal(false);
+    }
+  };
 
-  const handleDeleteNpc = useCallback(
-    async (id: string) => {
-      const deleted = await deleteNpc(id);
-      if (deleted) {
-        setExpandedNpcId((prev) => (prev === id ? null : prev));
-      }
-    },
-    [deleteNpc]
-  );
+  const handleDeleteNpc = async (id: string) => {
+    const deleted = await deleteNpc(id);
+    if (deleted) {
+      setExpandedNpcId((prev) => (prev === id ? null : prev));
+    }
+  };
 
-  const handleSelectTaskFromLog = useCallback(
-    (task: GmTask) => {
-      const pc = charactersRef.current.find((c) => c.id === task.assignedPcId);
-      if (!pc) return;
-      setIsCreating(false);
-      setEditingId(null);
-      activateCharacters([pc.id]);
-      setExpandedId(pc.id);
-      handleOpenRoller(buildGmTaskPreset(task, pc));
-    },
-    [activateCharacters, handleOpenRoller]
-  );
+  const handleSelectTaskFromLog = (task: GmTask) => {
+    const pc = characters.find((c) => c.id === task.assignedPcId);
+    if (!pc) return;
+    setIsCreating(false);
+    setEditingId(null);
+    activateCharacters([pc.id]);
+    setExpandedId(pc.id);
+    handleOpenRoller(buildGmTaskPreset(task, pc));
+  };
 
-  const handleCreateNew = useCallback(() => {
+  const handleCreateNew = () => {
     setExpandedId(null);
     setExpandedNpcId(null);
     setEditingId(null);
     setIsCreating(true);
-  }, []);
+  };
 
-  const handleCreateCharacter = useCallback(
-    async (char: CypherCharacter) => {
-      const newChar = await createCharacter(char);
-      if (newChar) {
-        setIsCreating(false);
-        setExpandedId(newChar.id);
-      }
-    },
-    [createCharacter]
-  );
+  const handleCreateCharacter = async (char: CypherCharacter) => {
+    const newChar = await createCharacter(char);
+    if (newChar) {
+      setIsCreating(false);
+      setExpandedId(newChar.id);
+    }
+  };
 
-  const handleToggleActive = useCallback(
-    (id: string) => {
-      toggleActive(id);
+  const handleToggleActive = (id: string) => {
+    toggleActive(id);
+    setExpandedId((prev) => (prev === id ? null : prev));
+  };
+
+  const handleDeleteCharacter = async (id: string) => {
+    const deleted = await deleteCharacter(id);
+    if (deleted) {
       setExpandedId((prev) => (prev === id ? null : prev));
-    },
-    [toggleActive]
-  );
+    }
+  };
 
-  const handleDeleteCharacter = useCallback(
-    async (id: string) => {
-      const deleted = await deleteCharacter(id);
-      if (deleted) {
-        setExpandedId((prev) => (prev === id ? null : prev));
-      }
-    },
-    [deleteCharacter]
-  );
+  const handleTriggerIntrusion = async ({
+    targetPcId,
+    allyPcId,
+    description,
+    awardXp,
+  }: {
+    targetPcId: string;
+    allyPcId?: string;
+    description: string;
+    awardXp: boolean;
+  }) => {
+    const target = characters.find((c) => c.id === targetPcId);
+    const ally = allyPcId ? characters.find((c) => c.id === allyPcId) : undefined;
+    if (!target) return;
 
-  const handleTriggerIntrusion = useCallback(
-    async ({
-      targetPcId,
-      allyPcId,
-      description,
-      awardXp,
-    }: {
-      targetPcId: string;
-      allyPcId?: string;
-      description: string;
-      awardXp: boolean;
-    }) => {
-      const currentChars = charactersRef.current;
-      const target = currentChars.find((c) => c.id === targetPcId);
-      const ally = allyPcId ? currentChars.find((c) => c.id === allyPcId) : undefined;
-      if (!target) return;
-
-      if (awardXp) {
-        const updatedTarget: CypherCharacter = {
-          ...target,
+    if (awardXp) {
+      const updatedTarget: CypherCharacter = {
+        ...target,
+        advancement: {
+          ...target.advancement,
+          xpCurrent: target.advancement.xpCurrent + 1,
+          xpTotalEarned: target.advancement.xpTotalEarned + 1,
+        },
+      };
+      const saves: Array<Promise<boolean>> = [persistCharacter(updatedTarget)];
+      if (ally && ally.id !== target.id) {
+        const updatedAlly: CypherCharacter = {
+          ...ally,
           advancement: {
-            ...target.advancement,
-            xpCurrent: target.advancement.xpCurrent + 1,
-            xpTotalEarned: target.advancement.xpTotalEarned + 1,
+            ...ally.advancement,
+            xpCurrent: ally.advancement.xpCurrent + 1,
+            xpTotalEarned: ally.advancement.xpTotalEarned + 1,
           },
         };
-        const saves: Array<Promise<boolean>> = [persistCharacter(updatedTarget)];
-        if (ally && ally.id !== target.id) {
-          const updatedAlly: CypherCharacter = {
-            ...ally,
-            advancement: {
-              ...ally.advancement,
-              xpCurrent: ally.advancement.xpCurrent + 1,
-              xpTotalEarned: ally.advancement.xpTotalEarned + 1,
-            },
-          };
-          saves.push(persistCharacter(updatedAlly));
-        }
-        await Promise.all(saves);
+        saves.push(persistCharacter(updatedAlly));
       }
+      await Promise.all(saves);
+    }
 
-      logRoll({
-        id: makeId('log'),
-        timestamp: new Date().toISOString(),
-        entryType: 'gm_intrusion',
-        characterId: target.id,
-        characterName: target.name,
-        kind: 'custom',
-        label: 'GM Intrusion',
-        intrusionXpAwarded: awardXp ? 1 : 0,
-        intrusionTargetName: target.name,
-        intrusionAllyName: awardXp ? ally?.name : undefined,
-        summary: description,
-      });
-    },
-    [persistCharacter, logRoll]
-  );
+    logRoll({
+      id: makeId('log'),
+      timestamp: new Date().toISOString(),
+      entryType: 'gm_intrusion',
+      characterId: target.id,
+      characterName: target.name,
+      kind: 'custom',
+      label: 'GM Intrusion',
+      intrusionXpAwarded: awardXp ? 1 : 0,
+      intrusionTargetName: target.name,
+      intrusionAllyName: awardXp ? ally?.name : undefined,
+      summary: description,
+    });
+  };
 
-  const saveCharacterFromEditor = useCallback(
-    async (char: CypherCharacter) => {
-      await persistCharacter(char);
-      setEditingId(null);
-    },
-    [persistCharacter]
-  );
+  const saveCharacterFromEditor = async (char: CypherCharacter) => {
+    await persistCharacter(char);
+    setEditingId(null);
+  };
 
-  const handleSelectCharacter = useCallback((id: string) => {
+  const handleSelectCharacter = (id: string) => {
     setIsCreating(false);
     setExpandedNpcId(null);
     setExpandedId((prev) => (prev === id ? null : id));
-  }, []);
+  };
 
-  const handleSelectNpc = useCallback((id: string) => {
+  const handleSelectNpc = (id: string) => {
     setIsCreating(false);
     setExpandedId(null);
     setEditingId(null);
     setExpandedNpcId((prev) => (prev === id ? null : id));
-  }, []);
+  };
 
-  const handleOpenCustomRoller = useCallback(() => {
+  const handleOpenCustomRoller = () => {
     handleOpenRoller({
       label: 'Custom d20 Task Roll',
       kind: 'custom',
       stat: 'speed',
       baseDifficulty: 3,
     });
-  }, [handleOpenRoller]);
+  };
 
-  const activeCharacters = useMemo(
-    () => characters.filter((c) => activeIds.has(c.id)),
-    [characters, activeIds]
-  );
-  const hiddenCharacters = useMemo(
-    () => characters.filter((c) => !activeIds.has(c.id)),
-    [characters, activeIds]
-  );
-  const expandedChar = useMemo(
-    () => characters.find((c) => c.id === expandedId) ?? null,
-    [characters, expandedId]
-  );
-  const expandedNpc = useMemo(
-    () => npcs.find((n) => n.id === expandedNpcId) ?? null,
-    [npcs, expandedNpcId]
-  );
-  const expandedCharPendingTasks = useMemo(
-    () => (expandedChar ? pendingTasks.filter((t) => t.assignedPcId === expandedChar.id) : []),
-    [expandedChar, pendingTasks]
-  );
-  const gmDefaultSelectedIds = useMemo(
-    () => (expandedChar ? [expandedChar.id] : undefined),
-    [expandedChar]
-  );
+  const activeCharacters = characters.filter((c) => activeIds.has(c.id));
+  const hiddenCharacters = characters.filter((c) => !activeIds.has(c.id));
+  const expandedChar = characters.find((c) => c.id === expandedId) ?? null;
+  const expandedNpc = npcs.find((n) => n.id === expandedNpcId) ?? null;
+  const expandedCharPendingTasks = expandedChar
+    ? pendingTasks.filter((t) => t.assignedPcId === expandedChar.id)
+    : [];
+  const gmDefaultSelectedIds = expandedChar ? [expandedChar.id] : undefined;
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100 font-[family-name:var(--font-geist-mono)]">

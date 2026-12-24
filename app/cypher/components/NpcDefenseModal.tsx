@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   CypherCharacter,
   GmModifier,
@@ -120,7 +120,7 @@ export function NpcDefenseModal({
   const [extraModSteps, setExtraModSteps] = useState(0);
   const [extraModLabel, setExtraModLabel] = useState('');
 
-  const selectedPcSet = useMemo(() => new Set(selectedPcIds), [selectedPcIds]);
+  const selectedPcSet = new Set(selectedPcIds);
   const modeMeta = DEFENSE_MODE_META[defenseMode];
   const diffMeta = getDifficultyMeta(difficulty);
 
