@@ -31,6 +31,7 @@ import { GmTaskModal } from './components/GmTaskModal';
 import { NpcCreateModal } from './components/NpcCreateModal';
 import { NpcSheetView } from './components/NpcSheetView';
 import { RollLog } from './components/RollLog';
+import { EntitySyncQueue } from '../lib/entitySyncQueue';
 
 const TASKS_STORAGE_KEY = 'cypher-gm-tasks-v1';
 
@@ -54,12 +55,94 @@ export default function CypherDashboard() {
   const [error, setError] = useState<string | null>(null);
 
   const storageHydratedRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const characterSyncRef = useRef<EntitySyncQueue<CypherCharacter> | null>(null);
+  const npcSyncRef = useRef<EntitySyncQueue<NpcTarget> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const getCharacterSyncQueue = useCallback(() => {
+    if (!characterSyncRef.current) {
+      characterSyncRef.current = new EntitySyncQueue<CypherCharacter>({
+        persist: async (char, signal) => {
+          const res = await fetch(`/api/characters/${char.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(char),
+            signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(
+              typeof data?.error === 'string' ? data.error : 'Failed to update character.'
+            );
+          }
+          return data as CypherCharacter;
+        },
+        onConfirmed: (updated) => {
+          if (!isMountedRef.current) return;
+          setError(null);
+          setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+        },
+        onError: (id, err, lastConfirmed) => {
+          console.error('Failed to update character:', err);
+          if (!isMountedRef.current) return;
+          setError(err.message || 'Failed to update character.');
+          if (lastConfirmed) {
+            setCharacters((prev) => prev.map((c) => (c.id === id ? lastConfirmed : c)));
+          }
+        },
+      });
+    }
+    return characterSyncRef.current;
+  }, []);
+
+  const getNpcSyncQueue = useCallback(() => {
+    if (!npcSyncRef.current) {
+      npcSyncRef.current = new EntitySyncQueue<NpcTarget>({
+        persist: async (npc, signal) => {
+          const res = await fetch(`/api/npcs/${npc.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(npc),
+            signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            throw new Error(
+              typeof data?.error === 'string' ? data.error : 'Failed to update NPC.'
+            );
+          }
+          return data as NpcTarget;
+        },
+        onConfirmed: (saved) => {
+          if (!isMountedRef.current) return;
+          setError(null);
+          setNpcs((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+        },
+        onError: (id, err, lastConfirmed) => {
+          console.error('Failed to update NPC:', err);
+          if (!isMountedRef.current) return;
+          setError(err.message || 'Failed to update NPC.');
+          if (lastConfirmed) {
+            setNpcs((prev) => prev.map((n) => (n.id === id ? lastConfirmed : n)));
+          }
+        },
+      });
+    }
+    return npcSyncRef.current;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/characters');
+        const res = await fetch('/api/characters', { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok || !Array.isArray(data)) {
@@ -69,7 +152,12 @@ export default function CypherDashboard() {
           return;
         }
         setError(null);
-        setCharacters(data);
+        getCharacterSyncQueue().seedMany(data);
+        setCharacters((prev) => {
+          if (prev.length === 0) return data;
+          const fetchedIds = new Set(data.map((c: CypherCharacter) => c.id));
+          return [...data, ...prev.filter((c) => !fetchedIds.has(c.id))];
+        });
         setActiveIds((prev) =>
           prev.size === 0 && data.length > 0
             ? new Set(data.map((c: CypherCharacter) => c.id))
@@ -86,13 +174,13 @@ export default function CypherDashboard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [getCharacterSyncQueue]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/npcs');
+        const res = await fetch('/api/npcs', { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok || !Array.isArray(data)) {
@@ -101,7 +189,12 @@ export default function CypherDashboard() {
           );
           return;
         }
-        setNpcs(data);
+        getNpcSyncQueue().seedMany(data);
+        setNpcs((prev) => {
+          if (prev.length === 0) return data;
+          const fetchedIds = new Set(data.map((n: NpcTarget) => n.id));
+          return [...data, ...prev.filter((n) => !fetchedIds.has(n.id))];
+        });
       } catch (err) {
         if (cancelled) return;
         console.error('Failed to fetch NPCs:', err);
@@ -111,13 +204,13 @@ export default function CypherDashboard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [getNpcSyncQueue]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/game-log');
+        const res = await fetch('/api/game-log', { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok || !Array.isArray(data)) {
@@ -126,7 +219,11 @@ export default function CypherDashboard() {
           );
           return;
         }
-        setRollLog(data);
+        setRollLog((prev) => {
+          if (prev.length === 0) return data;
+          const fetchedIds = new Set(data.map((e: DiceRollLogEntry) => e.id));
+          return [...prev.filter((e) => !fetchedIds.has(e.id)), ...data];
+        });
       } catch (err) {
         if (cancelled) return;
         console.error('Failed to fetch game log:', err);
@@ -172,75 +269,69 @@ export default function CypherDashboard() {
     }
   }, [tasks]);
 
-  const handleCreateNpc = useCallback(async (npc: NpcTarget) => {
-    try {
-      const res = await fetch('/api/npcs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(npc),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Failed to create NPC.'
-        );
-        return;
-      }
-      setError(null);
-      setNpcs((prev) => [...prev, data as NpcTarget]);
-      setShowNpcModal(false);
-    } catch (err) {
-      console.error('Failed to create NPC:', err);
-      setError('Failed to create NPC.');
-    }
-  }, []);
-
-  const handleUpdateNpc = useCallback(async (updated: NpcTarget) => {
-    setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-    try {
-      const res = await fetch(`/api/npcs/${updated.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Failed to update NPC.'
-        );
-        return;
-      }
-      setError(null);
-      const saved = data as NpcTarget;
-      setNpcs((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
-    } catch (err) {
-      console.error('Failed to update NPC:', err);
-      setError('Failed to update NPC.');
-    }
-  }, []);
-
-  const handleDeleteNpc = useCallback(async (id: string) => {
-    try {
-      const res = await fetch(`/api/npcs/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
+  const handleCreateNpc = useCallback(
+    async (npc: NpcTarget) => {
+      try {
+        const res = await fetch('/api/npcs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(npc),
+        });
         const data = await res.json().catch(() => null);
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Failed to delete NPC.'
-        );
-        return;
+        if (!res.ok) {
+          setError(
+            typeof data?.error === 'string' ? data.error : 'Failed to create NPC.'
+          );
+          return;
+        }
+        setError(null);
+        const created = data as NpcTarget;
+        getNpcSyncQueue().seed(created);
+        setNpcs((prev) => [...prev, created]);
+        setShowNpcModal(false);
+      } catch (err) {
+        console.error('Failed to create NPC:', err);
+        setError('Failed to create NPC.');
       }
-      setError(null);
-      setNpcs((prev) => prev.filter((n) => n.id !== id));
-      setExpandedNpcId((prev) => (prev === id ? null : prev));
-    } catch (err) {
-      console.error('Failed to delete NPC:', err);
-      setError('Failed to delete NPC.');
-    }
-  }, []);
+    },
+    [getNpcSyncQueue]
+  );
+
+  const handleUpdateNpc = useCallback(
+    (updated: NpcTarget) => {
+      setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      return getNpcSyncQueue().enqueue(updated);
+    },
+    [getNpcSyncQueue]
+  );
+
+  const handleDeleteNpc = useCallback(
+    async (id: string) => {
+      getNpcSyncQueue().cancel(id);
+      try {
+        const res = await fetch(`/api/npcs/${id}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          setError(
+            typeof data?.error === 'string' ? data.error : 'Failed to delete NPC.'
+          );
+          return;
+        }
+        setError(null);
+        setNpcs((prev) => prev.filter((n) => n.id !== id));
+        setExpandedNpcId((prev) => (prev === id ? null : prev));
+      } catch (err) {
+        console.error('Failed to delete NPC:', err);
+        setError('Failed to delete NPC.');
+      }
+    },
+    [getNpcSyncQueue]
+  );
 
   const persistLogEntries = useCallback(async (entries: DiceRollLogEntry[]) => {
     if (entries.length === 0) return;
     setRollLog((prev) => [...entries, ...prev]);
+    const entryIds = new Set(entries.map((e) => e.id));
     try {
       const res = await fetch('/api/game-log', {
         method: 'POST',
@@ -249,6 +340,7 @@ export default function CypherDashboard() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
+        setRollLog((prev) => prev.filter((e) => !entryIds.has(e.id)));
         setError(
           typeof data?.error === 'string' ? data.error : 'Failed to save game log entry.'
         );
@@ -257,6 +349,7 @@ export default function CypherDashboard() {
       setError(null);
     } catch (err) {
       console.error('Failed to save game log entry:', err);
+      setRollLog((prev) => prev.filter((e) => !entryIds.has(e.id)));
       setError('Failed to save game log entry.');
     }
   }, []);
@@ -471,6 +564,7 @@ export default function CypherDashboard() {
       }
       setError(null);
       const newChar: CypherCharacter = data;
+      getCharacterSyncQueue().seed(newChar);
       setCharacters((prev) => [...prev, newChar]);
       setActiveIds((prev) => new Set([...Array.from(prev), newChar.id]));
       setIsCreating(false);
@@ -494,6 +588,7 @@ export default function CypherDashboard() {
 
   const deleteCharacter = async (id: string) => {
     if (!confirm('Are you sure you want to delete this character?')) return;
+    getCharacterSyncQueue().cancel(id);
     try {
       const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
       if (!res.ok) {
@@ -517,30 +612,16 @@ export default function CypherDashboard() {
     }
   };
 
-  const persistCharacter = useCallback(async (char: CypherCharacter) => {
-    // Optimistically update local state so rapid pool/wound/roll actions feel instantaneous
-    setCharacters((prev) => prev.map((c) => (c.id === char.id ? char : c)));
-    try {
-      const res = await fetch(`/api/characters/${char.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(char),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Failed to update character.'
-        );
-        return;
-      }
-      setError(null);
-      const updated: CypherCharacter = data;
-      setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-    } catch (err) {
-      console.error('Failed to update character:', err);
-      setError('Failed to update character.');
-    }
-  }, []);
+  const persistCharacter = useCallback(
+    (char: CypherCharacter) => {
+      // Optimistically update local state so rapid pool/wound/roll actions feel instantaneous.
+      // Persistence is serialized & coalesced per character ID so stale DB responses never
+      // overwrite newer local edits or race out-of-order in Firestore.
+      setCharacters((prev) => prev.map((c) => (c.id === char.id ? char : c)));
+      return getCharacterSyncQueue().enqueue(char);
+    },
+    [getCharacterSyncQueue]
+  );
 
   const handleTriggerIntrusion = useCallback(
     async ({
@@ -567,8 +648,8 @@ export default function CypherDashboard() {
             xpTotalEarned: target.advancement.xpTotalEarned + 1,
           },
         };
-        await persistCharacter(updatedTarget);
-        if (ally) {
+        const saves: Array<Promise<boolean>> = [persistCharacter(updatedTarget)];
+        if (ally && ally.id !== target.id) {
           const updatedAlly: CypherCharacter = {
             ...ally,
             advancement: {
@@ -577,8 +658,9 @@ export default function CypherDashboard() {
               xpTotalEarned: ally.advancement.xpTotalEarned + 1,
             },
           };
-          await persistCharacter(updatedAlly);
+          saves.push(persistCharacter(updatedAlly));
         }
+        await Promise.all(saves);
       }
 
       handleLogRoll({
