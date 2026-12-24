@@ -469,7 +469,7 @@ export enum LegacyDamageTrack {
 }
 
 export interface LegacyCharacterRow {
-  id: number;
+  id: string | number;
   createdAt: string | Date;
   updatedAt: string | Date;
   name: string;
@@ -493,11 +493,11 @@ export interface LegacyCharacterRow {
   armor: number;
   schemaVersion?: string | null;
   sheetData?: unknown;
-  skills?: Array<{ id: number; name: string; level: string; characterId: number }>;
-  abilities?: Array<{ id: number; name: string; description: string | null; cost: number; statType: string | null; characterId: number }>;
-  cyphers?: Array<{ id: number; name: string; level: number | null; effect: string | null; characterId: number }>;
-  artifacts?: Array<{ id: number; name: string; level: number | null; effect: string | null; depletion: string | null; characterId: number }>;
-  inventory?: Array<{ id: number; name: string; description: string | null; characterId: number }>;
+  skills?: Array<{ id: string | number; name: string; level: string; characterId?: string | number }>;
+  abilities?: Array<{ id: string | number; name: string; description: string | null; cost: number; statType: string | null; characterId?: string | number }>;
+  cyphers?: Array<{ id: string | number; name: string; level: number | null; effect: string | null; characterId?: string | number }>;
+  artifacts?: Array<{ id: string | number; name: string; level: number | null; effect: string | null; depletion: string | null; characterId?: string | number }>;
+  inventory?: Array<{ id: string | number; name: string; description: string | null; characterId?: string | number }>;
 }
 
 // ============================================================================

@@ -26,20 +26,28 @@ export default function CypherDashboard() {
   const [showHidden, setShowHidden] = useState(false);
   const [rollerPreset, setRollerPreset] = useState<DiceRollPreset | null>(null);
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchCharacters = useCallback(async () => {
     try {
       const res = await fetch('/api/characters');
       const data = await res.json();
-      if (!Array.isArray(data)) return;
+      if (!res.ok || !Array.isArray(data)) {
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to load characters.'
+        );
+        return;
+      }
+      setError(null);
       setCharacters(data);
       setActiveIds((prev) =>
         prev.size === 0 && data.length > 0
           ? new Set(data.map((c: CypherCharacter) => c.id))
           : prev
       );
-    } catch (error) {
-      console.error('Failed to fetch characters:', error);
+    } catch (err) {
+      console.error('Failed to fetch characters:', err);
+      setError('Failed to load characters.');
     }
   }, []);
 
@@ -64,14 +72,22 @@ export default function CypherDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(char),
       });
-      if (!res.ok) return;
-      const newChar: CypherCharacter = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to create character.'
+        );
+        return;
+      }
+      setError(null);
+      const newChar: CypherCharacter = data;
       setCharacters((prev) => [...prev, newChar]);
       setActiveIds((prev) => new Set([...Array.from(prev), newChar.id]));
       setIsCreating(false);
       setExpandedId(newChar.id);
-    } catch (error) {
-      console.error('Failed to create character:', error);
+    } catch (err) {
+      console.error('Failed to create character:', err);
+      setError('Failed to create character.');
     }
   };
 
@@ -89,7 +105,15 @@ export default function CypherDashboard() {
   const deleteCharacter = async (id: string) => {
     if (!confirm('Are you sure you want to delete this character?')) return;
     try {
-      await fetch(`/api/characters/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to delete character.'
+        );
+        return;
+      }
+      setError(null);
       setCharacters((prev) => prev.filter((c) => c.id !== id));
       setActiveIds((prev) => {
         const next = new Set(prev);
@@ -97,8 +121,9 @@ export default function CypherDashboard() {
         return next;
       });
       if (expandedId === id) setExpandedId(null);
-    } catch (error) {
-      console.error('Failed to delete character:', error);
+    } catch (err) {
+      console.error('Failed to delete character:', err);
+      setError('Failed to delete character.');
     }
   };
 
@@ -111,11 +136,19 @@ export default function CypherDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(char),
       });
-      if (!res.ok) return;
-      const updated: CypherCharacter = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to update character.'
+        );
+        return;
+      }
+      setError(null);
+      const updated: CypherCharacter = data;
       setCharacters((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-    } catch (error) {
-      console.error('Failed to update character:', error);
+    } catch (err) {
+      console.error('Failed to update character:', err);
+      setError('Failed to update character.');
     }
   }, []);
 
@@ -130,6 +163,18 @@ export default function CypherDashboard() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 font-[family-name:var(--font-geist-mono)] pb-8">
+      {error && (
+        <div className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+          <span>{error}</span>
+          <button
+            onClick={() => setError(null)}
+            className="text-red-400 hover:text-red-200"
+            aria-label="Dismiss error"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* Hidden Characters Drawer */}
       {showHidden && (
         <div className="fixed top-2 right-2 z-40 w-64 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-4 overflow-y-auto max-h-[70vh]">
