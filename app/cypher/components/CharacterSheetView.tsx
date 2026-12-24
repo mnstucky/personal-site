@@ -549,7 +549,11 @@ export function CharacterSheetView({
                       {task.title && (
                         <div className="text-sm font-bold text-amber-100">{task.title}</div>
                       )}
-                      <p className="text-xs text-zinc-200">{task.description}</p>
+                      {task.description &&
+                        task.description !== task.title &&
+                        task.description !== GM_TASK_TYPE_META[task.taskType].label && (
+                          <p className="text-xs text-zinc-200">{task.description}</p>
+                        )}
                       {(task.gmModifiers.length > 0 || task.coopActions.length > 0) && (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {task.gmModifiers.map((m) => (

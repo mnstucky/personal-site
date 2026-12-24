@@ -69,7 +69,6 @@ export function GmTaskModal({
   const [taskType, setTaskType] = useState<GmTaskType>('action');
   const [stat, setStat] = useState<StatName>('intellect');
   const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
   const [baseDifficulty, setBaseDifficulty] = useState(3);
   const [revealTarget, setRevealTarget] = useState(false);
   const [abilityCost, setAbilityCost] = useState(0);
@@ -131,9 +130,10 @@ export function GmTaskModal({
   };
 
   const handleSubmitTask = () => {
-    if (selectedPcIds.length === 0 || !description.trim()) return;
+    if (selectedPcIds.length === 0) return;
     const now = new Date().toISOString();
     const groupId = selectedPcIds.length > 1 ? makeId('grp') : undefined;
+    const taskLabel = title.trim() || GM_TASK_TYPE_META[taskType].label;
     const tasks: GmTask[] = selectedPcIds.map((pcId) => {
       const pc = characters.find((c) => c.id === pcId);
       return {
@@ -142,7 +142,7 @@ export function GmTaskModal({
         assignedPcId: pcId,
         assignedPcName: pc?.name ?? 'Unknown PC',
         title: title.trim() || undefined,
-        description: description.trim(),
+        description: taskLabel,
         taskType,
         stat,
         baseDifficulty,
@@ -325,21 +325,14 @@ export function GmTaskModal({
               </div>
             </div>
 
-            {/* Title & Description */}
-            <div className="space-y-2">
+            {/* Optional Label */}
+            <div>
               <input
                 type="text"
                 placeholder="Short label (optional, e.g. Dodge Falling Boulder)"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-1.5 text-xs text-zinc-100 focus:outline-none"
-              />
-              <textarea
-                rows={2}
-                placeholder="Describe what the PC is attempting or resisting, plus diegetic cues they would reasonably know..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none resize-none"
               />
             </div>
 
@@ -543,7 +536,7 @@ export function GmTaskModal({
               <button
                 type="button"
                 onClick={handleSubmitTask}
-                disabled={selectedPcIds.length === 0 || !description.trim()}
+                disabled={selectedPcIds.length === 0}
                 className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-lg shadow-amber-900/20"
               >
                 Send Request{selectedPcIds.length > 1 ? ` (${selectedPcIds.length} PCs)` : ''}

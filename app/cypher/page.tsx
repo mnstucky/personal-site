@@ -125,6 +125,9 @@ export default function CypherDashboard() {
           t.gmModifiers.length > 0
             ? ` · Mods: ${t.gmModifiers.map((m) => `${m.label} ${m.steps > 0 ? `+${m.steps}` : m.steps}`).join(', ')}`
             : '';
+        const label = t.title ?? GM_TASK_TYPE_META[t.taskType].label;
+        const summaryPrefix =
+          t.description && t.description !== label ? `${t.description} ` : '';
         return {
           id: makeId('log'),
           timestamp: t.createdAt,
@@ -135,11 +138,11 @@ export default function CypherDashboard() {
           kind: 'task',
           taskType: t.taskType,
           stat: t.stat,
-          label: t.title ?? GM_TASK_TYPE_META[t.taskType].label,
+          label,
           description: t.description,
           revealTarget: t.revealTarget,
           baseDifficulty: t.baseDifficulty,
-          summary: `${t.description} (${cue}${modText})`,
+          summary: `${summaryPrefix}(${cue}${modText})`,
         };
       });
       setRollLog((prev) => [...logEntries, ...prev].slice(0, 60));
