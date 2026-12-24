@@ -190,13 +190,18 @@ export function RollLog({
               className="px-3 py-2 flex flex-col gap-1 text-xs"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className={`px-1.5 py-0.5 rounded border font-bold text-[11px] shrink-0 ${badgeColor}`}>
-                  {entry.d20 !== undefined
-                    ? `d20: ${entry.d20}`
-                    : entry.dieLabel
-                      ? `${entry.dieLabel}: ${entry.dieValue}`
-                      : 'ROLL'}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className={`px-1.5 py-0.5 rounded border font-bold text-[11px] shrink-0 ${badgeColor}`}>
+                    {entry.d20 !== undefined
+                      ? `d20: ${entry.d20}`
+                      : entry.dieLabel
+                        ? `${entry.dieLabel}: ${entry.dieValue}`
+                        : 'ROLL'}
+                  </span>
+                  <span className="text-[11px] font-medium text-zinc-300 truncate">
+                    {entry.characterName}
+                  </span>
+                </div>
                 <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
                   {new Date(entry.timestamp).toLocaleTimeString([], {
                     hour: '2-digit',
@@ -206,10 +211,7 @@ export function RollLog({
                 </span>
               </div>
               <div className="min-w-0">
-                <div className="font-bold text-zinc-100 truncate">
-                  {entry.label}{' '}
-                  <span className="text-zinc-500 font-normal">· {entry.characterName}</span>
-                </div>
+                <div className="font-bold text-zinc-100 truncate">{entry.label}</div>
                 <div className="text-[11px] text-zinc-400 break-words">
                   {entry.summary}
                   {entry.initiativeTotal !== undefined
