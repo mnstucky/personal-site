@@ -145,7 +145,7 @@ export default function PasswordGate({ children }: { children: ReactNode }) {
               </h1>
               <p className='text-xs text-zinc-400 leading-relaxed'>
                 {status === 'setup'
-                  ? 'One-time setup. Choose a password to protect this site.'
+                  ? 'One-time setup. Choose a password to protect Cypher.'
                   : 'Enter the password to continue.'}
               </p>
             </div>
