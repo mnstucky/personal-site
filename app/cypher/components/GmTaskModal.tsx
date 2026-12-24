@@ -3,15 +3,12 @@
 import { useState } from 'react';
 import {
   CypherCharacter,
-  GmModifier,
   GmTask,
   GmTaskType,
   StatName,
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
-  PRESET_GM_MODIFIERS,
-  ensureGmModifier,
   getDifficultyMeta,
   makeId,
 } from '../../lib/cypherRules';
@@ -76,9 +73,6 @@ export function GmTaskModal({
   const [isRetry, setIsRetry] = useState(false);
   const [isLuckyShot, setIsLuckyShot] = useState(false);
   const [objectArmor, setObjectArmor] = useState<number>(3);
-  const [gmModifiers, setGmModifiers] = useState<GmModifier[]>([]);
-  const [customModLabel, setCustomModLabel] = useState('');
-  const [customModSteps, setCustomModSteps] = useState(1);
 
   // Intrusion Form State
   const [intrusionTargetId, setIntrusionTargetId] = useState<string>(
@@ -91,11 +85,6 @@ export function GmTaskModal({
   const [intrusionAwardXp, setIntrusionAwardXp] = useState(true);
 
   const diffMeta = getDifficultyMeta(baseDifficulty);
-  const gmModSum = gmModifiers.reduce((sum, m) => sum + m.steps, 0);
-  const effectiveGmDiff = Math.max(
-    0,
-    Math.min(10, baseDifficulty + gmModSum + (isLuckyShot ? 4 : 0))
-  );
 
   const togglePc = (id: string) => {
     setSelectedPcIds((prev) =>
@@ -109,24 +98,6 @@ export function GmTaskModal({
     if (nextType === 'object_damage') {
       setObjectArmor(baseDifficulty);
     }
-  };
-
-  const addPresetMod = (label: string, steps: number) => {
-    setGmModifiers((prev) => {
-      if (prev.some((m) => m.label === label && m.steps === steps)) return prev;
-      return [...prev, ensureGmModifier(label, steps)];
-    });
-  };
-
-  const addCustomMod = () => {
-    if (!customModLabel.trim() || customModSteps === 0) return;
-    setGmModifiers((prev) => [...prev, ensureGmModifier(customModLabel.trim(), customModSteps)]);
-    setCustomModLabel('');
-    setCustomModSteps(1);
-  };
-
-  const removeMod = (id: string) => {
-    setGmModifiers((prev) => prev.filter((m) => m.id !== id));
   };
 
   const handleSubmitTask = () => {
@@ -146,7 +117,7 @@ export function GmTaskModal({
         taskType,
         stat,
         baseDifficulty,
-        gmModifiers,
+        gmModifiers: [],
         revealTarget,
         abilityCost: abilityCost > 0 ? abilityCost : undefined,
         isAreaAttack,
@@ -370,85 +341,6 @@ export function GmTaskModal({
                   Reveal exact Difficulty &amp; TN
                 </label>
               </div>
-            </div>
-
-            {/* GM Situational Modifiers */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold">
-                  GM Situational Modifiers (Ease − / Hinder +)
-                </label>
-                <span className="text-[10px] text-zinc-400">
-                  GM-adjusted Diff: <strong className="text-amber-300">{effectiveGmDiff}</strong>
-                  {revealTarget ? ` (TN ${effectiveGmDiff * 3})` : ''}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-1">
-                {PRESET_GM_MODIFIERS.map((p) => (
-                  <button
-                    type="button"
-                    key={p.label}
-                    onClick={() => addPresetMod(p.label, p.steps)}
-                    className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
-                      p.steps < 0
-                        ? 'bg-emerald-950/30 border-emerald-900/60 text-emerald-300 hover:bg-emerald-950/60'
-                        : 'bg-red-950/30 border-red-900/60 text-red-300 hover:bg-red-950/60'
-                    }`}
-                  >
-                    {p.label} ({p.steps > 0 ? `+${p.steps}` : p.steps})
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  placeholder="Custom modifier..."
-                  value={customModLabel}
-                  onChange={(e) => setCustomModLabel(e.target.value)}
-                  className="flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-100"
-                />
-                <input
-                  type="number"
-                  value={customModSteps}
-                  onChange={(e) => setCustomModSteps(parseInt(e.target.value || '0', 10))}
-                  className="w-16 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-xs text-zinc-100 text-center"
-                  title="Positive hinders (+1/+2...), negative eases (-1/-2...)"
-                />
-                <button
-                  type="button"
-                  onClick={addCustomMod}
-                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs font-bold"
-                >
-                  Add
-                </button>
-              </div>
-
-              {gmModifiers.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {gmModifiers.map((m) => (
-                    <span
-                      key={m.id}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] border ${
-                        m.steps < 0
-                          ? 'bg-emerald-950/50 border-emerald-800 text-emerald-200'
-                          : 'bg-red-950/50 border-red-800 text-red-200'
-                      }`}
-                    >
-                      {m.label} ({m.steps > 0 ? `+${m.steps} hinder` : `${m.steps} ease`})
-                      <button
-                        type="button"
-                        onClick={() => removeMod(m.id)}
-                        className="hover:text-white leading-none"
-                        aria-label={`Remove ${m.label}`}
-                      >
-                        &times;
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
 
             {/* Flags & Optional Costs */}
