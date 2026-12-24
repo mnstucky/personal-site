@@ -543,7 +543,7 @@ export function DiceRollerModal({
 
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
-                Effort (Ease) · Cap {character.maxEffort}
+                Effort
               </label>
               <div className="flex items-center gap-1">
                 <button
