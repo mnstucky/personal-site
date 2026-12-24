@@ -85,7 +85,7 @@ export function CharacterSheetEditor({
         <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
           Identity & Character Sentence
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <Field label="Name">
             <input
               value={form.name}
@@ -111,13 +111,6 @@ export function CharacterSheetEditor({
             <input
               value={form.playerName ?? ''}
               onChange={(e) => setForm({ ...form, playerName: e.target.value })}
-              className={inputCls}
-            />
-          </Field>
-          <Field label="Campaign">
-            <input
-              value={form.campaignName ?? ''}
-              onChange={(e) => setForm({ ...form, campaignName: e.target.value })}
               className={inputCls}
             />
           </Field>
