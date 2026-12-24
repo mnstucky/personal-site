@@ -464,14 +464,11 @@ export function DiceRollerModal({
                 </div>
               ) : (
                 <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80">
-                  <span className="text-xs text-zinc-400">
+                  <span className="text-sm font-bold text-violet-300">
                     {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
                   </span>
-                  <span className="text-sm font-bold text-violet-300">
-                    Diff {baseDifficulty}{' '}
-                    <span className="text-[10px] text-zinc-500 font-normal">
-                      (TN {baseDifficulty * 3})
-                    </span>
+                  <span className="text-[10px] text-zinc-500 font-normal">
+                    (Diff {baseDifficulty})
                   </span>
                 </div>
               )}
