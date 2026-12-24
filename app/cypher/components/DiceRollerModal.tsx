@@ -90,7 +90,6 @@ export function DiceRollerModal({
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
   const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
   const [weaponBaseDamage, setWeaponBaseDamage] = useState<number>(preset?.weaponBaseDamage ?? 0);
-  const [flatBonusDamage, setFlatBonusDamage] = useState<number>(0);
   const [chosenNaturalMode, setChosenNaturalMode] = useState<'damage' | 'effect'>('damage');
   const [autoSpendPool, setAutoSpendPool] = useState<boolean>(true);
   const [applyActiveEffects, setApplyActiveEffects] = useState<boolean>(true);
@@ -114,7 +113,6 @@ export function DiceRollerModal({
     specialLabel?: string;
     bonusDamage: number;
     baseDamagePart: number;
-    flatBonusPart: number;
     effortDamagePart: number;
     effortForDamageUsed: number;
     areaAttackUsed: boolean;
@@ -155,7 +153,6 @@ export function DiceRollerModal({
     setIsAttack(preset.isAttack ?? false);
     setIsAreaAttack(!!preset.gmTask?.isAreaAttack);
     setWeaponBaseDamage(preset.weaponBaseDamage ?? 0);
-    setFlatBonusDamage(0);
     setChosenNaturalMode('damage');
     setLastRoll(null);
   }, [preset]);
@@ -310,7 +307,7 @@ export function DiceRollerModal({
     const effortDamagePart = effortForDamage * dmgPerEffort;
     const totalDamage =
       isAttack && outcome.succeeded
-        ? weaponBaseDamage + flatBonusDamage + effortDamagePart + outcome.bonusDamage
+        ? weaponBaseDamage + effortDamagePart + outcome.bonusDamage
         : undefined;
 
     const initiativeTotal = isInitiative
@@ -327,7 +324,6 @@ export function DiceRollerModal({
       specialLabel: outcome.specialLabel,
       bonusDamage: outcome.bonusDamage,
       baseDamagePart: weaponBaseDamage,
-      flatBonusPart: flatBonusDamage,
       effortDamagePart,
       effortForDamageUsed: effortForDamage,
       areaAttackUsed: isAreaAttack,
@@ -662,25 +658,12 @@ export function DiceRollerModal({
                 {isAttack && (
                   <>
                     <label className="flex items-center gap-1 text-zinc-400">
-                      Base dmg:
+                      Damage:
                       <input
                         type="number"
                         min={0}
                         value={weaponBaseDamage}
                         onChange={(e) => setWeaponBaseDamage(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                        className="w-12 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-xs text-zinc-100"
-                      />
-                    </label>
-                    <label
-                      className="flex items-center gap-1 text-zinc-400"
-                      title="Flat bonus damage from cyphers, poisons, special ammo, or fighting abilities"
-                    >
-                      Bonus dmg:
-                      <input
-                        type="number"
-                        min={0}
-                        value={flatBonusDamage}
-                        onChange={(e) => setFlatBonusDamage(Math.max(0, parseInt(e.target.value || '0', 10)))}
                         className="w-12 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-xs text-zinc-100"
                       />
                     </label>
@@ -1112,13 +1095,9 @@ export function DiceRollerModal({
                         hasNatChoice && chosenNaturalMode === 'effect' ? 0 : lastRoll.bonusDamage;
                       const effectiveDamage =
                         lastRoll.baseDamagePart +
-                        lastRoll.flatBonusPart +
                         lastRoll.effortDamagePart +
                         natBonusUsed;
-                      const breakdownParts = [`Base ${lastRoll.baseDamagePart}`];
-                      if (lastRoll.flatBonusPart > 0) {
-                        breakdownParts.push(`Bonus +${lastRoll.flatBonusPart}`);
-                      }
+                      const breakdownParts = [`Damage ${lastRoll.baseDamagePart}`];
                       if (lastRoll.effortForDamageUsed > 0) {
                         breakdownParts.push(
                           `Effort +${lastRoll.effortDamagePart} (${lastRoll.effortForDamageUsed}×${lastRoll.areaAttackUsed ? 2 : 3})`
