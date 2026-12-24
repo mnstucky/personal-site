@@ -251,7 +251,7 @@ export function DiceRollerModal({
     if (
       outcome.succeeded &&
       !lastRoll?.succeeded &&
-      preset?.kind === 'treatment' &&
+      (preset?.kind === 'treatment' || preset?.kind === 'recovery') &&
       preset.treatmentSeverity &&
       updatedChar.wounds[preset.treatmentSeverity].current > 0
     ) {
