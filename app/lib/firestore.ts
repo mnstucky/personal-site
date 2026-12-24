@@ -2,6 +2,8 @@ import { applicationDefault, cert, getApp, getApps, initializeApp } from 'fireba
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 export const CHARACTERS_COLLECTION = 'characters';
+export const NPCS_COLLECTION = 'npcs';
+export const GAME_LOG_COLLECTION = 'game_log';
 
 declare global {
   var __firestoreDb: Firestore | undefined;

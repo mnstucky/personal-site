@@ -656,12 +656,14 @@ export type GameLogEntryType =
   | 'task_assigned'
   | 'task_cancelled'
   | 'coop_action'
-  | 'gm_intrusion';
+  | 'gm_intrusion'
+  | 'note';
 
 export interface DiceRollLogEntry {
   id: string;
   timestamp: string;
   entryType?: GameLogEntryType;
+  isPrivate?: boolean;
   taskId?: string;
   characterId: string;
   characterName: string;

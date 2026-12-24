@@ -31,8 +31,6 @@ import { NpcSheetView } from './components/NpcSheetView';
 import { RollLog } from './components/RollLog';
 
 const TASKS_STORAGE_KEY = 'cypher-gm-tasks-v1';
-const LOG_STORAGE_KEY = 'cypher-game-log-v1';
-const NPCS_STORAGE_KEY = 'cypher-npcs-v1';
 
 export default function CypherDashboard() {
   const [characters, setCharacters] = useState<CypherCharacter[]>([]);
@@ -50,6 +48,7 @@ export default function CypherDashboard() {
   const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
   const [showNpcModal, setShowNpcModal] = useState(false);
   const [isLoadingCharacters, setIsLoadingCharacters] = useState(true);
+  const [isLoadingLog, setIsLoadingLog] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const storageHydratedRef = useRef(false);
@@ -87,27 +86,67 @@ export default function CypherDashboard() {
     };
   }, []);
 
-  // Hydrate GM tasks, NPCs & game log from localStorage
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/npcs');
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !Array.isArray(data)) {
+          setError(
+            typeof data?.error === 'string' ? data.error : 'Failed to load NPCs.'
+          );
+          return;
+        }
+        setNpcs(data);
+      } catch (err) {
+        if (cancelled) return;
+        console.error('Failed to fetch NPCs:', err);
+        setError('Failed to load NPCs.');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/game-log');
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !Array.isArray(data)) {
+          setError(
+            typeof data?.error === 'string' ? data.error : 'Failed to load game log.'
+          );
+          return;
+        }
+        setRollLog(data);
+      } catch (err) {
+        if (cancelled) return;
+        console.error('Failed to fetch game log:', err);
+        setError('Failed to load game log.');
+      } finally {
+        if (!cancelled) setIsLoadingLog(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate GM tasks from localStorage
   useEffect(() => {
     let cancelled = false;
     let parsedTasks: GmTask[] | null = null;
-    let parsedLog: DiceRollLogEntry[] | null = null;
-    let parsedNpcs: NpcTarget[] | null = null;
     try {
       const savedTasks = localStorage.getItem(TASKS_STORAGE_KEY);
       if (savedTasks) {
         const parsed = JSON.parse(savedTasks);
         if (Array.isArray(parsed)) parsedTasks = parsed;
-      }
-      const savedLog = localStorage.getItem(LOG_STORAGE_KEY);
-      if (savedLog) {
-        const parsed = JSON.parse(savedLog);
-        if (Array.isArray(parsed)) parsedLog = parsed;
-      }
-      const savedNpcs = localStorage.getItem(NPCS_STORAGE_KEY);
-      if (savedNpcs) {
-        const parsed = JSON.parse(savedNpcs);
-        if (Array.isArray(parsed)) parsedNpcs = parsed;
       }
     } catch {
       // Ignore storage parse errors
@@ -116,8 +155,6 @@ export default function CypherDashboard() {
     queueMicrotask(() => {
       if (cancelled) return;
       if (parsedTasks) setTasks(parsedTasks);
-      if (parsedLog) setRollLog(parsedLog);
-      if (parsedNpcs) setNpcs(parsedNpcs);
     });
     return () => {
       cancelled = true;
@@ -133,40 +170,137 @@ export default function CypherDashboard() {
     }
   }, [tasks]);
 
-  useEffect(() => {
-    if (!storageHydratedRef.current) return;
+  const handleCreateNpc = useCallback(async (npc: NpcTarget) => {
     try {
-      localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(rollLog.slice(0, 60)));
-    } catch {
-      // Ignore quota errors
+      const res = await fetch('/api/npcs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(npc),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to create NPC.'
+        );
+        return;
+      }
+      setError(null);
+      setNpcs((prev) => [...prev, data as NpcTarget]);
+      setShowNpcModal(false);
+    } catch (err) {
+      console.error('Failed to create NPC:', err);
+      setError('Failed to create NPC.');
     }
-  }, [rollLog]);
-
-  useEffect(() => {
-    if (!storageHydratedRef.current) return;
-    try {
-      localStorage.setItem(NPCS_STORAGE_KEY, JSON.stringify(npcs));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [npcs]);
-
-  const handleCreateNpc = useCallback((npc: NpcTarget) => {
-    setNpcs((prev) => [...prev, npc]);
-    setShowNpcModal(false);
   }, []);
 
-  const handleUpdateNpc = useCallback((updated: NpcTarget) => {
+  const handleUpdateNpc = useCallback(async (updated: NpcTarget) => {
     setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+    try {
+      const res = await fetch(`/api/npcs/${updated.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to update NPC.'
+        );
+        return;
+      }
+      setError(null);
+      const saved = data as NpcTarget;
+      setNpcs((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+    } catch (err) {
+      console.error('Failed to update NPC:', err);
+      setError('Failed to update NPC.');
+    }
   }, []);
 
-  const handleDeleteNpc = useCallback((id: string) => {
-    setNpcs((prev) => prev.filter((n) => n.id !== id));
-    setExpandedNpcId((prev) => (prev === id ? null : prev));
+  const handleDeleteNpc = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/npcs/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to delete NPC.'
+        );
+        return;
+      }
+      setError(null);
+      setNpcs((prev) => prev.filter((n) => n.id !== id));
+      setExpandedNpcId((prev) => (prev === id ? null : prev));
+    } catch (err) {
+      console.error('Failed to delete NPC:', err);
+      setError('Failed to delete NPC.');
+    }
   }, []);
 
-  const handleLogRoll = useCallback((entry: DiceRollLogEntry) => {
-    setRollLog((prev) => [entry, ...prev].slice(0, 60));
+  const persistLogEntries = useCallback(async (entries: DiceRollLogEntry[]) => {
+    if (entries.length === 0) return;
+    setRollLog((prev) => [...entries, ...prev]);
+    try {
+      const res = await fetch('/api/game-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entries.length === 1 ? entries[0] : { entries }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to save game log entry.'
+        );
+        return;
+      }
+      setError(null);
+    } catch (err) {
+      console.error('Failed to save game log entry:', err);
+      setError('Failed to save game log entry.');
+    }
+  }, []);
+
+  const handleLogRoll = useCallback(
+    (entry: DiceRollLogEntry) => {
+      void persistLogEntries([entry]);
+    },
+    [persistLogEntries]
+  );
+
+  const handleAddNote = useCallback(
+    async (text: string, isPrivate: boolean) => {
+      const entry: DiceRollLogEntry = {
+        id: makeId('note'),
+        timestamp: new Date().toISOString(),
+        entryType: 'note',
+        isPrivate,
+        characterId: '',
+        characterName: isPrivate ? 'GM (Private)' : 'Note',
+        kind: 'custom',
+        label: isPrivate ? 'Private Note' : 'Note',
+        summary: text,
+      };
+      await persistLogEntries([entry]);
+    },
+    [persistLogEntries]
+  );
+
+  const handleClearLog = useCallback(async () => {
+    if (!confirm('Clear all game log entries? This will remove them from Firebase.')) return;
+    try {
+      const res = await fetch('/api/game-log', { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(
+          typeof data?.error === 'string' ? data.error : 'Failed to clear game log.'
+        );
+        return;
+      }
+      setError(null);
+      setRollLog([]);
+    } catch (err) {
+      console.error('Failed to clear game log:', err);
+      setError('Failed to clear game log.');
+    }
   }, []);
 
   const handleAssignTasks = useCallback(
@@ -206,9 +340,9 @@ export default function CypherDashboard() {
           summary: `${summaryPrefix}(${cue}${modText})`,
         };
       });
-      setRollLog((prev) => [...logEntries, ...prev].slice(0, 60));
+      void persistLogEntries(logEntries);
     },
-    []
+    [persistLogEntries]
   );
 
   const handleResolveTask = useCallback((taskId: string, submission: GmTaskSubmission) => {
@@ -803,7 +937,9 @@ export default function CypherDashboard() {
             <RollLog
               entries={rollLog}
               pendingTasks={pendingTasks}
-              onClear={() => setRollLog([])}
+              isLoading={isLoadingLog}
+              onClear={handleClearLog}
+              onAddNote={handleAddNote}
               onSelectTask={handleSelectTaskFromLog}
               variant="inline"
             />
@@ -817,7 +953,9 @@ export default function CypherDashboard() {
               <RollLog
                 entries={rollLog}
                 pendingTasks={pendingTasks}
-                onClear={() => setRollLog([])}
+                isLoading={isLoadingLog}
+                onClear={handleClearLog}
+                onAddNote={handleAddNote}
                 onSelectTask={handleSelectTaskFromLog}
                 variant="sidebar"
                 onCollapse={() => setShowRollSidebar(false)}

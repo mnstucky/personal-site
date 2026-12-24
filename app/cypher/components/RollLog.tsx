@@ -1,35 +1,212 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import { DiceRollLogEntry, GmTask } from '../../types/cypher';
 import { COOP_ACTION_LABELS, GM_TASK_TYPE_META } from '../../lib/cypherRules';
 
 interface RollLogProps {
   entries: DiceRollLogEntry[];
   pendingTasks?: GmTask[];
+  isLoading?: boolean;
   onClear: () => void;
+  onAddNote?: (text: string, isPrivate: boolean) => void | Promise<void>;
   onSelectTask?: (task: GmTask) => void;
   variant?: 'inline' | 'sidebar';
   onCollapse?: () => void;
 }
 
+function toLocalDateKey(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getTodayLocalDateKey(): string {
+  return toLocalDateKey(new Date().toISOString());
+}
+
+function formatEntryForDownload(entry: DiceRollLogEntry): string {
+  const time = new Date(entry.timestamp).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const entryType = entry.entryType ?? 'roll';
+  const privatePrefix = entry.isPrivate ? '[PRIVATE] ' : '';
+
+  if (entryType === 'note') {
+    const label = entry.isPrivate ? 'PRIVATE NOTE' : 'NOTE';
+    return `[${time}] ${label}\n${entry.summary}`;
+  }
+
+  if (entryType === 'task_assigned') {
+    const meta = entry.taskType
+      ? ` [${GM_TASK_TYPE_META[entry.taskType].short} · ${entry.stat ?? '—'}]`
+      : '';
+    return `[${time}] ${privatePrefix}GM TASK -> ${entry.characterName}${meta}: ${entry.label}\n${entry.summary}`;
+  }
+
+  if (entryType === 'task_cancelled') {
+    return `[${time}] ${privatePrefix}TASK CANCELLED: ${entry.label} · ${entry.characterName}`;
+  }
+
+  if (entryType === 'coop_action') {
+    const kindLabel = entry.coopKind ? COOP_ACTION_LABELS[entry.coopKind].label : 'Action';
+    return `[${time}] ${privatePrefix}CO-OP (${kindLabel}) — ${entry.characterName}: ${entry.summary}`;
+  }
+
+  if (entryType === 'gm_intrusion') {
+    const target = entry.intrusionTargetName ?? entry.characterName;
+    const xp =
+      entry.intrusionXpAwarded && entry.intrusionXpAwarded > 0
+        ? `(+1 XP${entry.intrusionAllyName ? ` & +1 XP to ${entry.intrusionAllyName}` : ''})`
+        : '(0 XP)';
+    return `[${time}] ${privatePrefix}GM INTRUSION — ${target} ${xp}\n${entry.summary}`;
+  }
+
+  const rollBadge =
+    entry.d20 !== undefined
+      ? `d20: ${entry.d20}`
+      : entry.dieLabel
+        ? `${entry.dieLabel}: ${entry.dieValue}`
+        : 'ROLL';
+  const extras: string[] = [];
+  if (entry.initiativeTotal !== undefined) extras.push(`Init Total ${entry.initiativeTotal}`);
+  if (entry.isAreaAttack) extras.push('Area');
+  if (entry.totalDamage !== undefined && entry.succeeded) extras.push(`Dmg ${entry.totalDamage}`);
+  if (entry.poolSpent && entry.poolSpent > 0) {
+    extras.push(
+      entry.poolRefunded
+        ? `Refunded ${entry.poolSpent} ${entry.stat ?? ''}`.trim()
+        : `-${entry.poolSpent} ${entry.stat ?? ''}`.trim()
+    );
+  }
+  const extraText = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
+  const specialText = entry.special ? ` — ${entry.special}` : '';
+  return `[${time}] ${privatePrefix}${rollBadge} — ${entry.characterName}: ${entry.label}\n${entry.summary}${extraText}${specialText}`;
+}
+
 export function RollLog({
   entries,
   pendingTasks = [],
+  isLoading = false,
   onClear,
+  onAddNote,
   onSelectTask,
   variant = 'inline',
   onCollapse,
 }: RollLogProps) {
   const isSidebar = variant === 'sidebar';
-
-  if (!isSidebar && entries.length === 0 && pendingTasks.length === 0) return null;
+  const [noteText, setNoteText] = useState('');
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [showDownloadPanel, setShowDownloadPanel] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateKey);
 
   const pendingTaskIds = new Set(pendingTasks.map((t) => t.id));
   const pendingCount = pendingTasks.length;
 
+  const entriesForSelectedDate = useMemo(() => {
+    if (!selectedDate) return [];
+    return entries
+      .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
+      .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
+  }, [entries, selectedDate]);
+
+  const privateCountForSelectedDate = useMemo(
+    () => entriesForSelectedDate.filter((entry) => entry.isPrivate).length,
+    [entriesForSelectedDate]
+  );
+
+  const handleDownload = () => {
+    if (entriesForSelectedDate.length === 0) return;
+    const header = `Cypher Game Log — ${selectedDate} (${entriesForSelectedDate.length} entries${
+      privateCountForSelectedDate > 0 ? `, ${privateCountForSelectedDate} private` : ''
+    })\n${'='.repeat(64)}\n\n`;
+    const body = entriesForSelectedDate.map(formatEntryForDownload).join('\n\n');
+    const blob = new Blob([`${header}${body}\n`], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `cypher-game-log-${selectedDate}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const submitNote = async (isPrivate: boolean) => {
+    const trimmed = noteText.trim();
+    if (!trimmed || !onAddNote || isSavingNote) return;
+    setIsSavingNote(true);
+    try {
+      await onAddNote(trimmed, isPrivate);
+      setNoteText('');
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const downloadPanel = showDownloadPanel && (
+    <div className="px-3 py-2 bg-zinc-950/90 border-b border-zinc-800 flex flex-col gap-2 text-[11px] shrink-0">
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor={isSidebar ? 'log-download-date-sidebar' : 'log-download-date-inline'}
+          className="text-[10px] font-bold uppercase tracking-wider text-zinc-400"
+        >
+          Download Day
+        </label>
+        <input
+          id={isSidebar ? 'log-download-date-sidebar' : 'log-download-date-inline'}
+          type="date"
+          value={selectedDate}
+          onChange={(e) => setSelectedDate(e.target.value)}
+          className="bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-[11px] text-zinc-100 focus:outline-none focus:border-violet-500"
+        />
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] text-zinc-500">
+          {entriesForSelectedDate.length === 0
+            ? 'No entries for this day.'
+            : `${entriesForSelectedDate.length} entr${entriesForSelectedDate.length === 1 ? 'y' : 'ies'}${
+                privateCountForSelectedDate > 0
+                  ? ` (${privateCountForSelectedDate} private)`
+                  : ''
+              }`}
+        </span>
+        <button
+          type="button"
+          onClick={handleDownload}
+          disabled={entriesForSelectedDate.length === 0}
+          className="px-2 py-0.5 rounded bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-[10px] font-bold transition-colors"
+        >
+          Download .txt
+        </button>
+      </div>
+    </div>
+  );
+
   const entryList =
-    entries.length === 0 ? (
-      <div className="px-3 py-6 text-center text-xs text-zinc-600">
+    isLoading && entries.length === 0 ? (
+      <div
+        className={`px-3 py-8 flex items-center justify-center gap-2 text-xs text-zinc-400 ${
+          isSidebar ? 'flex-1 min-h-0' : ''
+        }`}
+      >
+        <span
+          className="h-3 w-3 rounded-full border-2 border-zinc-600 border-t-violet-400 animate-spin"
+          aria-hidden="true"
+        />
+        <span>Loading game log...</span>
+      </div>
+    ) : entries.length === 0 ? (
+      <div
+        className={`px-3 py-6 text-center text-xs text-zinc-600 ${
+          isSidebar ? 'flex-1 min-h-0' : ''
+        }`}
+      >
         No game log entries yet.
       </div>
     ) : (
@@ -44,6 +221,56 @@ export function RollLog({
           const matchingTask = entry.taskId
             ? pendingTasks.find((t) => t.id === entry.taskId)
             : undefined;
+
+          if (entry.isPrivate) {
+            return (
+              <div
+                key={entry.id}
+                className="px-3 py-2 flex flex-col gap-1 text-xs bg-purple-950/15"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-purple-950/70 text-purple-300 border-purple-700/80">
+                    Private
+                  </span>
+                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+                    {new Date(entry.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <div className="text-[11px] italic text-zinc-500">
+                  Private log entry (included in downloads)
+                </div>
+              </div>
+            );
+          }
+
+          if (entryType === 'note') {
+            return (
+              <div
+                key={entry.id}
+                className="px-3 py-2 flex flex-col gap-1 text-xs bg-zinc-900/40"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-zinc-800 text-zinc-300 border-zinc-700">
+                    Note
+                  </span>
+                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+                    {new Date(entry.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-200 whitespace-pre-wrap break-words">
+                  {entry.summary}
+                </div>
+              </div>
+            );
+          }
 
           if (entryType === 'task_assigned') {
             return (
@@ -235,12 +462,50 @@ export function RollLog({
       </div>
     );
 
+  const noteComposer = onAddNote && (
+    <div className="p-2.5 bg-zinc-900 border-t border-zinc-800 flex flex-col gap-1.5 shrink-0">
+      <textarea
+        value={noteText}
+        onChange={(e) => setNoteText(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            void submitNote(false);
+          }
+        }}
+        rows={2}
+        placeholder="Add a game log note..."
+        className="w-full resize-none rounded-md bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-violet-500"
+      />
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => void submitNote(true)}
+          disabled={!noteText.trim() || isSavingNote}
+          className="px-2 py-1 rounded border border-purple-700/70 bg-purple-950/60 hover:bg-purple-900/70 disabled:opacity-40 disabled:cursor-not-allowed text-purple-200 text-[10px] font-bold transition-colors"
+          title="Save as a private note (stored in Firebase, marked private)"
+        >
+          Save Private
+        </button>
+        <button
+          type="button"
+          onClick={() => void submitNote(false)}
+          disabled={!noteText.trim() || isSavingNote}
+          className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[10px] font-bold transition-colors"
+          title="Post publicly to the game log (Ctrl/Cmd+Enter)"
+        >
+          Post
+        </button>
+      </div>
+    </div>
+  );
+
   if (isSidebar) {
     return (
       <div className="h-full flex flex-col bg-zinc-900/60 border-l border-zinc-800">
         <div className="px-3 py-2 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
           <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 truncate flex items-center gap-1.5">
-            <span>Game Log ({entries.length})</span>
+            <span>Game Log ({isLoading ? '…' : entries.length})</span>
             {pendingCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[9px] font-bold">
                 {pendingCount}
@@ -248,6 +513,16 @@ export function RollLog({
             )}
           </h3>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowDownloadPanel((prev) => !prev)}
+              className={`text-[10px] transition-colors ${
+                showDownloadPanel ? 'text-violet-300' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+              title="Download game log for a selected day"
+            >
+              Download
+            </button>
             {entries.length > 0 && (
               <button
                 onClick={onClear}
@@ -268,7 +543,9 @@ export function RollLog({
             )}
           </div>
         </div>
+        {downloadPanel}
         {entryList}
+        {noteComposer}
       </div>
     );
   }
@@ -276,23 +553,39 @@ export function RollLog({
   return (
     <div className="w-full mt-3">
       <div className="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
-        <div className="px-3 py-1.5 bg-zinc-800/70 border-b border-zinc-800 flex items-center justify-between">
+        <div className="px-3 py-1.5 bg-zinc-800/70 border-b border-zinc-800 flex items-center justify-between gap-2">
           <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 flex items-center gap-1.5">
-            <span>Game Log ({entries.length})</span>
+            <span>Game Log ({isLoading ? '…' : entries.length})</span>
             {pendingCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[9px] font-bold">
                 {pendingCount} pending
               </span>
             )}
           </h3>
-          <button
-            onClick={onClear}
-            className="text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors"
-          >
-            Clear Log
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowDownloadPanel((prev) => !prev)}
+              className={`text-[10px] transition-colors ${
+                showDownloadPanel ? 'text-violet-300' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+              title="Download game log for a selected day"
+            >
+              Download
+            </button>
+            {entries.length > 0 && (
+              <button
+                onClick={onClear}
+                className="text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors"
+              >
+                Clear Log
+              </button>
+            )}
+          </div>
         </div>
+        {downloadPanel}
         {entryList}
+        {noteComposer}
       </div>
     </div>
   );
