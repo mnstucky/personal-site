@@ -1,0 +1,1078 @@
+import {
+  ActiveEffect,
+  AdvancementChoiceType,
+  ArmorItem,
+  ArtifactItem,
+  AttackTargetKind,
+  CharacterAbility,
+  CharacterStats,
+  CypherCharacter,
+  CypherItem,
+  DefenseKind,
+  GearItem,
+  GenreId,
+  LegacyCharacterRow,
+  ProficiencyCategory,
+  RecoveryDuration,
+  RecoveryLinkedDuration,
+  RecoveryRollSlot,
+  SkillEntry,
+  SkillLevel,
+  StatName,
+  TaskRollResult,
+  Tier,
+  WeaponItem,
+  WeaponWeight,
+  WoundSeverity,
+  WoundTrack,
+} from '../types/cypher';
+
+export function makeId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function clampTier(tier: number): Tier {
+  const rounded = Math.round(tier);
+  if (rounded <= 1) return 1;
+  if (rounded >= 6) return 6;
+  return rounded as Tier;
+}
+
+export function createDefaultRecoverySlots(): RecoveryRollSlot[] {
+  return [
+    { id: 'rec_one_action', duration: 'one_action', used: false, label: '1 Action' },
+    { id: 'rec_ten_minute', duration: 'ten_minute', used: false, label: '10 Minutes' },
+    { id: 'rec_one_hour', duration: 'one_hour', used: false, label: '1 Hour' },
+    { id: 'rec_ten_hour', duration: 'ten_hour', used: false, label: '10 Hours' },
+  ];
+}
+
+export function createDefaultCypherCharacter(overrides?: Partial<CypherCharacter>): CypherCharacter {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: 'og-crd-2026-v1',
+    id: overrides?.id ?? '0',
+    name: '',
+    playerName: '',
+    campaignName: '',
+    genre: 'fantasy',
+    sentence: {
+      descriptor: { id: makeId('desc'), name: '' },
+      type: { id: makeId('type'), name: '' },
+      focus: { id: makeId('focus'), name: '', chosenNodeIds: [] },
+    },
+    tier: 1,
+    stats: {
+      might: { maxPool: 10, currentPool: 10, edge: 0 },
+      speed: { maxPool: 10, currentPool: 10, edge: 0 },
+      intellect: { maxPool: 10, currentPool: 10, edge: 0 },
+    },
+    maxEffort: 1,
+    wounds: {
+      minor: { current: 0, max: 3 },
+      moderate: { current: 0, max: 3 },
+      major: { current: 0, max: 3 },
+    },
+    recoveries: {
+      bonus: 0,
+      slots: createDefaultRecoverySlots(),
+    },
+    proficiencies: ['light_weapon'],
+    skills: [],
+    abilities: [],
+    cypherLimit: 2,
+    cyphers: [],
+    artifacts: [],
+    inventory: {
+      weapons: [],
+      armor: [],
+      shields: [],
+      gear: [],
+      currency: { unitName: 'Credits / Shins', amount: 0 },
+    },
+    advancement: {
+      xpCurrent: 0,
+      xpTotalEarned: 0,
+      resourcePoints: 0,
+      tierHistory: [
+        {
+          tier: 1,
+          completedChoices: [],
+        },
+      ],
+    },
+    followers: [],
+    background: '',
+    appearance: '',
+    connections: [],
+    notes: '',
+    activeEffects: [],
+    meta: {
+      createdAt: now,
+      updatedAt: now,
+    },
+    ...overrides,
+  };
+}
+
+// ============================================================================
+// Labels & Formatting
+// ============================================================================
+
+export const GENRE_OPTIONS: Array<{ id: GenreId; label: string }> = [
+  { id: 'real_world', label: 'Real World / Modern' },
+  { id: 'fantasy', label: 'Fantasy' },
+  { id: 'hard_sci_fi', label: 'Hard Sci-Fi' },
+  { id: 'space_opera', label: 'Space Opera' },
+  { id: 'postapocalypse', label: 'Postapocalypse' },
+  { id: 'superheroes', label: 'Superheroes' },
+];
+
+export const SKILL_LEVEL_LABELS: Record<SkillLevel, string> = {
+  inability: 'Inability (-1)',
+  trained: 'Trained (+1)',
+  specialized: 'Specialized (+2)',
+  expert: 'Expert (+3)',
+};
+
+export const PROFICIENCY_LABELS: Record<ProficiencyCategory, string> = {
+  light_weapon: 'Light Weapons',
+  medium_weapon: 'Medium Weapons',
+  heavy_weapon: 'Heavy Weapons',
+  unarmed: 'Unarmed',
+  light_armor: 'Light Armor',
+  medium_armor: 'Medium Armor',
+  heavy_armor: 'Heavy Armor',
+  shield: 'Shields',
+};
+
+export const DEFENSE_LABELS: Record<DefenseKind, string> = {
+  block: 'Block (Might)',
+  dodge: 'Dodge (Speed)',
+  might_endure: 'Might Endurance',
+  intellect_resist: 'Intellect Resistance',
+};
+
+export const ATTACK_TARGET_LABELS: Record<AttackTargetKind, string> = {
+  light_bashing: 'Light Bashing',
+  light_bladed: 'Light Bladed',
+  light_ranged: 'Light Ranged',
+  medium_bashing: 'Medium Bashing',
+  medium_bladed: 'Medium Bladed',
+  medium_ranged: 'Medium Ranged',
+  heavy_bashing: 'Heavy Bashing',
+  heavy_bladed: 'Heavy Bladed',
+  heavy_ranged: 'Heavy Ranged',
+  unarmed: 'Unarmed',
+  ability: 'Specific Ability',
+  weapon_name: 'Specific Weapon',
+};
+
+export const RECOVERY_DURATION_LABELS: Record<RecoveryDuration, string> = {
+  one_action: '1 Action',
+  ten_minute: '10 Minutes',
+  one_hour: '1 Hour',
+  ten_hour: '10 Hours',
+};
+
+export const RECOVERY_LINKED_LABELS: Record<RecoveryLinkedDuration, string> = {
+  instant: 'Instant',
+  one_round: '1 Round',
+  until_ten_minute_recovery: 'Until 10-min Recovery',
+  until_one_hour_recovery: 'Until 1-hr Recovery',
+  until_ten_hour_recovery: 'Until 10-hr Recovery',
+  permanent: 'Permanent',
+  special: 'Special',
+};
+
+export const ADVANCEMENT_LABELS: Record<AdvancementChoiceType, { title: string; short: string }> = {
+  increase_capabilities: {
+    title: 'Increase Capabilities',
+    short: '+4 Pool Points',
+  },
+  move_toward_perfection: {
+    title: 'Move Toward Perfection',
+    short: '+1 Edge',
+  },
+  extra_effort: {
+    title: 'Extra Effort',
+    short: '+1 Effort Cap',
+  },
+  skill_training: {
+    title: 'Skill Training / Spec',
+    short: 'Train/Spec Skill',
+  },
+  other: {
+    title: 'Other / Ability Swap',
+    short: 'Extra Ability / Option',
+  },
+};
+
+export function formatCharacterSentence(char: CypherCharacter): string {
+  if (char.sentence.customSentence?.trim()) {
+    return char.sentence.customSentence.trim();
+  }
+  const desc = char.sentence.descriptor?.name?.trim() || '___';
+  const species = char.sentence.species?.name?.trim();
+  const type = char.sentence.type?.name?.trim() || '___';
+  const focus = char.sentence.focus?.name?.trim() || '___';
+  const middle = species ? `${species} ${type}` : type;
+  return `A ${desc} ${middle} who ${focus}`;
+}
+
+export function getSkillSteps(level: SkillLevel): number {
+  switch (level) {
+    case 'inability':
+      return -1;
+    case 'trained':
+      return 1;
+    case 'specialized':
+      return 2;
+    case 'expert':
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+export function getSkillTierWarning(skill: SkillEntry, tier: Tier): string | null {
+  if (!skill.isTierRestricted || skill.tierRestrictionBypassed) return null;
+  if (skill.level === 'trained' && tier < 2) {
+    return 'Requires Tier 2 unless bypassed';
+  }
+  if ((skill.level === 'specialized' || skill.level === 'expert') && tier < 4) {
+    return 'Requires Tier 4 unless bypassed';
+  }
+  return null;
+}
+
+// ============================================================================
+// Effort, Edge & Cost Math
+// ============================================================================
+
+export function getEffortCost(levels: number): number {
+  if (levels <= 0) return 0;
+  return 3 + (levels - 1) * 2;
+}
+
+export function getEffectivePoolCost(abilityCost: number, effortLevels: number, statEdge: number): number {
+  const totalBeforeEdge = Math.max(0, abilityCost) + getEffortCost(effortLevels);
+  return Math.max(0, totalBeforeEdge - Math.max(0, statEdge));
+}
+
+export function getMaxAffordableEffort(
+  char: CypherCharacter,
+  stat: StatName,
+  abilityCost = 0
+): number {
+  const block = char.stats[stat];
+  let best = 0;
+  for (let lvl = 1; lvl <= char.maxEffort; lvl++) {
+    const cost = getEffectivePoolCost(abilityCost, lvl, block.edge);
+    if (cost <= block.currentPool) {
+      best = lvl;
+    } else {
+      break;
+    }
+  }
+  return best;
+}
+
+// ============================================================================
+// Wounds, Overflow & Treatment (2026 Rules)
+// ============================================================================
+
+export interface ApplyWoundResult {
+  wounds: WoundTrack;
+  appliedChain: WoundSeverity[];
+  died: boolean;
+}
+
+export function applyWound(track: WoundTrack, severity: WoundSeverity): ApplyWoundResult {
+  const next: WoundTrack = {
+    minor: { ...track.minor },
+    moderate: { ...track.moderate },
+    major: { ...track.major },
+    notes: track.notes ? { ...track.notes } : undefined,
+  };
+
+  const appliedChain: WoundSeverity[] = [];
+  let target: WoundSeverity | null = severity;
+  let died = false;
+
+  while (target) {
+    if (next[target].current < next[target].max) {
+      next[target].current += 1;
+      appliedChain.push(target);
+      if (target === 'major' && next.major.current >= next.major.max) {
+        died = true;
+      }
+      target = null;
+    } else if (target === 'minor') {
+      target = 'moderate';
+    } else if (target === 'moderate') {
+      target = 'major';
+    } else {
+      // Major already full -> character is dead
+      died = true;
+      target = null;
+    }
+  }
+
+  return { wounds: next, appliedChain, died };
+}
+
+export function removeWound(
+  track: WoundTrack,
+  severity: WoundSeverity,
+  tradeModerateForAllMinor = false
+): WoundTrack {
+  const next: WoundTrack = {
+    minor: { ...track.minor },
+    moderate: { ...track.moderate },
+    major: { ...track.major },
+    notes: track.notes ? { ...track.notes } : undefined,
+  };
+
+  if (severity === 'moderate' && tradeModerateForAllMinor) {
+    next.minor.current = 0;
+    return next;
+  }
+
+  next[severity].current = Math.max(0, next[severity].current - 1);
+  return next;
+}
+
+export function isCharacterDead(track: WoundTrack): boolean {
+  return track.major.max > 0 && track.major.current >= track.major.max;
+}
+
+export function applyPoolDamageOverflow(
+  stats: CharacterStats,
+  wounds: WoundTrack,
+  stat: StatName,
+  amount: number
+): {
+  stats: CharacterStats;
+  wounds: WoundTrack;
+  overflowDamage: number;
+  woundSeverity: WoundSeverity | null;
+  appliedChain: WoundSeverity[];
+  died: boolean;
+} {
+  const dmg = Math.max(0, Math.floor(amount));
+  const block = stats[stat];
+  const newPool = Math.max(0, block.currentPool - dmg);
+  const overflowDamage = Math.max(0, dmg - block.currentPool);
+
+  const nextStats: CharacterStats = {
+    ...stats,
+    [stat]: { ...block, currentPool: newPool },
+  };
+
+  if (overflowDamage <= 0) {
+    return {
+      stats: nextStats,
+      wounds,
+      overflowDamage: 0,
+      woundSeverity: null,
+      appliedChain: [],
+      died: isCharacterDead(wounds),
+    };
+  }
+
+  let woundSeverity: WoundSeverity = 'minor';
+  if (overflowDamage >= 9) woundSeverity = 'major';
+  else if (overflowDamage >= 5) woundSeverity = 'moderate';
+
+  const woundRes = applyWound(wounds, woundSeverity);
+  return {
+    stats: nextStats,
+    wounds: woundRes.wounds,
+    overflowDamage,
+    woundSeverity,
+    appliedChain: woundRes.appliedChain,
+    died: woundRes.died,
+  };
+}
+
+export const TREATMENT_SPECS: Record<
+  WoundSeverity,
+  { difficulty: number; time: string; note: string }
+> = {
+  minor: { difficulty: 0, time: '1 minute', note: 'Routine healing / first aid' },
+  moderate: {
+    difficulty: 3,
+    time: '10 minutes',
+    note: 'Or trade removing 1 moderate to clear all minor wounds',
+  },
+  major: {
+    difficulty: 6,
+    time: '1 hour',
+    note: 'Cannot be removed via a standard rally/recovery',
+  },
+};
+
+// ============================================================================
+// Armor, Shields & Weapon Proficiency Modifiers
+// ============================================================================
+
+export function getEquippedArmor(char: CypherCharacter): ArmorItem[] {
+  return (char.inventory?.armor ?? []).filter((a) => a.equipped && a.weight !== 'none');
+}
+
+export function isProficientWithArmor(char: CypherCharacter, armor: ArmorItem): boolean {
+  if (armor.weight === 'none') return true;
+  const key = `${armor.weight}_armor` as ProficiencyCategory;
+  return char.proficiencies.includes(key);
+}
+
+export function getArmorModifiers(char: CypherCharacter): {
+  blockModifier: number;
+  dodgePenalty: number;
+  unproficientSpeedPenalty: number;
+  unproficientArmorNames: string[];
+} {
+  const equipped = getEquippedArmor(char);
+  let blockModifier = 0;
+  let dodgePenalty = 0;
+  let unproficientSpeedPenalty = 0;
+  const unproficientArmorNames: string[] = [];
+
+  for (const armor of equipped) {
+    blockModifier += armor.blockModifier || 0;
+    const dPen = Math.abs(armor.dodgePenalty || 0);
+    dodgePenalty += dPen;
+    if (!isProficientWithArmor(char, armor)) {
+      unproficientSpeedPenalty += dPen;
+      unproficientArmorNames.push(armor.name);
+    }
+  }
+
+  return {
+    blockModifier,
+    dodgePenalty,
+    unproficientSpeedPenalty,
+    unproficientArmorNames,
+  };
+}
+
+export function isProficientWithWeapon(char: CypherCharacter, weight: WeaponWeight): boolean {
+  if (weight === 'unarmed') {
+    return true;
+  }
+  const key = `${weight}_weapon` as ProficiencyCategory;
+  return char.proficiencies.includes(key);
+}
+
+export function getWeaponAttackModifiers(
+  char: CypherCharacter,
+  weapon: WeaponItem
+): {
+  steps: number;
+  notes: string[];
+  skillSteps: number;
+  stat: StatName;
+  proficient: boolean;
+  totalBaseDamage: number;
+} {
+  const notes: string[] = [];
+  let steps = 0;
+
+  if (weapon.weight === 'light') {
+    steps += 1;
+    notes.push('Light weapon (+1 eased)');
+  }
+
+  const proficient = isProficientWithWeapon(char, weapon.weight);
+  if (!proficient) {
+    steps -= 1;
+    notes.push(`Unproficient with ${weapon.weight} weapon (-1 hindered)`);
+  }
+
+  // Find best matching attack skill
+  const weaponTraits = weapon.traits.map((t) => t.toLowerCase());
+  const matchingSkills = char.skills.filter((s) => {
+    if (s.specialization?.kind !== 'attack') return false;
+    const target = s.specialization.target;
+    if (target === 'unarmed') return weapon.weight === 'unarmed';
+    if (target === 'weapon_name') {
+      return (
+        !!s.specialization.label &&
+        weapon.name.toLowerCase().includes(s.specialization.label.toLowerCase())
+      );
+    }
+    if (target === 'ability') return false;
+    const [w, trait] = target.split('_');
+    return w === weapon.weight && weaponTraits.includes(trait);
+  });
+
+  let skillSteps = 0;
+  if (matchingSkills.length > 0) {
+    skillSteps = Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)));
+  }
+
+  // Ability weapon damage bonuses
+  let bonusDmg = 0;
+  for (const ab of char.abilities) {
+    const db = ab.mechanics?.weaponDamageBonus;
+    if (!db) continue;
+    if (
+      !db.filterTraits ||
+      db.filterTraits.length === 0 ||
+      db.filterTraits.some((t) => weaponTraits.includes(t.toLowerCase()))
+    ) {
+      bonusDmg += db.value;
+    }
+  }
+
+  const isRangedOrLight =
+    weaponTraits.includes('ranged') ||
+    weaponTraits.includes('thrown') ||
+    weaponTraits.includes('gun') ||
+    weapon.weight === 'light';
+
+  return {
+    steps,
+    notes,
+    skillSteps,
+    stat: isRangedOrLight ? 'speed' : 'might',
+    proficient,
+    totalBaseDamage: weapon.baseDamage + bonusDmg,
+  };
+}
+
+export function getDefenseModifiers(
+  char: CypherCharacter,
+  kind: DefenseKind
+): {
+  stat: StatName;
+  skillSteps: number;
+  situationalSteps: number;
+  notes: string[];
+} {
+  const armorMods = getArmorModifiers(char);
+  const notes: string[] = [];
+  let situationalSteps = 0;
+  let stat: StatName = 'speed';
+
+  if (kind === 'block') {
+    stat = 'might';
+    if (armorMods.blockModifier !== 0) {
+      situationalSteps += armorMods.blockModifier;
+      notes.push(
+        `Armor Block ${armorMods.blockModifier > 0 ? '+' : ''}${armorMods.blockModifier}`
+      );
+    }
+    const intactShield = char.inventory.shields.find(
+      (s) => s.equipped && s.status !== 'broken'
+    );
+    if (intactShield) {
+      notes.push(`Shield equipped (${intactShield.name}: ${intactShield.status})`);
+    }
+  } else if (kind === 'dodge') {
+    stat = 'speed';
+    if (armorMods.dodgePenalty > 0) {
+      situationalSteps -= armorMods.dodgePenalty;
+      notes.push(`Armor Dodge penalty (-${armorMods.dodgePenalty})`);
+    }
+  } else if (kind === 'might_endure') {
+    stat = 'might';
+  } else if (kind === 'intellect_resist') {
+    stat = 'intellect';
+  }
+
+  const matchingSkills = char.skills.filter(
+    (s) => s.specialization?.kind === 'defense' && s.specialization.target === kind
+  );
+  const skillSteps =
+    matchingSkills.length > 0
+      ? Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)))
+      : 0;
+
+  return { stat, skillSteps, situationalSteps, notes };
+}
+
+// ============================================================================
+// Recovery Expiry Helpers
+// ============================================================================
+
+const DURATION_RANK: Record<RecoveryDuration, number> = {
+  one_action: 0,
+  ten_minute: 1,
+  one_hour: 2,
+  ten_hour: 3,
+};
+
+export function doesDurationExpireOnRecovery(
+  effectDuration: RecoveryLinkedDuration | undefined,
+  recoveryDuration: RecoveryDuration
+): boolean {
+  if (!effectDuration) return false;
+  const rank = DURATION_RANK[recoveryDuration];
+  if (effectDuration === 'until_ten_minute_recovery') return rank >= 1;
+  if (effectDuration === 'until_one_hour_recovery') return rank >= 2;
+  if (effectDuration === 'until_ten_hour_recovery') return rank >= 3;
+  return false;
+}
+
+export function expireActiveEffectsForRecovery(
+  effects: ActiveEffect[] | undefined,
+  recoveryDuration: RecoveryDuration
+): { remaining: ActiveEffect[]; expired: ActiveEffect[] } {
+  const list = effects ?? [];
+  const remaining: ActiveEffect[] = [];
+  const expired: ActiveEffect[] = [];
+  for (const eff of list) {
+    if (doesDurationExpireOnRecovery(eff.duration, recoveryDuration)) {
+      expired.push(eff);
+    } else {
+      remaining.push(eff);
+    }
+  }
+  return { remaining, expired };
+}
+
+// ============================================================================
+// Dice Rolling & Outcome Evaluation
+// ============================================================================
+
+export function rollDie(sides: number): number {
+  return Math.floor(Math.random() * sides) + 1;
+}
+
+export function rollD20(): number {
+  return rollDie(20);
+}
+
+export function rollD6(): number {
+  return rollDie(6);
+}
+
+export interface EvaluatedD20Outcome {
+  succeeded: boolean;
+  specialLabel?: string;
+  bonusDamage: number;
+  gmIntrusion: boolean;
+  refundPool: boolean;
+  minorEffect: boolean;
+  majorEffect: boolean;
+}
+
+export function evaluateD20Outcome(
+  roll: number,
+  result: TaskRollResult,
+  isAttack: boolean
+): EvaluatedD20Outcome {
+  if (roll === 1) {
+    return {
+      succeeded: false,
+      specialLabel: 'Natural 1 — Auto-Fail & Free GM Intrusion (no XP)',
+      bonusDamage: 0,
+      gmIntrusion: true,
+      refundPool: false,
+      minorEffect: false,
+      majorEffect: false,
+    };
+  }
+
+  const succeeded = result.autoSuccess || (!result.impossible && roll >= result.targetNumber);
+
+  if (roll === 20) {
+    return {
+      succeeded: result.impossible ? false : true,
+      specialLabel: isAttack
+        ? 'Natural 20 — Major Effect / +4 Damage & Pool Refund'
+        : 'Natural 20 — Major Effect & Pool Refund',
+      bonusDamage: isAttack ? 4 : 0,
+      gmIntrusion: false,
+      refundPool: true,
+      minorEffect: false,
+      majorEffect: true,
+    };
+  }
+
+  if (roll === 19) {
+    return {
+      succeeded: result.impossible ? false : succeeded,
+      specialLabel: isAttack
+        ? 'Natural 19 — Minor Effect / +3 Damage'
+        : 'Natural 19 — Minor Effect',
+      bonusDamage: isAttack ? 3 : 0,
+      gmIntrusion: false,
+      refundPool: false,
+      minorEffect: true,
+      majorEffect: false,
+    };
+  }
+
+  if (roll === 18) {
+    return {
+      succeeded,
+      specialLabel: isAttack ? 'Natural 18 — +2 Extra Damage' : undefined,
+      bonusDamage: isAttack ? 2 : 0,
+      gmIntrusion: false,
+      refundPool: false,
+      minorEffect: false,
+      majorEffect: false,
+    };
+  }
+
+  if (roll === 17) {
+    return {
+      succeeded,
+      specialLabel: isAttack ? 'Natural 17 — +1 Extra Damage' : undefined,
+      bonusDamage: isAttack ? 1 : 0,
+      gmIntrusion: false,
+      refundPool: false,
+      minorEffect: false,
+      majorEffect: false,
+    };
+  }
+
+  return {
+    succeeded,
+    bonusDamage: 0,
+    gmIntrusion: false,
+    refundPool: false,
+    minorEffect: false,
+    majorEffect: false,
+  };
+}
+
+export interface DepletionRollResult {
+  dieLabel: string;
+  roll: number;
+  depleted: boolean;
+  parseable: boolean;
+  summary: string;
+}
+
+export function rollArtifactDepletion(depletion: string | undefined): DepletionRollResult {
+  const raw = (depletion ?? '').trim();
+  const match = raw.match(/(\d+)(?:\s*[-–]\s*(\d+))?\s*in\s*(?:1\s*)?d(\d+)/i);
+  if (!match) {
+    return {
+      dieLabel: 'd20',
+      roll: rollD20(),
+      depleted: false,
+      parseable: false,
+      summary: `Manual depletion check (${raw || 'unspecified'})`,
+    };
+  }
+  const low = parseInt(match[1], 10);
+  const high = match[2] ? parseInt(match[2], 10) : low;
+  const sides = parseInt(match[3], 10);
+  const roll = rollDie(sides);
+  const depleted = roll >= low && roll <= high;
+  return {
+    dieLabel: `d${sides}`,
+    roll,
+    depleted,
+    parseable: true,
+    summary: depleted
+      ? `Rolled ${roll} on d${sides} (range ${low}${high !== low ? `–${high}` : ''}) — DEPLETED!`
+      : `Rolled ${roll} on d${sides} (safe vs ${raw})`,
+  };
+}
+
+// ============================================================================
+// DB Normalization & Legacy Compatibility
+// ============================================================================
+
+function mapLegacySkillLevel(level: string): SkillLevel {
+  const lower = level.toLowerCase();
+  if (lower === 'inability') return 'inability';
+  if (lower === 'specialized') return 'specialized';
+  if (lower === 'expert') return 'expert';
+  return 'trained';
+}
+
+function mapLegacyDamageTrackToWounds(damageTrack: string): WoundTrack {
+  let majorCurrent = 0;
+  if (damageTrack === 'IMPAIRED') majorCurrent = 1;
+  else if (damageTrack === 'DEBILITATED') majorCurrent = 2;
+  else if (damageTrack === 'DEAD') majorCurrent = 3;
+
+  return {
+    minor: { current: 0, max: 3 },
+    moderate: { current: 0, max: 3 },
+    major: { current: majorCurrent, max: 3 },
+  };
+}
+
+function mapWoundsToLegacyDamageTrack(wounds: WoundTrack): 'HALE' | 'IMPAIRED' | 'DEBILITATED' | 'DEAD' {
+  if (isCharacterDead(wounds)) return 'DEAD';
+  if (wounds.major.current >= 2) return 'DEBILITATED';
+  if (wounds.major.current >= 1) return 'IMPAIRED';
+  return 'HALE';
+}
+
+function mapLegacyStatToStatName(stat: string | null | undefined): StatName {
+  const upper = (stat ?? '').toUpperCase();
+  if (upper === 'MIGHT') return 'might';
+  if (upper === 'SPEED') return 'speed';
+  return 'intellect';
+}
+
+function isCypherCharacterShape(obj: unknown): obj is CypherCharacter {
+  if (!obj || typeof obj !== 'object') return false;
+  const candidate = obj as Partial<CypherCharacter>;
+  return (
+    candidate.schemaVersion === 'og-crd-2026-v1' &&
+    typeof candidate.stats === 'object' &&
+    candidate.stats !== null &&
+    typeof candidate.wounds === 'object' &&
+    candidate.wounds !== null
+  );
+}
+
+export function normalizeCharacterRecord(row: LegacyCharacterRow): CypherCharacter {
+  const idStr = String(row.id);
+  const createdAt =
+    row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt || '');
+  const updatedAt =
+    row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || '');
+
+  if (isCypherCharacterShape(row.sheetData)) {
+    const s = row.sheetData;
+    return {
+      ...createDefaultCypherCharacter(),
+      ...s,
+      id: idStr,
+      name: s.name || row.name,
+      tier: clampTier(s.tier ?? row.tier ?? 1),
+      meta: {
+        createdAt: s.meta?.createdAt || createdAt,
+        updatedAt: s.meta?.updatedAt || updatedAt,
+      },
+      recoveries: {
+        bonus: s.recoveries?.bonus ?? 0,
+        slots:
+          s.recoveries?.slots && s.recoveries.slots.length > 0
+            ? s.recoveries.slots
+            : createDefaultRecoverySlots(),
+      },
+      inventory: {
+        weapons: s.inventory?.weapons ?? [],
+        armor: s.inventory?.armor ?? [],
+        shields: s.inventory?.shields ?? [],
+        gear: s.inventory?.gear ?? [],
+        currency: s.inventory?.currency ?? { unitName: 'Credits / Shins', amount: 0 },
+      },
+      advancement: {
+        xpCurrent: s.advancement?.xpCurrent ?? row.xp ?? 0,
+        xpTotalEarned: s.advancement?.xpTotalEarned ?? row.xp ?? 0,
+        resourcePoints: s.advancement?.resourcePoints ?? 0,
+        tierHistory:
+          s.advancement?.tierHistory && s.advancement.tierHistory.length > 0
+            ? s.advancement.tierHistory
+            : [{ tier: clampTier(s.tier ?? row.tier ?? 1), completedChoices: [] }],
+      },
+      proficiencies:
+        Array.isArray(s.proficiencies) && s.proficiencies.length > 0
+          ? s.proficiencies
+          : ['light_weapon'],
+      followers: Array.isArray(s.followers) ? s.followers : [],
+      activeEffects: Array.isArray(s.activeEffects) ? s.activeEffects : [],
+      skills: Array.isArray(s.skills) ? s.skills : [],
+      abilities: Array.isArray(s.abilities) ? s.abilities : [],
+      cyphers: Array.isArray(s.cyphers) ? s.cyphers : [],
+      artifacts: Array.isArray(s.artifacts) ? s.artifacts : [],
+    };
+  }
+
+  // Hydrate from legacy relational columns
+  const slots = createDefaultRecoverySlots();
+  for (let i = 0; i < Math.min(row.recoveryRollsUsed ?? 0, slots.length); i++) {
+    slots[i].used = true;
+  }
+
+  const skills: SkillEntry[] = (row.skills ?? []).map((s) => ({
+    id: `skill_${s.id}`,
+    name: s.name,
+    level: mapLegacySkillLevel(s.level),
+    isTierRestricted: /attack|defen|gunnery/i.test(s.name),
+    isCombatSkill: /attack|defen|gunnery|block|dodge/i.test(s.name),
+  }));
+
+  const abilities: CharacterAbility[] = (row.abilities ?? []).map((a) => ({
+    id: `ab_${a.id}`,
+    name: a.name,
+    actionType: a.cost > 0 ? 'action' : 'enabler',
+    cost:
+      a.cost > 0
+        ? {
+            stat: mapLegacyStatToStatName(a.statType),
+            amount: a.cost,
+          }
+        : undefined,
+    description: a.description ?? '',
+  }));
+
+  const cyphers: CypherItem[] = (row.cyphers ?? []).map((c) => ({
+    id: `cyp_${c.id}`,
+    name: c.name,
+    kind: 'subtle',
+    level: c.level ?? 1,
+    effect: c.effect ?? '',
+  }));
+
+  const artifacts: ArtifactItem[] = (row.artifacts ?? []).map((art) => ({
+    id: `art_${art.id}`,
+    name: art.name,
+    level: art.level ?? 1,
+    depletion: art.depletion ?? '1 in 1d20',
+    form: '',
+    effect: art.effect ?? '',
+    depleted: false,
+  }));
+
+  const gear: GearItem[] = (row.inventory ?? []).map((item) => ({
+    id: `item_${item.id}`,
+    name: item.name,
+    quantity: 1,
+    description: item.description ?? '',
+  }));
+
+  const armor: ArmorItem[] =
+    (row.armor ?? 0) > 0
+      ? [
+          {
+            id: 'legacy_armor',
+            name: `Legacy Armor (Value ${row.armor})`,
+            weight: row.armor >= 3 ? 'heavy' : row.armor === 2 ? 'medium' : 'light',
+            blockModifier: 1,
+            dodgePenalty: row.armor >= 3 ? 2 : 1,
+            reducesWoundSeverity: true,
+            equipped: true,
+          },
+        ]
+      : [];
+
+  return {
+    schemaVersion: 'og-crd-2026-v1',
+    id: idStr,
+    name: row.name,
+    genre: 'fantasy',
+    sentence: {
+      descriptor: { id: 'desc_legacy', name: row.descriptor },
+      type: { id: 'type_legacy', name: row.type },
+      focus: { id: 'focus_legacy', name: row.focus, chosenNodeIds: [] },
+    },
+    tier: clampTier(row.tier ?? 1),
+    stats: {
+      might: {
+        maxPool: row.mightMax,
+        currentPool: row.mightPool,
+        edge: row.mightEdge,
+      },
+      speed: {
+        maxPool: row.speedMax,
+        currentPool: row.speedPool,
+        edge: row.speedEdge,
+      },
+      intellect: {
+        maxPool: row.intellectMax,
+        currentPool: row.intellectPool,
+        edge: row.intellectEdge,
+      },
+    },
+    maxEffort: row.effort ?? 1,
+    wounds: mapLegacyDamageTrackToWounds(row.damageTrack),
+    recoveries: {
+      bonus: 0,
+      slots,
+    },
+    proficiencies: ['light_weapon'],
+    skills,
+    abilities,
+    cypherLimit: 2,
+    cyphers,
+    artifacts,
+    inventory: {
+      weapons: [],
+      armor,
+      shields: [],
+      gear,
+      currency: { unitName: 'Credits / Shins', amount: 0 },
+    },
+    advancement: {
+      xpCurrent: row.xp ?? 0,
+      xpTotalEarned: row.xp ?? 0,
+      resourcePoints: 0,
+      tierHistory: [{ tier: clampTier(row.tier ?? 1), completedChoices: [] }],
+    },
+    followers: [],
+    activeEffects: [],
+    meta: {
+      createdAt,
+      updatedAt,
+    },
+  };
+}
+
+export function toLegacyDbPayload(sheet: CypherCharacter) {
+  const recoveryRollsUsed = sheet.recoveries.slots.filter((s) => s.used).length;
+  const armorValue = getEquippedArmor(sheet).reduce((sum, a) => {
+    if (a.weight === 'heavy') return sum + 3;
+    if (a.weight === 'medium') return sum + 2;
+    if (a.weight === 'light') return sum + 1;
+    return sum;
+  }, 0);
+
+  return {
+    name: sheet.name || 'Unnamed Character',
+    descriptor: sheet.sentence.descriptor?.name || 'Unknown',
+    type: sheet.sentence.type?.name || 'Explorer',
+    focus: sheet.sentence.focus?.name || 'Wanders',
+    tier: clampTier(sheet.tier),
+    effort: sheet.maxEffort,
+    xp: sheet.advancement.xpCurrent,
+    mightPool: sheet.stats.might.currentPool,
+    mightMax: sheet.stats.might.maxPool,
+    mightEdge: sheet.stats.might.edge,
+    speedPool: sheet.stats.speed.currentPool,
+    speedMax: sheet.stats.speed.maxPool,
+    speedEdge: sheet.stats.speed.edge,
+    intellectPool: sheet.stats.intellect.currentPool,
+    intellectMax: sheet.stats.intellect.maxPool,
+    intellectEdge: sheet.stats.intellect.edge,
+    recoveryRollsUsed,
+    damageTrack: mapWoundsToLegacyDamageTrack(sheet.wounds),
+    armor: armorValue,
+    schemaVersion: 'og-crd-2026-v1',
+    skills: sheet.skills.map((s) => ({
+      name: s.name || 'Skill',
+      level: (s.level === 'specialized' || s.level === 'expert'
+        ? 'SPECIALIZED'
+        : 'TRAINED') as 'TRAINED' | 'SPECIALIZED',
+    })),
+    abilities: sheet.abilities.map((a) => ({
+      name: a.name || 'Ability',
+      description: a.description || null,
+      cost: a.cost?.amount ?? 0,
+      statType: a.cost
+        ? (a.cost.stat.toUpperCase() as 'MIGHT' | 'SPEED' | 'INTELLECT')
+        : null,
+    })),
+    cyphers: sheet.cyphers.map((c) => ({
+      name: c.name || 'Cypher',
+      level: c.level ?? 1,
+      effect: c.effect || null,
+    })),
+    artifacts: sheet.artifacts.map((art) => ({
+      name: art.name || 'Artifact',
+      level: art.level ?? 1,
+      effect: art.effect || null,
+      depletion: art.depletion || null,
+    })),
+    inventory: sheet.inventory.gear.map((g) => ({
+      name: g.name || 'Item',
+      description: g.description || null,
+    })),
+  };
+}
