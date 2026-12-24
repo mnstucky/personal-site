@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import {
   CypherCharacter,
   DiceRollLogEntry,
@@ -133,29 +133,32 @@ export function DiceRollerModal({
     isXpReroll: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    if (!preset) return;
-    setStat(preset.stat);
-    setLabel(preset.label);
-    setBaseDifficulty(preset.baseDifficulty ?? 3);
-    setSelectedTargetId(preset.targetId ?? 'custom');
-    setTargetChosen(!!preset.targetId);
-    setIgnoreTargetArmor(false);
-    setDamageApplied(false);
-    setSkillSteps(preset.skillSteps ?? 0);
-    setAssetSteps(preset.assetSteps ?? 0);
-    setEffortLevels(preset.effortLevels ?? 0);
-    setEffortForDamage(0);
-    setEffortForEffect(0);
-    setFreeEffortLevels(0);
-    setExtraSituational(preset.situationalSteps ?? 0);
-    setAbilityCost(preset.abilityCost ?? 0);
-    setIsAttack(preset.isAttack ?? false);
-    setIsAreaAttack(!!preset.gmTask?.isAreaAttack);
-    setWeaponBaseDamage(preset.weaponBaseDamage ?? 0);
-    setChosenNaturalMode('damage');
-    setLastRoll(null);
-  }, [preset]);
+  const [prevPreset, setPrevPreset] = useState(preset);
+  if (preset !== prevPreset) {
+    setPrevPreset(preset);
+    if (preset) {
+      setStat(preset.stat);
+      setLabel(preset.label);
+      setBaseDifficulty(preset.baseDifficulty ?? 3);
+      setSelectedTargetId(preset.targetId ?? 'custom');
+      setTargetChosen(!!preset.targetId);
+      setIgnoreTargetArmor(false);
+      setDamageApplied(false);
+      setSkillSteps(preset.skillSteps ?? 0);
+      setAssetSteps(preset.assetSteps ?? 0);
+      setEffortLevels(preset.effortLevels ?? 0);
+      setEffortForDamage(0);
+      setEffortForEffect(0);
+      setFreeEffortLevels(0);
+      setExtraSituational(preset.situationalSteps ?? 0);
+      setAbilityCost(preset.abilityCost ?? 0);
+      setIsAttack(preset.isAttack ?? false);
+      setIsAreaAttack(!!preset.gmTask?.isAreaAttack);
+      setWeaponBaseDamage(preset.weaponBaseDamage ?? 0);
+      setChosenNaturalMode('damage');
+      setLastRoll(null);
+    }
+  }
 
   const armorMods = useMemo(() => getArmorModifiers(character), [character]);
   const majorWounds = character.wounds.major.current;

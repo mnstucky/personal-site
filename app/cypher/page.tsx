@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   CoopAction,
   CypherCharacter,
@@ -52,60 +52,80 @@ export default function CypherDashboard() {
   const [isLoadingCharacters, setIsLoadingCharacters] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchCharacters = useCallback(async () => {
-    setIsLoadingCharacters(true);
-    try {
-      const res = await fetch('/api/characters');
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data)) {
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Failed to load characters.'
-        );
-        return;
-      }
-      setError(null);
-      setCharacters(data);
-      setActiveIds((prev) =>
-        prev.size === 0 && data.length > 0
-          ? new Set(data.map((c: CypherCharacter) => c.id))
-          : prev
-      );
-    } catch (err) {
-      console.error('Failed to fetch characters:', err);
-      setError('Failed to load characters.');
-    } finally {
-      setIsLoadingCharacters(false);
-    }
-  }, []);
+  const storageHydratedRef = useRef(false);
 
   useEffect(() => {
-    fetchCharacters();
-  }, [fetchCharacters]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/characters');
+        const data = await res.json();
+        if (cancelled) return;
+        if (!res.ok || !Array.isArray(data)) {
+          setError(
+            typeof data?.error === 'string' ? data.error : 'Failed to load characters.'
+          );
+          return;
+        }
+        setError(null);
+        setCharacters(data);
+        setActiveIds((prev) =>
+          prev.size === 0 && data.length > 0
+            ? new Set(data.map((c: CypherCharacter) => c.id))
+            : prev
+        );
+      } catch (err) {
+        if (cancelled) return;
+        console.error('Failed to fetch characters:', err);
+        setError('Failed to load characters.');
+      } finally {
+        if (!cancelled) setIsLoadingCharacters(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Hydrate GM tasks, NPCs & game log from localStorage
   useEffect(() => {
+    let cancelled = false;
+    let parsedTasks: GmTask[] | null = null;
+    let parsedLog: DiceRollLogEntry[] | null = null;
+    let parsedNpcs: NpcTarget[] | null = null;
     try {
       const savedTasks = localStorage.getItem(TASKS_STORAGE_KEY);
       if (savedTasks) {
         const parsed = JSON.parse(savedTasks);
-        if (Array.isArray(parsed)) setTasks(parsed);
+        if (Array.isArray(parsed)) parsedTasks = parsed;
       }
       const savedLog = localStorage.getItem(LOG_STORAGE_KEY);
       if (savedLog) {
         const parsed = JSON.parse(savedLog);
-        if (Array.isArray(parsed)) setRollLog(parsed);
+        if (Array.isArray(parsed)) parsedLog = parsed;
       }
       const savedNpcs = localStorage.getItem(NPCS_STORAGE_KEY);
       if (savedNpcs) {
         const parsed = JSON.parse(savedNpcs);
-        if (Array.isArray(parsed)) setNpcs(parsed);
+        if (Array.isArray(parsed)) parsedNpcs = parsed;
       }
     } catch {
       // Ignore storage parse errors
     }
+    storageHydratedRef.current = true;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (parsedTasks) setTasks(parsedTasks);
+      if (parsedLog) setRollLog(parsedLog);
+      if (parsedNpcs) setNpcs(parsedNpcs);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
+    if (!storageHydratedRef.current) return;
     try {
       localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks.slice(0, 60)));
     } catch {
@@ -114,6 +134,7 @@ export default function CypherDashboard() {
   }, [tasks]);
 
   useEffect(() => {
+    if (!storageHydratedRef.current) return;
     try {
       localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(rollLog.slice(0, 60)));
     } catch {
@@ -122,6 +143,7 @@ export default function CypherDashboard() {
   }, [rollLog]);
 
   useEffect(() => {
+    if (!storageHydratedRef.current) return;
     try {
       localStorage.setItem(NPCS_STORAGE_KEY, JSON.stringify(npcs));
     } catch {
