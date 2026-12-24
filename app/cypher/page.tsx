@@ -1,21 +1,33 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
+  CoopAction,
   CypherCharacter,
   DiceRollLogEntry,
   DiceRollPreset,
+  GmTask,
+  GmTaskSubmission,
 } from '../types/cypher';
 import {
+  COOP_ACTION_LABELS,
   GENRE_OPTIONS,
+  GM_TASK_TYPE_META,
+  buildDiegeticDifficultyCue,
+  buildGmTaskPreset,
   createDefaultCypherCharacter,
   formatCharacterSentence,
   isCharacterDead,
+  makeId,
 } from '../lib/cypherRules';
 import { CharacterSheetView } from './components/CharacterSheetView';
 import { CharacterSheetEditor } from './components/CharacterSheetEditor';
 import { DiceRollerModal } from './components/DiceRollerModal';
+import { GmTaskModal } from './components/GmTaskModal';
 import { RollLog } from './components/RollLog';
+
+const TASKS_STORAGE_KEY = 'cypher-gm-tasks-v1';
+const LOG_STORAGE_KEY = 'cypher-game-log-v1';
 
 export default function CypherDashboard() {
   const [characters, setCharacters] = useState<CypherCharacter[]>([]);
@@ -25,8 +37,10 @@ export default function CypherDashboard() {
   const [isCreating, setIsCreating] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [showRollSidebar, setShowRollSidebar] = useState(true);
+  const [showGmModal, setShowGmModal] = useState(false);
   const [rollerPreset, setRollerPreset] = useState<DiceRollPreset | null>(null);
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
+  const [tasks, setTasks] = useState<GmTask[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const fetchCharacters = useCallback(async () => {
@@ -56,9 +70,179 @@ export default function CypherDashboard() {
     fetchCharacters();
   }, [fetchCharacters]);
 
-  const handleLogRoll = useCallback((entry: DiceRollLogEntry) => {
-    setRollLog((prev) => [entry, ...prev].slice(0, 40));
+  // Hydrate GM tasks & game log from localStorage
+  useEffect(() => {
+    try {
+      const savedTasks = localStorage.getItem(TASKS_STORAGE_KEY);
+      if (savedTasks) {
+        const parsed = JSON.parse(savedTasks);
+        if (Array.isArray(parsed)) setTasks(parsed);
+      }
+      const savedLog = localStorage.getItem(LOG_STORAGE_KEY);
+      if (savedLog) {
+        const parsed = JSON.parse(savedLog);
+        if (Array.isArray(parsed)) setRollLog(parsed);
+      }
+    } catch {
+      // Ignore storage parse errors
+    }
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks.slice(0, 60)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [tasks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(rollLog.slice(0, 60)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [rollLog]);
+
+  const handleLogRoll = useCallback((entry: DiceRollLogEntry) => {
+    setRollLog((prev) => [entry, ...prev].slice(0, 60));
+  }, []);
+
+  const handleAssignTasks = useCallback(
+    (newTasks: GmTask[]) => {
+      if (newTasks.length === 0) return;
+      setTasks((prev) => [...newTasks, ...prev].slice(0, 60));
+      setActiveIds((prev) => {
+        const next = new Set(prev);
+        for (const t of newTasks) next.add(t.assignedPcId);
+        return next;
+      });
+      const logEntries: DiceRollLogEntry[] = newTasks.map((t) => {
+        const cue = t.revealTarget
+          ? `Diff ${t.baseDifficulty} (TN ${t.baseDifficulty * 3})`
+          : buildDiegeticDifficultyCue(t.baseDifficulty).split(' — ')[0];
+        const modText =
+          t.gmModifiers.length > 0
+            ? ` · Mods: ${t.gmModifiers.map((m) => `${m.label} ${m.steps > 0 ? `+${m.steps}` : m.steps}`).join(', ')}`
+            : '';
+        const label = t.title ?? GM_TASK_TYPE_META[t.taskType].label;
+        const summaryPrefix =
+          t.description && t.description !== label ? `${t.description} ` : '';
+        return {
+          id: makeId('log'),
+          timestamp: t.createdAt,
+          entryType: 'task_assigned',
+          taskId: t.id,
+          characterId: t.assignedPcId,
+          characterName: t.assignedPcName,
+          kind: 'task',
+          taskType: t.taskType,
+          stat: t.stat,
+          label,
+          description: t.description,
+          revealTarget: t.revealTarget,
+          baseDifficulty: t.baseDifficulty,
+          summary: `${summaryPrefix}(${cue}${modText})`,
+        };
+      });
+      setRollLog((prev) => [...logEntries, ...prev].slice(0, 60));
+    },
+    []
+  );
+
+  const handleResolveTask = useCallback((taskId: string, submission: GmTaskSubmission) => {
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'resolved',
+              submission,
+              resolvedAt: submission.resolvedAt,
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const handleCancelTask = useCallback(
+    (taskId: string) => {
+      const target = tasks.find((t) => t.id === taskId);
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, status: 'cancelled' } : t))
+      );
+      if (target) {
+        handleLogRoll({
+          id: makeId('log'),
+          timestamp: new Date().toISOString(),
+          entryType: 'task_cancelled',
+          taskId: target.id,
+          characterId: target.assignedPcId,
+          characterName: target.assignedPcName,
+          kind: 'task',
+          label: target.title ?? GM_TASK_TYPE_META[target.taskType].label,
+          summary: 'GM task cancelled.',
+        });
+      }
+    },
+    [tasks, handleLogRoll]
+  );
+
+  const handleAddCoopAction = useCallback(
+    (taskId: string, action: CoopAction) => {
+      const target = tasks.find((t) => t.id === taskId);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === taskId ? { ...t, coopActions: [...t.coopActions, action] } : t
+        )
+      );
+      if (target) {
+        const detail =
+          action.kind === 'help'
+            ? `Helping ${target.assignedPcName} (+${action.helperTrained ? 2 : action.assetGrant ?? 1} asset${action.helperTrained ? ', trained' : ''})`
+            : `${COOP_ACTION_LABELS[action.kind].label} on ${target.assignedPcName}'s task`;
+        handleLogRoll({
+          id: makeId('log'),
+          timestamp: action.timestamp,
+          entryType: 'coop_action',
+          taskId,
+          characterId: action.actorPcId,
+          characterName: action.actorName,
+          kind: 'task',
+          coopKind: action.kind,
+          label: COOP_ACTION_LABELS[action.kind].label,
+          summary: detail,
+        });
+      }
+    },
+    [tasks, handleLogRoll]
+  );
+
+  const handleSelectTaskFromLog = useCallback(
+    (task: GmTask) => {
+      const pc = characters.find((c) => c.id === task.assignedPcId);
+      if (!pc) return;
+      setIsCreating(false);
+      setEditingId(null);
+      setActiveIds((prev) => new Set([...Array.from(prev), pc.id]));
+      setExpandedId(pc.id);
+      setRollerPreset(buildGmTaskPreset(task, pc));
+    },
+    [characters]
+  );
+
+  const pendingTasks = useMemo(
+    () => tasks.filter((t) => t.status === 'pending'),
+    [tasks]
+  );
+
+  const pendingCountByPc = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of pendingTasks) {
+      map.set(t.assignedPcId, (map.get(t.assignedPcId) ?? 0) + 1);
+    }
+    return map;
+  }, [pendingTasks]);
 
   const handleCreateNew = () => {
     setExpandedId(null);
@@ -153,6 +337,62 @@ export default function CypherDashboard() {
     }
   }, []);
 
+  const handleTriggerIntrusion = useCallback(
+    async ({
+      targetPcId,
+      allyPcId,
+      description,
+      awardXp,
+    }: {
+      targetPcId: string;
+      allyPcId?: string;
+      description: string;
+      awardXp: boolean;
+    }) => {
+      const target = characters.find((c) => c.id === targetPcId);
+      const ally = allyPcId ? characters.find((c) => c.id === allyPcId) : undefined;
+      if (!target) return;
+
+      if (awardXp) {
+        const updatedTarget: CypherCharacter = {
+          ...target,
+          advancement: {
+            ...target.advancement,
+            xpCurrent: target.advancement.xpCurrent + 1,
+            xpTotalEarned: target.advancement.xpTotalEarned + 1,
+          },
+        };
+        await persistCharacter(updatedTarget);
+        if (ally) {
+          const updatedAlly: CypherCharacter = {
+            ...ally,
+            advancement: {
+              ...ally.advancement,
+              xpCurrent: ally.advancement.xpCurrent + 1,
+              xpTotalEarned: ally.advancement.xpTotalEarned + 1,
+            },
+          };
+          await persistCharacter(updatedAlly);
+        }
+      }
+
+      handleLogRoll({
+        id: makeId('log'),
+        timestamp: new Date().toISOString(),
+        entryType: 'gm_intrusion',
+        characterId: target.id,
+        characterName: target.name,
+        kind: 'custom',
+        label: 'GM Intrusion',
+        intrusionXpAwarded: awardXp ? 1 : 0,
+        intrusionTargetName: target.name,
+        intrusionAllyName: awardXp ? ally?.name : undefined,
+        summary: description,
+      });
+    },
+    [characters, persistCharacter, handleLogRoll]
+  );
+
   const saveCharacterFromEditor = async (char: CypherCharacter) => {
     await persistCharacter(char);
     setEditingId(null);
@@ -176,6 +416,7 @@ export default function CypherDashboard() {
             activeCharacters.map((char) => {
               const dead = isCharacterDead(char.wounds);
               const isSelected = expandedId === char.id;
+              const charPending = pendingCountByPc.get(char.id) ?? 0;
               return (
                 <div
                   key={char.id}
@@ -186,14 +427,24 @@ export default function CypherDashboard() {
                   className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-colors text-xs ${
                     isSelected
                       ? 'bg-zinc-800 border-violet-500 text-zinc-100 shadow-[0_0_12px_rgba(139,92,246,0.2)]'
-                      : dead
-                        ? 'bg-red-950/30 border-red-900 text-red-200 hover:border-red-700'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                      : charPending > 0
+                        ? 'bg-amber-950/35 border-amber-500/80 text-amber-100 hover:border-amber-400'
+                        : dead
+                          ? 'bg-red-950/30 border-red-900 text-red-200 hover:border-red-700'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
                   }`}
                 >
                   <span className="font-medium truncate max-w-[140px]">
                     {char.name}
                   </span>
+                  {charPending > 0 && (
+                    <span
+                      className="px-1.5 py-0 rounded-full bg-amber-500 text-zinc-950 text-[9px] font-extrabold leading-4 animate-pulse"
+                      title={`${charPending} pending GM task${charPending > 1 ? 's' : ''}`}
+                    >
+                      {charPending}
+                    </span>
+                  )}
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -228,6 +479,18 @@ export default function CypherDashboard() {
             className="px-2.5 py-1 rounded-md border border-zinc-800 text-[11px] text-zinc-300 hover:text-zinc-100 hover:border-zinc-700 transition-colors whitespace-nowrap"
           >
             New
+          </button>
+          <button
+            onClick={() => setShowGmModal(true)}
+            className="px-2.5 py-1 rounded-md bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors whitespace-nowrap flex items-center gap-1"
+            title="GM: Request a roll or trigger an intrusion"
+          >
+            <span>GM Task</span>
+            {pendingTasks.length > 0 && (
+              <span className="px-1 rounded-full bg-zinc-950/70 text-amber-200 text-[9px] font-extrabold">
+                {pendingTasks.length}
+              </span>
+            )}
           </button>
           {expandedChar && (
             <button
@@ -364,6 +627,12 @@ export default function CypherDashboard() {
                       onUpdate={persistCharacter}
                       onOpenRoller={setRollerPreset}
                       onLogRoll={handleLogRoll}
+                      pendingTasks={pendingTasks.filter(
+                        (t) => t.assignedPcId === expandedChar.id
+                      )}
+                      allCharacters={characters}
+                      onAddCoopAction={handleAddCoopAction}
+                      onCancelTask={handleCancelTask}
                     />
                   )
                 )}
@@ -375,19 +644,27 @@ export default function CypherDashboard() {
             </div>
           )}
 
-          {/* Mobile / Tablet Inline Roll Log */}
+          {/* Mobile / Tablet Inline Game Log */}
           <div className="lg:hidden">
-            <RollLog entries={rollLog} onClear={() => setRollLog([])} variant="inline" />
+            <RollLog
+              entries={rollLog}
+              pendingTasks={pendingTasks}
+              onClear={() => setRollLog([])}
+              onSelectTask={handleSelectTaskFromLog}
+              variant="inline"
+            />
           </div>
         </main>
 
-        {/* Desktop Right Collapsible Activity Rolls Sidebar */}
+        {/* Desktop Right Collapsible Game Log Sidebar */}
         <div className="hidden lg:flex flex-shrink-0 sticky top-11 h-[calc(100vh-2.75rem)]">
           {showRollSidebar ? (
             <aside className="w-80 h-full">
               <RollLog
                 entries={rollLog}
+                pendingTasks={pendingTasks}
                 onClear={() => setRollLog([])}
+                onSelectTask={handleSelectTaskFromLog}
                 variant="sidebar"
                 onCollapse={() => setShowRollSidebar(false)}
               />
@@ -396,12 +673,13 @@ export default function CypherDashboard() {
             <button
               onClick={() => setShowRollSidebar(true)}
               className="w-9 h-full border-l border-zinc-800 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200 flex flex-col items-center justify-start pt-3 gap-2 transition-colors"
-              title="Expand activity rolls"
-              aria-label="Expand activity rolls sidebar"
+              title="Expand game log"
+              aria-label="Expand game log sidebar"
             >
               <span className="text-xs leading-none">«</span>
               <span className="text-[10px] font-bold uppercase tracking-widest [writing-mode:vertical-rl]">
-                Rolls{rollLog.length > 0 ? ` (${rollLog.length})` : ''}
+                Log{rollLog.length > 0 ? ` (${rollLog.length})` : ''}
+                {pendingTasks.length > 0 ? ` · ${pendingTasks.length}!` : ''}
               </span>
             </button>
           )}
@@ -416,6 +694,18 @@ export default function CypherDashboard() {
           onClose={() => setRollerPreset(null)}
           onLogRoll={handleLogRoll}
           onUpdateCharacter={persistCharacter}
+          onResolveTask={handleResolveTask}
+        />
+      )}
+
+      {/* GM Task Request & Intrusion Modal */}
+      {showGmModal && (
+        <GmTaskModal
+          characters={characters}
+          defaultSelectedIds={expandedChar ? [expandedChar.id] : undefined}
+          onClose={() => setShowGmModal(false)}
+          onAssignTasks={handleAssignTasks}
+          onTriggerIntrusion={handleTriggerIntrusion}
         />
       )}
     </div>

@@ -397,9 +397,10 @@ export interface TaskRollInput {
   baseDifficulty: number;     // 0–10 from GM
   skillSteps: number;         // -1 (inability) to +3 (expert)
   assetSteps: number;         // 0 to +2
-  effortLevels: number;       // 0 to maxEffort (applied to ease the roll)
-  effortForDamageOrOther?: number; // extra Effort levels not easing the roll
-  situationalSteps?: number;  // light weapon (+1), unproficient (-1), armor mods, etc.
+  effortLevels: number;       // 0 to 6 (applied to ease the roll)
+  effortForDamageOrOther?: number; // extra Effort levels not easing the roll (damage / effect)
+  freeEffortLevels?: number;  // Effort levels that do not cost Pool (still count toward 6 cap)
+  situationalSteps?: number;  // light weapon (+1), unproficient (-1), armor mods, GM mods, etc.
   majorWounds: number;        // each hinders by -1
   abilityCost?: number;       // Pool cost of ability used (0 if none)
   statEdge: number;           // Edge of the stat being used
@@ -411,6 +412,8 @@ export interface TaskRollResult {
   targetNumber: number;
   autoSuccess: boolean;
   impossible: boolean;
+  totalEffortLevels: number;
+  paidEffortLevels: number;
   poolCostBeforeEdge: number;
   poolCostAfterEdge: number;
 }
@@ -418,19 +421,23 @@ export interface TaskRollResult {
 export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
   const clampedSkill = Math.max(-1, Math.min(3, input.skillSteps));
   const clampedAssets = Math.max(0, Math.min(2, input.assetSteps));
+  const clampedEaseEffort = Math.max(0, Math.min(6, input.effortLevels));
+  const rawOtherEffort = Math.max(0, input.effortForDamageOrOther ?? 0);
+  const totalEffortLevels = Math.min(6, clampedEaseEffort + rawOtherEffort);
+  const freeEffort = Math.max(0, Math.min(totalEffortLevels, input.freeEffortLevels ?? 0));
+  const paidEffortLevels = Math.max(0, totalEffortLevels - freeEffort);
 
   const netSteps =
     clampedSkill +
     clampedAssets +
-    input.effortLevels +
+    clampedEaseEffort +
     (input.situationalSteps ?? 0) -
     input.majorWounds;
 
   const finalDifficulty = Math.max(0, Math.min(10, input.baseDifficulty - netSteps));
   const targetNumber = finalDifficulty * 3;
 
-  const totalEffortLevels = input.effortLevels + (input.effortForDamageOrOther ?? 0);
-  const effortCost = totalEffortLevels > 0 ? 3 + (totalEffortLevels - 1) * 2 : 0;
+  const effortCost = paidEffortLevels > 0 ? 1 + paidEffortLevels * 2 : 0;
   const poolCostBeforeEdge = (input.abilityCost ?? 0) + effortCost;
   const poolCostAfterEdge = Math.max(0, poolCostBeforeEdge - input.statEdge);
 
@@ -440,6 +447,8 @@ export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
     targetNumber,
     autoSuccess: finalDifficulty === 0,
     impossible: finalDifficulty >= 7,
+    totalEffortLevels,
+    paidEffortLevels,
     poolCostBeforeEdge,
     poolCostAfterEdge,
   };
@@ -512,6 +521,95 @@ export type RollKind =
   | 'depletion'
   | 'custom';
 
+// ============================================================================
+// GM Task & Roll Resolution Workflow (OG-CRD v1.01r)
+// ============================================================================
+
+export type GmTaskType =
+  | 'action'
+  | 'attack'
+  | 'defense_block'
+  | 'defense_dodge'
+  | 'defense_might'
+  | 'defense_intellect'
+  | 'initiative'
+  | 'social'
+  | 'object_damage';
+
+export interface GmModifier {
+  id: string;
+  label: string;
+  /** Positive hinders (raises difficulty), negative eases (lowers difficulty). */
+  steps: number;
+}
+
+export type CoopActionKind =
+  | 'help'
+  | 'distraction'
+  | 'draw_attack'
+  | 'take_attack';
+
+export interface CoopAction {
+  id: string;
+  kind: CoopActionKind;
+  actorPcId: string;
+  actorName: string;
+  /** 1 for normal help, 2 if trained in relevant skill (capped at 2 total assets). */
+  assetGrant?: number;
+  helperTrained?: boolean;
+  note?: string;
+  timestamp: string;
+}
+
+export type GmTaskStatus = 'pending' | 'resolved' | 'cancelled';
+
+export interface GmTaskSubmission {
+  skillSteps: number;
+  assetSteps: number;
+  effortToEase: number;
+  effortToDamage: number;
+  effortToEffect: number;
+  freeEffortLevels: number;
+  paidEffortLevels: number;
+  poolCostNet: number;
+  poolRefunded: boolean;
+  d20: number;
+  initiativeTotal?: number;
+  effectiveDifficulty: number;
+  targetNumber: number;
+  succeeded: boolean;
+  specialLabel?: string;
+  totalDamage?: number;
+  xpReroll?: boolean;
+  xpSpentLuckyShot?: boolean;
+  resolvedAt: string;
+}
+
+export interface GmTask {
+  id: string;
+  /** Shared ID when a GM spawns a batch of tasks (one per assigned PC). */
+  groupId?: string;
+  assignedPcId: string;
+  assignedPcName: string;
+  title?: string;
+  description: string;
+  taskType: GmTaskType;
+  stat: StatName;
+  baseDifficulty: number;
+  gmModifiers: GmModifier[];
+  revealTarget: boolean;
+  abilityCost?: number;
+  isAreaAttack: boolean;
+  isRetry: boolean;
+  isLuckyShot: boolean;
+  objectArmor?: number;
+  status: GmTaskStatus;
+  coopActions: CoopAction[];
+  submission?: GmTaskSubmission;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
 export interface DiceRollPreset {
   label: string;
   kind: RollKind;
@@ -529,15 +627,29 @@ export interface DiceRollPreset {
   defenseKind?: DefenseKind;
   treatmentSeverity?: WoundSeverity;
   isAttack?: boolean;
+  /** If fulfilling a GM-assigned task, links the roller to that task. */
+  gmTask?: GmTask;
+  sourceLabel?: string;
 }
+
+export type GameLogEntryType =
+  | 'roll'
+  | 'task_assigned'
+  | 'task_cancelled'
+  | 'coop_action'
+  | 'gm_intrusion';
 
 export interface DiceRollLogEntry {
   id: string;
   timestamp: string;
+  entryType?: GameLogEntryType;
+  taskId?: string;
   characterId: string;
   characterName: string;
   kind: RollKind;
   label: string;
+  description?: string;
+  taskType?: GmTaskType;
   stat?: StatName;
   d20?: number;
   dieLabel?: string;
@@ -545,6 +657,7 @@ export interface DiceRollLogEntry {
   baseDifficulty?: number;
   finalDifficulty?: number;
   targetNumber?: number;
+  revealTarget?: boolean;
   netSteps?: number;
   succeeded?: boolean;
   special?: string;
@@ -553,5 +666,11 @@ export interface DiceRollLogEntry {
   poolSpent?: number;
   poolRefunded?: boolean;
   xpReroll?: boolean;
+  isAreaAttack?: boolean;
+  initiativeTotal?: number;
+  coopKind?: CoopActionKind;
+  intrusionXpAwarded?: number;
+  intrusionTargetName?: string;
+  intrusionAllyName?: string;
   summary: string;
 }

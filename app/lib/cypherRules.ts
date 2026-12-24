@@ -6,16 +6,21 @@ import {
   AttackTargetKind,
   CharacterAbility,
   CharacterStats,
+  CoopActionKind,
   CypherCharacter,
   CypherItem,
   DefenseKind,
   GearItem,
   GenreId,
+  GmModifier,
+  GmTask,
+  GmTaskType,
   LegacyCharacterRow,
   ProficiencyCategory,
   RecoveryDuration,
   RecoveryLinkedDuration,
   RecoveryRollSlot,
+  RollKind,
   SkillEntry,
   SkillLevel,
   StatName,
@@ -1075,3 +1080,319 @@ export function toLegacyDbPayload(sheet: CypherCharacter) {
     })),
   };
 }
+
+// ============================================================================
+// GM Task & Roll Resolution Helpers (OG-CRD v1.01r)
+// ============================================================================
+
+export const DIFFICULTY_TABLE: Array<{
+  level: number;
+  label: string;
+  tn: number;
+  description: string;
+}> = [
+  { level: 0, label: 'Routine', tn: 0, description: 'Automatic success (no roll required)' },
+  { level: 1, label: 'Simple', tn: 3, description: 'Most people can do this most of the time' },
+  { level: 2, label: 'Standard', tn: 6, description: 'Typical task, most people can usually do this' },
+  { level: 3, label: 'Demanding', tn: 9, description: 'Requires attention' },
+  { level: 4, label: 'Difficult', tn: 12, description: 'Training would help' },
+  { level: 5, label: 'Challenging', tn: 15, description: 'Even trained people fail' },
+  { level: 6, label: 'Intimidating', tn: 18, description: 'Normal people almost never succeed' },
+  { level: 7, label: 'Formidable', tn: 21, description: 'Impossible without skills or great effort' },
+  { level: 8, label: 'Heroic', tn: 24, description: 'Worthy of tales told for years afterward' },
+  { level: 9, label: 'Immortal', tn: 27, description: 'Worthy of legends that last lifetimes' },
+  { level: 10, label: 'Impossible', tn: 30, description: 'Normal humans could not consider' },
+];
+
+export const GM_TASK_TYPE_META: Record<
+  GmTaskType,
+  { label: string; short: string; defaultStat: StatName; description: string }
+> = {
+  action: {
+    label: 'Action / Task',
+    short: 'Action',
+    defaultStat: 'intellect',
+    description: 'General action: climb, search, operate, etc.',
+  },
+  attack: {
+    label: 'Attack',
+    short: 'Attack',
+    defaultStat: 'might',
+    description: 'Melee (Might/Speed), ranged (Speed), or ability attack.',
+  },
+  defense_block: {
+    label: 'Defense: Block',
+    short: 'Block',
+    defaultStat: 'might',
+    description: 'Might defense to reduce wound severity by 1 step.',
+  },
+  defense_dodge: {
+    label: 'Defense: Dodge',
+    short: 'Dodge',
+    defaultStat: 'speed',
+    description: 'Speed defense to avoid being hit.',
+  },
+  defense_might: {
+    label: 'Defense: Might Endure',
+    short: 'Endure',
+    defaultStat: 'might',
+    description: 'Might defense vs. poison, disease, or physical effect.',
+  },
+  defense_intellect: {
+    label: 'Defense: Intellect Resist',
+    short: 'Resist',
+    defaultStat: 'intellect',
+    description: 'Intellect defense vs. mental effect or persuasion.',
+  },
+  initiative: {
+    label: 'Initiative',
+    short: 'Init',
+    defaultStat: 'speed',
+    description: 'Speed task vs. NPC level (or d20 + 3×easing).',
+  },
+  social: {
+    label: 'Social Interaction',
+    short: 'Social',
+    defaultStat: 'intellect',
+    description: 'Charm, Deception, Intimidation, or persuasion.',
+  },
+  object_damage: {
+    label: 'Damage Object',
+    short: 'Object',
+    defaultStat: 'might',
+    description: 'Attack vs. object level; damage overcomes armor (= level).',
+  },
+};
+
+export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
+  { label: 'Surprise ambush (unaware)', steps: -2 },
+  { label: 'Prone target (melee)', steps: -1 },
+  { label: 'Moving short distance', steps: 1 },
+  { label: 'Running long distance', steps: 2 },
+  { label: 'Target guarding', steps: 1 },
+  { label: 'Prone target (ranged)', steps: 1 },
+  { label: 'Aiming for specific limb', steps: 2 },
+  { label: 'Darkness (location known)', steps: 4 },
+  { label: 'Area attack (dodge hindered)', steps: 1 },
+];
+
+export const COOP_ACTION_LABELS: Record<
+  CoopActionKind,
+  { label: string; summary: string }
+> = {
+  help: {
+    label: 'Help',
+    summary: 'Grants +1 asset (+2 if trained in relevant skill). Subject to 2-asset cap.',
+  },
+  distraction: {
+    label: 'Distraction',
+    summary: 'Hinders a foe’s actions by 1 step for 1 round (max 1 from distraction).',
+  },
+  draw_attack: {
+    label: 'Draw the Attack',
+    summary: 'Redirects attack to self; self defense hindered by 2 steps.',
+  },
+  take_attack: {
+    label: 'Take the Attack',
+    summary: 'Intercept a hit on an ally; take the hit + 1 additional minor wound.',
+  },
+};
+
+export function getDifficultyMeta(level: number) {
+  const clamped = Math.max(0, Math.min(10, Math.round(level)));
+  return DIFFICULTY_TABLE[clamped];
+}
+
+export function taskTypeToDefenseKind(taskType: GmTaskType): DefenseKind | undefined {
+  switch (taskType) {
+    case 'defense_block':
+      return 'block';
+    case 'defense_dodge':
+      return 'dodge';
+    case 'defense_might':
+      return 'might_endure';
+    case 'defense_intellect':
+      return 'intellect_resist';
+    default:
+      return undefined;
+  }
+}
+
+export function taskTypeToRollKind(taskType: GmTaskType): RollKind {
+  if (taskType === 'attack' || taskType === 'object_damage') return 'attack';
+  if (taskType.startsWith('defense_')) return 'defense';
+  return 'task';
+}
+
+/**
+ * Returns the net situational step contribution from GM modifiers + lucky shot + draw/distraction.
+ * Note: In Cypher TaskRollInput, positive `situationalSteps` EASES the roll (reduces difficulty),
+ * while GM modifiers store positive `steps` for HINDERING (raises difficulty) per the spec.
+ * So this returns the negated sum converted to TaskRollInput convention.
+ */
+export function getGmTaskEaseSteps(task: GmTask): {
+  situationalSteps: number;
+  notes: string[];
+  coopAssetBonus: number;
+} {
+  const notes: string[] = [];
+  let hinderSum = 0;
+
+  for (const mod of task.gmModifiers) {
+    if (mod.steps !== 0) {
+      hinderSum += mod.steps;
+      notes.push(
+        `${mod.label} (${mod.steps > 0 ? `+${mod.steps} hinder` : `${mod.steps} ease`})`
+      );
+    }
+  }
+
+  if (task.isLuckyShot) {
+    hinderSum += 4;
+    notes.push('Lucky Shot (+4 hinder, 1 XP)');
+  }
+
+  let coopAssetBonus = 0;
+  let hasDistraction = false;
+  const drawActors = task.coopActions.filter((a) => a.kind === 'draw_attack');
+  const drawCancelled = drawActors.length >= 2;
+
+  for (const action of task.coopActions) {
+    if (action.kind === 'help') {
+      const grant = action.helperTrained ? 2 : action.assetGrant ?? 1;
+      coopAssetBonus += grant;
+      notes.push(
+        `Help by ${action.actorName} (+${grant} asset${action.helperTrained ? ', trained' : ''})`
+      );
+    } else if (action.kind === 'distraction' && !hasDistraction) {
+      hasDistraction = true;
+      hinderSum -= 1; // Eases PC's defense/task by 1 relative to distracted foe
+      notes.push(`Distraction by ${action.actorName} (-1 ease vs distracted foe)`);
+    } else if (action.kind === 'draw_attack') {
+      if (drawCancelled) {
+        notes.push(`Draw the Attack by ${action.actorName} (cancelled — multiple PCs drawing)`);
+      } else {
+        hinderSum += 2;
+        notes.push(`Draw the Attack by ${action.actorName} (+2 hinder on self defense)`);
+      }
+    } else if (action.kind === 'take_attack') {
+      notes.push(`Take the Attack by ${action.actorName} (+1 minor wound if hit)`);
+    }
+  }
+
+  return {
+    situationalSteps: -hinderSum,
+    notes,
+    coopAssetBonus: Math.min(2, coopAssetBonus),
+  };
+}
+
+/**
+ * Checks whether a character skill is a likely helpful selection for a given GM task.
+ */
+export function isSkillRelevantToTask(skill: SkillEntry, task: GmTask): boolean {
+  const defKind = taskTypeToDefenseKind(task.taskType);
+  if (defKind) {
+    return skill.specialization?.kind === 'defense' && skill.specialization.target === defKind;
+  }
+  if (task.taskType === 'attack' || task.taskType === 'object_damage') {
+    if (skill.specialization?.kind === 'attack') return true;
+  }
+  if (task.taskType === 'initiative' && /initiat|reflex|speed|aware|percept/i.test(skill.name)) {
+    return true;
+  }
+  if (
+    task.taskType === 'social' &&
+    /charm|decept|intimidat|persuad|social|diplom|bluff|negotiat|lie|insight/i.test(skill.name)
+  ) {
+    return true;
+  }
+  if (skill.defaultStat === task.stat) {
+    return true;
+  }
+  // Keyword match between skill name and task description/title
+  const haystack = `${task.title ?? ''} ${task.description}`.toLowerCase();
+  const skillTokens = skill.name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 4);
+  return skillTokens.some((tok) => haystack.includes(tok));
+}
+
+export function buildGmTaskPreset(
+  task: GmTask,
+  character?: CypherCharacter,
+  overrides?: Partial<{
+    label: string;
+    stat: StatName;
+    skillSteps: number;
+    situationalSteps: number;
+    situationalNotes: string[];
+    weaponId: string;
+    weaponBaseDamage: number;
+    abilityId: string;
+    abilityCost: number;
+  }>
+): {
+  label: string;
+  kind: RollKind;
+  stat: StatName;
+  baseDifficulty: number;
+  skillSteps: number;
+  assetSteps: number;
+  situationalSteps: number;
+  situationalNotes: string[];
+  abilityCost: number;
+  abilityId?: string;
+  weaponId?: string;
+  weaponBaseDamage?: number;
+  defenseKind?: DefenseKind;
+  isAttack: boolean;
+  gmTask: GmTask;
+} {
+  const defKind = taskTypeToDefenseKind(task.taskType);
+  const { situationalSteps: gmEaseSteps, notes: gmNotes, coopAssetBonus } =
+    getGmTaskEaseSteps(task);
+
+  let defSkillSteps = 0;
+  let defSitSteps = 0;
+  const defNotes: string[] = [];
+
+  if (character && defKind) {
+    const defMod = getDefenseModifiers(character, defKind);
+    defSkillSteps = defMod.skillSteps;
+    defSitSteps = defMod.situationalSteps;
+    defNotes.push(...defMod.notes);
+  }
+
+  return {
+    label:
+      overrides?.label ??
+      task.title?.trim() ??
+      `${GM_TASK_TYPE_META[task.taskType].label}: ${task.description.slice(0, 48)}`,
+    kind: taskTypeToRollKind(task.taskType),
+    stat: overrides?.stat ?? task.stat,
+    baseDifficulty: task.baseDifficulty,
+    skillSteps: overrides?.skillSteps ?? defSkillSteps,
+    assetSteps: Math.min(2, coopAssetBonus),
+    situationalSteps: gmEaseSteps + defSitSteps + (overrides?.situationalSteps ?? 0),
+    situationalNotes: [...gmNotes, ...defNotes, ...(overrides?.situationalNotes ?? [])],
+    abilityCost: overrides?.abilityCost ?? task.abilityCost ?? 0,
+    abilityId: overrides?.abilityId,
+    weaponId: overrides?.weaponId,
+    weaponBaseDamage: overrides?.weaponBaseDamage,
+    defenseKind: defKind,
+    isAttack: task.taskType === 'attack' || task.taskType === 'object_damage',
+    gmTask: task,
+  };
+}
+
+export function buildDiegeticDifficultyCue(level: number): string {
+  const meta = getDifficultyMeta(level);
+  return `${meta.label} — ${meta.description}`;
+}
+
+export function ensureGmModifier(label: string, steps: number): GmModifier {
+  return { id: makeId('mod'), label, steps };
+}
+
