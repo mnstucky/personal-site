@@ -5,9 +5,9 @@ import { Character, DamageTrack, SkillLevel, StatType } from '../types/cypher';
 
 export default function CypherDashboard() {
   const [characters, setCharacters] = useState<Character[]>([]);
-  const [activeIds, setActiveIds] = useState<Set<number>>(new Set());
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [activeIds, setActiveIds] = useState<Set<string>>(new Set());
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
 
@@ -56,7 +56,7 @@ export default function CypherDashboard() {
     }
   };
 
-  const toggleActive = (id: number) => {
+  const toggleActive = (id: string) => {
     const next = new Set(activeIds);
     if (next.has(id)) {
       next.delete(id);
@@ -67,7 +67,7 @@ export default function CypherDashboard() {
     setActiveIds(next);
   };
 
-  const deleteCharacter = async (id: number) => {
+  const deleteCharacter = async (id: string) => {
     if (!confirm('Are you sure you want to delete this character?')) return;
     try {
       await fetch(`/api/characters/${id}`, { method: 'DELETE' });
@@ -96,7 +96,7 @@ export default function CypherDashboard() {
     }
   };
 
-  const removeCypher = async (characterId: number, cypherId: number) => {
+  const removeCypher = async (characterId: string, cypherId: string) => {
     const character = characters.find(c => c.id === characterId);
     if (!character || !character.cyphers) return;
 
@@ -116,7 +116,7 @@ export default function CypherDashboard() {
     }
   };
 
-  const removeArtifact = async (characterId: number, artifactId: number) => {
+  const removeArtifact = async (characterId: string, artifactId: string) => {
     const character = characters.find(c => c.id === characterId);
     if (!character || !character.artifacts) return;
 
@@ -136,7 +136,7 @@ export default function CypherDashboard() {
     }
   };
 
-  const removeItem = async (characterId: number, itemId: number) => {
+  const removeItem = async (characterId: string, itemId: string) => {
     const character = characters.find(c => c.id === characterId);
     if (!character || !character.inventory) return;
 
@@ -286,7 +286,7 @@ export default function CypherDashboard() {
               {isCreating ? (
                 <CharacterEditForm 
                   character={{
-                    id: 0,
+                    id: '',
                     name: '',
                     descriptor: '',
                     type: '',
@@ -311,7 +311,8 @@ export default function CypherDashboard() {
                     skills: [],
                     abilities: [],
                     cyphers: [],
-                    artifacts: []
+                    artifacts: [],
+                    inventory: []
                   }} 
                   onSave={createCharacter} 
                   isNew={true}
@@ -343,9 +344,9 @@ function CharacterDetails({
   onRemoveItem
 }: { 
   character: Character, 
-  onRemoveCypher: (charId: number, cypherId: number) => void,
-  onRemoveArtifact: (charId: number, artifactId: number) => void,
-  onRemoveItem: (charId: number, itemId: number) => void
+  onRemoveCypher: (charId: string, cypherId: string) => void,
+  onRemoveArtifact: (charId: string, artifactId: string) => void,
+  onRemoveItem: (charId: string, itemId: string) => void
 }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -529,7 +530,7 @@ function CharacterEditForm({ character, onSave, isNew = false }: { character: Ch
     const list = [...((formData[key] as any[]) || [])];
     setFormData({
       ...formData,
-      [key]: [...list, { ...newItem, id: Date.now() }]
+      [key]: [...list, { ...newItem, id: crypto.randomUUID() }]
     });
   };
 

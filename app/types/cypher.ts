@@ -17,47 +17,42 @@ export enum DamageTrack {
 }
 
 export interface Skill {
-  id: number;
+  id: string;
   name: string;
   level: SkillLevel;
-  characterId: number;
 }
 
 export interface Ability {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
   cost: number;
   statType: StatType | null;
-  characterId: number;
 }
 
 export interface Cypher {
-  id: number;
+  id: string;
   name: string;
   level: number | null;
   effect: string | null;
-  characterId: number;
 }
 
 export interface Artifact {
-  id: number;
+  id: string;
   name: string;
   level: number | null;
   effect: string | null;
   depletion: string | null;
-  characterId: number;
 }
 
 export interface Item {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
-  characterId: number;
 }
 
 export interface Character {
-  id: number;
+  id: string;
   createdAt: string;
   updatedAt: string;
   name: string;
@@ -79,9 +74,9 @@ export interface Character {
   recoveryRollsUsed: number;
   damageTrack: DamageTrack;
   armor: number;
-  skills?: Skill[];
-  abilities?: Ability[];
-  cyphers?: Cypher[];
-  artifacts?: Artifact[];
-  inventory?: Item[];
+  skills: Skill[];
+  abilities: Ability[];
+  cyphers: Cypher[];
+  artifacts: Artifact[];
+  inventory: Item[];
 }

@@ -1,34 +1,33 @@
 import { NextResponse } from 'next/server';
-import prisma from '@/app/lib/prisma';
+import { CHARACTERS_COLLECTION, getDb } from '@/app/lib/firestore';
+import {
+  normalizeAbilities,
+  normalizeArtifacts,
+  normalizeCyphers,
+  normalizeInventory,
+  normalizeSkills,
+  toCharacter,
+} from '@/app/lib/characters';
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const characterId = parseInt(id);
 
-    if (isNaN(characterId)) {
+    if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
     }
 
-    const character = await prisma.character.findUnique({
-      where: { id: characterId },
-      include: {
-        skills: true,
-        abilities: true,
-        cyphers: true,
-        artifacts: true,
-        inventory: true,
-      },
-    });
+    const db = getDb();
+    const doc = await db.collection(CHARACTERS_COLLECTION).doc(id).get();
 
-    if (!character) {
+    if (!doc.exists) {
       return NextResponse.json({ error: 'Character not found' }, { status: 404 });
     }
 
-    return NextResponse.json(character);
+    return NextResponse.json(toCharacter(doc.id, doc.data()!));
   } catch (error) {
     console.error('Error fetching character:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -36,21 +35,25 @@ export async function GET(
 }
 
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const characterId = parseInt(id);
 
-    if (isNaN(characterId)) {
+    if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
     }
 
-    await prisma.character.delete({
-      where: { id: characterId },
-    });
+    const db = getDb();
+    const ref = db.collection(CHARACTERS_COLLECTION).doc(id);
+    const doc = await ref.get();
 
+    if (!doc.exists) {
+      return NextResponse.json({ error: 'Character not found' }, { status: 404 });
+    }
+
+    await ref.delete();
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     console.error('Error deleting character:', error);
@@ -64,11 +67,18 @@ export async function PUT(
 ) {
   try {
     const { id } = await params;
-    const characterId = parseInt(id);
     const body = await request.json();
 
-    if (isNaN(characterId)) {
+    if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
+    }
+
+    const db = getDb();
+    const ref = db.collection(CHARACTERS_COLLECTION).doc(id);
+    const existing = await ref.get();
+
+    if (!existing.exists) {
+      return NextResponse.json({ error: 'Character not found' }, { status: 404 });
     }
 
     const {
@@ -95,110 +105,51 @@ export async function PUT(
       abilities,
       cyphers,
       artifacts,
+      inventory,
     } = body;
 
-    // Use a transaction to handle deletes and updates for related entities if provided
-    const character = await prisma.$transaction(async (tx) => {
-      // Basic update
-      await tx.character.update({
-        where: { id: characterId },
-        data: {
-          name,
-          descriptor,
-          type,
-          focus,
-          tier,
-          effort,
-          xp,
-          mightPool,
-          mightMax,
-          mightEdge,
-          speedPool,
-          speedMax,
-          speedEdge,
-          intellectPool,
-          intellectMax,
-          intellectEdge,
-          recoveryRollsUsed,
-          damageTrack,
-          armor,
-        },
-      });
+    const updates: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+    };
 
-      // Update skills if provided
-      if (skills) {
-        await tx.skill.deleteMany({ where: { characterId } });
-        if (skills.length > 0) {
-          await tx.skill.createMany({
-            data: skills.map((s: { name: string; level: 'TRAINED' | 'SPECIALIZED' }) => ({
-              name: s.name,
-              level: s.level,
-              characterId,
-            })),
-          });
-        }
+    const scalarFields = {
+      name,
+      descriptor,
+      type,
+      focus,
+      tier,
+      effort,
+      xp,
+      mightPool,
+      mightMax,
+      mightEdge,
+      speedPool,
+      speedMax,
+      speedEdge,
+      intellectPool,
+      intellectMax,
+      intellectEdge,
+      recoveryRollsUsed,
+      damageTrack,
+      armor,
+    };
+
+    for (const [key, value] of Object.entries(scalarFields)) {
+      if (value !== undefined) {
+        updates[key] = value;
       }
+    }
 
-      // Update abilities if provided
-      if (abilities) {
-        await tx.ability.deleteMany({ where: { characterId } });
-        if (abilities.length > 0) {
-          await tx.ability.createMany({
-            data: abilities.map((a: { name: string; description?: string; cost: number; statType?: 'MIGHT' | 'SPEED' | 'INTELLECT' }) => ({
-              name: a.name,
-              description: a.description,
-              cost: a.cost,
-              statType: a.statType,
-              characterId,
-            })),
-          });
-        }
-      }
+    if (skills !== undefined) updates.skills = normalizeSkills(skills);
+    if (abilities !== undefined) updates.abilities = normalizeAbilities(abilities);
+    if (cyphers !== undefined) updates.cyphers = normalizeCyphers(cyphers);
+    if (artifacts !== undefined) updates.artifacts = normalizeArtifacts(artifacts);
+    if (inventory !== undefined) updates.inventory = normalizeInventory(inventory);
 
-      // Update cyphers if provided
-      if (cyphers) {
-        await tx.cypher.deleteMany({ where: { characterId } });
-        if (cyphers.length > 0) {
-          await tx.cypher.createMany({
-            data: cyphers.map((c: { name: string; level?: number; effect?: string }) => ({
-              name: c.name,
-              level: c.level,
-              effect: c.effect,
-              characterId,
-            })),
-          });
-        }
-      }
+    await ref.set(updates, { merge: true });
+    const updated = await ref.get();
 
-      // Update artifacts if provided
-      if (artifacts) {
-        await tx.artifact.deleteMany({ where: { characterId } });
-        if (artifacts.length > 0) {
-          await tx.artifact.createMany({
-            data: artifacts.map((art: { name: string; level?: number; effect?: string; depletion?: string }) => ({
-              name: art.name,
-              level: art.level,
-              effect: art.effect,
-              depletion: art.depletion,
-              characterId,
-            })),
-          });
-        }
-      }
-
-      return await tx.character.findUnique({
-        where: { id: characterId },
-        include: {
-          skills: true,
-          abilities: true,
-          cyphers: true,
-          artifacts: true,
-          inventory: true,
-        },
-      });
-    });
-
-    return NextResponse.json(character);
+    return NextResponse.json(toCharacter(updated.id, updated.data()!));
   } catch (error) {
     console.error('Error updating character:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
