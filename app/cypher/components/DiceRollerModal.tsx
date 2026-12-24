@@ -357,8 +357,8 @@ export function DiceRollerModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
-          <div>
+        <div className="flex items-start justify-between gap-3 px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
                 {isAttack ? 'Attack Roll' : preset.kind}
@@ -373,7 +373,7 @@ export function DiceRollerModal({
           </div>
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-white text-xl leading-none px-1"
+            className="text-zinc-400 hover:text-white text-xl leading-none px-1 shrink-0"
             aria-label="Close dice roller"
           >
             &times;
