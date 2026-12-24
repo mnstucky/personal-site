@@ -16,6 +16,8 @@ import {
   GmTask,
   GmTaskType,
   LegacyCharacterRow,
+  NpcTarget,
+  NpcTargetKind,
   ProficiencyCategory,
   RecoveryDuration,
   RecoveryLinkedDuration,
@@ -1484,4 +1486,85 @@ export function buildDiegeticDifficultyCue(level: number): string {
 export function ensureGmModifier(label: string, steps: number): GmModifier {
   return { id: makeId('mod'), label, steps };
 }
+
+// ============================================================================
+// Basic NPC / Creature & Object Target Helpers (OG-CRD)
+// ============================================================================
+
+export function createNpcTarget(params: {
+  name: string;
+  level: number;
+  kind?: NpcTargetKind;
+}): NpcTarget {
+  const kind: NpcTargetKind = params.kind ?? 'npc';
+  const level = Math.max(0, Math.min(10, Math.round(params.level)));
+  const maxHealth = kind === 'npc' ? level * 3 : 0;
+  const armor = kind === 'object' ? level : 0;
+  const now = new Date().toISOString();
+  return {
+    id: makeId(kind === 'object' ? 'obj' : 'npc'),
+    name: params.name.trim() || (kind === 'object' ? 'Unnamed Object' : 'Unnamed NPC'),
+    kind,
+    level,
+    maxHealth,
+    currentHealth: maxHealth,
+    armor,
+    guarding: false,
+    notes: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function isNpcDefeated(target: NpcTarget): boolean {
+  if (target.kind === 'object') {
+    return target.level <= 0;
+  }
+  return target.maxHealth > 0 && target.currentHealth <= 0;
+}
+
+export function getNpcWoundConversionLabel(level: number): 'Minor' | 'Moderate' | 'Major' {
+  if (level >= 8) return 'Major';
+  if (level >= 4) return 'Moderate';
+  return 'Minor';
+}
+
+export function applyDamageToTarget(
+  target: NpcTarget,
+  rawDamage: number,
+  ignoreArmor = false
+): {
+  updated: NpcTarget;
+  effectiveDamage: number;
+  defeated: boolean;
+} {
+  const dmg = Math.max(0, Math.floor(rawDamage));
+  const armorApplied = ignoreArmor ? 0 : Math.max(0, target.armor);
+  const effectiveDamage = Math.max(0, dmg - armorApplied);
+  const now = new Date().toISOString();
+
+  if (target.kind === 'object') {
+    if (effectiveDamage <= 0) {
+      return { updated: target, effectiveDamage: 0, defeated: target.level <= 0 };
+    }
+    const nextLevel = Math.max(0, target.level - 1);
+    const nextArmor = target.armor === target.level ? nextLevel : Math.min(target.armor, nextLevel);
+    const updated: NpcTarget = {
+      ...target,
+      level: nextLevel,
+      armor: nextArmor,
+      updatedAt: now,
+    };
+    return { updated, effectiveDamage, defeated: nextLevel <= 0 };
+  }
+
+  const nextHealth = Math.max(0, target.currentHealth - effectiveDamage);
+  const updated: NpcTarget = {
+    ...target,
+    currentHealth: nextHealth,
+    updatedAt: now,
+  };
+  return { updated, effectiveDamage, defeated: nextHealth <= 0 };
+}
+
 
