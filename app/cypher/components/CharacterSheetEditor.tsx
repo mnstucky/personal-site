@@ -819,7 +819,6 @@ export function CharacterSheetEditor({
               <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">Light</span>
               <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">Melee</span>
               <span className="font-bold text-orange-300">2 dmg</span>
-              <span className="text-zinc-500">Immediate</span>
               <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 text-emerald-300 border border-emerald-900/60">
                 First Action
               </span>
@@ -898,12 +897,6 @@ export function CharacterSheetEditor({
                       weapons[i] = {
                         ...w,
                         traits: setWeaponAttackMode(w.traits, nextMode),
-                        range:
-                          nextMode === 'melee'
-                            ? 'Immediate'
-                            : w.range === 'Immediate'
-                              ? ''
-                              : w.range,
                       };
                       setForm({ ...form, inventory: { ...form.inventory, weapons } });
                     }}
@@ -913,20 +906,6 @@ export function CharacterSheetEditor({
                     <option value="melee">Melee</option>
                     <option value="ranged">Ranged</option>
                   </select>
-                  {attackMode === 'ranged' ? (
-                    <input
-                      value={w.range}
-                      onChange={(e) => {
-                        const weapons = [...form.inventory.weapons];
-                        weapons[i] = { ...w, range: e.target.value };
-                        setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                      }}
-                      placeholder="Max Range (e.g. Short)"
-                      className="w-36 bg-zinc-800 border border-zinc-700 rounded px-2 py-0.5 text-[10px]"
-                    />
-                  ) : (
-                    <span className="text-[10px] text-zinc-500 px-1">Immediate range</span>
-                  )}
                   {actionReminder && (
                     <span
                       className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${

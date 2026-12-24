@@ -1444,7 +1444,6 @@ export function CharacterSheetView({
               const attackMode = getWeaponAttackMode(w);
               const actionReminder = getWeaponActionReminder(w.weight);
               const weightLabel = w.weight === 'unarmed' ? 'Light' : w.weight;
-              const rangeLabel = attackMode === 'melee' ? 'Immediate' : w.range || 'Ranged';
               return (
                 <div
                   key={w.id}
@@ -1471,7 +1470,6 @@ export function CharacterSheetView({
                       <span className="text-[10px] text-orange-300 font-bold">
                         {mod.totalBaseDamage} dmg
                       </span>
-                      <span className="text-[10px] text-zinc-500">{rangeLabel}</span>
                       {actionReminder && (
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
