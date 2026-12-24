@@ -604,6 +604,21 @@ export interface GmTask {
   isRetry: boolean;
   isLuckyShot: boolean;
   objectArmor?: number;
+  /** Optional NPC / hazard metadata when calling for a defense roll from an NPC sheet. */
+  sourceNpcId?: string;
+  sourceNpcName?: string;
+  /** True for conventional attacks where the defending PC chooses Block (Might) or Dodge (Speed). */
+  isConventionalAttack?: boolean;
+  /** Consequence type when a defense roll fails. */
+  defenseDamageKind?: 'wound' | 'pool' | 'special';
+  defenseWoundSeverity?: WoundSeverity;
+  defensePoolStat?: StatName;
+  defensePoolAmount?: number;
+  defenseSpecialEffect?: string;
+  /** Unconscious / cannot defend / extreme surprise: attack automatically hits. */
+  defenseAutoHit?: boolean;
+  /** Unaware target: PC can still defend, but GM may disallow easing the difficulty. */
+  defenseUnawareNoEase?: boolean;
   status: GmTaskStatus;
   coopActions: CoopAction[];
   submission?: GmTaskSubmission;

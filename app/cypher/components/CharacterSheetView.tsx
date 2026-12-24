@@ -33,6 +33,7 @@ import {
   buildGmTaskPreset,
   ensureUnarmedWeapon,
   expireActiveEffectsForRecovery,
+  formatDefenseConsequence,
   getArmorModifiers,
   getDefenseModifiers,
   getEffectivePoolCost,
@@ -252,9 +253,14 @@ export function CharacterSheetView({
   // --- Defense Split Quick Rolls ---
   const handleDefenseRoll = (kind: DefenseKind) => {
     const def = getDefenseModifiers(character, kind);
-    if (focusedTask && focusedDefenseKind === kind) {
+    const matchesFocused =
+      focusedTask &&
+      (focusedDefenseKind === kind ||
+        (focusedTask.isConventionalAttack && (kind === 'block' || kind === 'dodge')));
+    if (focusedTask && matchesFocused) {
       onOpenRoller(
         buildGmTaskPreset(focusedTask, character, {
+          defenseKind: kind,
           label: `Defend: ${DEFENSE_LABELS[kind]} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
         })
       );
@@ -625,6 +631,8 @@ export function CharacterSheetView({
               const isCoopOpen = coopTaskId === task.id;
               const taskStatCfg = STAT_CONFIG[task.stat];
               const modTotal = task.gmModifiers.reduce((sum, m) => sum + m.steps, 0);
+              const isDefenseTask = task.taskType.startsWith('defense_');
+              const consequence = formatDefenseConsequence(task);
               return (
                 <div
                   key={task.id}
@@ -636,14 +644,29 @@ export function CharacterSheetView({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold">
-                          {GM_TASK_TYPE_META[task.taskType].label}
-                        </span>
                         <span
-                          className={`text-[10px] uppercase px-1.5 py-0.5 rounded bg-zinc-900 border ${taskStatCfg.border} ${taskStatCfg.color} font-bold`}
+                          className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border font-bold ${
+                            isDefenseTask
+                              ? 'bg-rose-500/20 border-rose-500/60 text-rose-200'
+                              : 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                          }`}
                         >
-                          {taskStatCfg.label}
+                          {task.isConventionalAttack
+                            ? 'Defense: Block or Dodge'
+                            : GM_TASK_TYPE_META[task.taskType].label}
                         </span>
+                        {task.sourceNpcName && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/70 text-rose-200 font-semibold">
+                            from {task.sourceNpcName}
+                          </span>
+                        )}
+                        {!task.isConventionalAttack && (
+                          <span
+                            className={`text-[10px] uppercase px-1.5 py-0.5 rounded bg-zinc-900 border ${taskStatCfg.border} ${taskStatCfg.color} font-bold`}
+                          >
+                            {taskStatCfg.label}
+                          </span>
+                        )}
                         {task.revealTarget ? (
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/60 text-violet-200 font-bold">
                             Diff {task.baseDifficulty} (TN {task.baseDifficulty * 3})
@@ -655,7 +678,22 @@ export function CharacterSheetView({
                         )}
                         {task.isAreaAttack && (
                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-orange-950/60 border border-orange-700/60 text-orange-300">
-                            Area
+                            Area{isDefenseTask ? ' (Dodge −1)' : ''}
+                          </span>
+                        )}
+                        {task.defenseAutoHit && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-950/80 border border-red-600/80 text-red-200 font-bold uppercase">
+                            Auto-Hit
+                          </span>
+                        )}
+                        {task.defenseUnawareNoEase && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300">
+                            Unaware (no ease)
+                          </span>
+                        )}
+                        {consequence && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-rose-800/60 text-rose-300">
+                            Fail: {consequence}
                           </span>
                         )}
                         {task.isRetry && (
@@ -710,10 +748,10 @@ export function CharacterSheetView({
                     </div>
 
                     <div
-                      className="flex items-center gap-1.5 shrink-0"
+                      className="flex flex-wrap items-center gap-1.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {onAddCoopAction && (
+                      {onAddCoopAction && !task.defenseAutoHit && (
                         <button
                           onClick={() => {
                             if (isCoopOpen) {
@@ -728,12 +766,43 @@ export function CharacterSheetView({
                           + Co-op
                         </button>
                       )}
-                      <button
-                        onClick={() => onOpenRoller(buildGmTaskPreset(task, character))}
-                        className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow"
-                      >
-                        Resolve Roll
-                      </button>
+                      {task.isConventionalAttack && !task.defenseAutoHit ? (
+                        <>
+                          <button
+                            onClick={() =>
+                              onOpenRoller(
+                                buildGmTaskPreset(task, character, { defenseKind: 'block' })
+                              )
+                            }
+                            className="px-2.5 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow"
+                          >
+                            Block
+                          </button>
+                          <button
+                            onClick={() =>
+                              onOpenRoller(
+                                buildGmTaskPreset(task, character, { defenseKind: 'dodge' })
+                              )
+                            }
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
+                          >
+                            Dodge
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => onOpenRoller(buildGmTaskPreset(task, character))}
+                          className={`px-3 py-1 rounded text-white text-xs font-bold shadow ${
+                            task.defenseAutoHit
+                              ? 'bg-red-700 hover:bg-red-600'
+                              : isDefenseTask
+                                ? 'bg-rose-600 hover:bg-rose-500'
+                                : 'bg-amber-600 hover:bg-amber-500'
+                          }`}
+                        >
+                          {task.defenseAutoHit ? 'Apply Hit' : 'Resolve Roll'}
+                        </button>
+                      )}
                       {onCancelTask && (
                         <button
                           onClick={() => onCancelTask(task.id)}

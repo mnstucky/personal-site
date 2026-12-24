@@ -1,20 +1,32 @@
 'use client';
 
-import { NpcTarget, NpcTargetKind } from '../../types/cypher';
+import { useState } from 'react';
+import { CypherCharacter, GmTask, NpcTarget, NpcTargetKind } from '../../types/cypher';
 import {
   getDifficultyMeta,
   getNpcWoundConversionLabel,
   isNpcDefeated,
 } from '../../lib/cypherRules';
+import { NpcDefenseModal } from './NpcDefenseModal';
 
 interface NpcSheetViewProps {
   target: NpcTarget;
+  characters?: CypherCharacter[];
+  onAssignTasks?: (tasks: GmTask[]) => void;
   onUpdate: (updated: NpcTarget) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
 }
 
-export function NpcSheetView({ target, onUpdate, onDelete, onClose }: NpcSheetViewProps) {
+export function NpcSheetView({
+  target,
+  characters = [],
+  onAssignTasks,
+  onUpdate,
+  onDelete,
+  onClose,
+}: NpcSheetViewProps) {
+  const [showDefenseModal, setShowDefenseModal] = useState(false);
   const defeated = isNpcDefeated(target);
   const diffMeta = getDifficultyMeta(target.level);
   const defaultWound = getNpcWoundConversionLabel(target.level);
@@ -102,7 +114,17 @@ export function NpcSheetView({ target, onUpdate, onDelete, onClose }: NpcSheetVi
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onAssignTasks && (
+            <button
+              type="button"
+              onClick={() => setShowDefenseModal(true)}
+              className="px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors shadow shadow-rose-900/30"
+              title="Call for a defense roll from one or more PCs using this target's level"
+            >
+              Call for Defense
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -402,6 +424,15 @@ export function NpcSheetView({ target, onUpdate, onDelete, onClose }: NpcSheetVi
           </p>
         </div>
       </div>
+
+      {showDefenseModal && onAssignTasks && (
+        <NpcDefenseModal
+          npc={target}
+          characters={characters}
+          onClose={() => setShowDefenseModal(false)}
+          onAssignTasks={onAssignTasks}
+        />
+      )}
     </div>
   );
 }

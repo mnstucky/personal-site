@@ -3,6 +3,7 @@
 import { useState, useMemo } from 'react';
 import {
   CypherCharacter,
+  DefenseKind,
   DiceRollLogEntry,
   DiceRollPreset,
   GmTaskSubmission,
@@ -15,12 +16,17 @@ import {
   COMBAT_MINOR_EFFECT_EXAMPLES,
   GM_TASK_TYPE_META,
   applyDamageToTarget,
+  applyPoolDamageOverflow,
+  applyWound,
   buildDiegeticDifficultyCue,
+  buildGmTaskPreset,
   evaluateD20Outcome,
+  formatDefenseConsequence,
   getArmorModifiers,
   getEffortCost,
   isNpcDefeated,
   makeId,
+  reduceWoundSeverity,
   removeWound,
   rollD20,
 } from '../../lib/cypherRules';
@@ -93,6 +99,33 @@ export function DiceRollerModal({
   const [chosenNaturalMode, setChosenNaturalMode] = useState<'damage' | 'effect'>('damage');
   const [autoSpendPool, setAutoSpendPool] = useState<boolean>(true);
   const [applyActiveEffects, setApplyActiveEffects] = useState<boolean>(true);
+  const [activeDefenseKind, setActiveDefenseKind] = useState<DefenseKind | undefined>(
+    preset?.defenseKind
+  );
+  const [isGuarding, setIsGuarding] = useState<boolean>(false);
+  const [defenseNotes, setDefenseNotes] = useState<string[]>(preset?.situationalNotes ?? []);
+  const [consequenceApplied, setConsequenceApplied] = useState<string | null>(null);
+
+  const isDefenseRoll = preset?.kind === 'defense' || !!activeDefenseKind;
+  const isAutoHit = !!gmTask?.defenseAutoHit;
+  const equippedShield = useMemo(
+    () =>
+      (character.inventory?.shields ?? []).find(
+        (s) => s.equipped && s.status !== 'broken'
+      ) ?? null,
+    [character.inventory?.shields]
+  );
+
+  const switchConventionalDefense = (nextKind: DefenseKind) => {
+    setActiveDefenseKind(nextKind);
+    if (!gmTask) return;
+    const rebuilt = buildGmTaskPreset(gmTask, character, { defenseKind: nextKind });
+    setStat(rebuilt.stat);
+    setSkillSteps(rebuilt.skillSteps);
+    setExtraSituational(rebuilt.situationalSteps);
+    setDefenseNotes(rebuilt.situationalNotes);
+    setLabel(rebuilt.label);
+  };
 
   const selectedTarget =
     !gmTask && isAttack && targetChosen && selectedTargetId !== 'custom'
@@ -131,6 +164,8 @@ export function DiceRollerModal({
     autoSuccess: boolean;
     impossible: boolean;
     isXpReroll: boolean;
+    isAutoHit?: boolean;
+    defenseKind?: DefenseKind;
   } | null>(null);
 
   const [prevPreset, setPrevPreset] = useState(preset);
@@ -156,6 +191,10 @@ export function DiceRollerModal({
       setIsAreaAttack(!!preset.gmTask?.isAreaAttack);
       setWeaponBaseDamage(preset.weaponBaseDamage ?? 0);
       setChosenNaturalMode('damage');
+      setActiveDefenseKind(preset.defenseKind);
+      setIsGuarding(false);
+      setDefenseNotes(preset.situationalNotes ?? []);
+      setConsequenceApplied(null);
       setLastRoll(null);
     }
   }
@@ -165,9 +204,11 @@ export function DiceRollerModal({
 
   // Automatic unproficient armor penalty applies to Speed tasks in general (not just Dodge if Dodge is already accounted for)
   const autoArmorSpeedPenalty =
-    stat === 'speed' && preset?.defenseKind !== 'dodge' && armorMods.unproficientSpeedPenalty > 0
+    stat === 'speed' && activeDefenseKind !== 'dodge' && armorMods.unproficientSpeedPenalty > 0
       ? -armorMods.unproficientSpeedPenalty
       : 0;
+
+  const guardingEase = isDefenseRoll && isGuarding ? 1 : 0;
 
   const activeEffectsSteps = useMemo(() => {
     if (!applyActiveEffects) return 0;
@@ -177,7 +218,8 @@ export function DiceRollerModal({
     );
   }, [applyActiveEffects, character.activeEffects]);
 
-  const combinedSituational = extraSituational + autoArmorSpeedPenalty + activeEffectsSteps;
+  const combinedSituational =
+    extraSituational + autoArmorSpeedPenalty + guardingEase + activeEffectsSteps;
 
   const statBlock = character.stats[stat];
 
@@ -221,6 +263,80 @@ export function DiceRollerModal({
 
   const executeRoll = (isXpReroll = false) => {
     if (!isXpReroll && rollDisabled) return;
+
+    const resolvedAt = new Date().toISOString();
+    setDamageApplied(false);
+    setConsequenceApplied(null);
+    setChosenNaturalMode('damage');
+
+    if (isAutoHit && gmTask && !isXpReroll) {
+      setLastRoll({
+        d20: 0,
+        succeeded: false,
+        specialLabel: 'Auto-Hit — Target cannot defend or extreme surprise',
+        bonusDamage: 0,
+        baseDamagePart: 0,
+        effortDamagePart: 0,
+        effortForDamageUsed: 0,
+        areaAttackUsed: isAreaAttack,
+        minorEffect: false,
+        majorEffect: false,
+        gmIntrusion: false,
+        refundPool: false,
+        poolSpent: 0,
+        poolRefunded: false,
+        stat,
+        targetNumber: calc.targetNumber,
+        finalDifficulty: calc.finalDifficulty,
+        netSteps: calc.netSteps,
+        autoSuccess: false,
+        impossible: false,
+        isXpReroll: false,
+        isAutoHit: true,
+        defenseKind: activeDefenseKind,
+      });
+
+      if (onResolveTask) {
+        onResolveTask(gmTask.id, {
+          skillSteps: 0,
+          assetSteps: 0,
+          effortToEase: 0,
+          effortToDamage: 0,
+          effortToEffect: 0,
+          freeEffortLevels: 0,
+          paidEffortLevels: 0,
+          poolCostNet: 0,
+          poolRefunded: false,
+          d20: 0,
+          effectiveDifficulty: calc.finalDifficulty,
+          targetNumber: calc.targetNumber,
+          succeeded: false,
+          specialLabel: 'Auto-Hit (no roll)',
+          resolvedAt,
+        });
+      }
+
+      onLogRoll({
+        id: makeId('roll'),
+        timestamp: resolvedAt,
+        entryType: 'roll',
+        taskId: gmTask.id,
+        characterId: character.id,
+        characterName: character.name,
+        kind: 'defense',
+        taskType: gmTask.taskType,
+        label,
+        stat,
+        baseDifficulty,
+        finalDifficulty: calc.finalDifficulty,
+        targetNumber: calc.targetNumber,
+        revealTarget: gmTask.revealTarget,
+        succeeded: false,
+        special: 'Auto-Hit (no roll)',
+        summary: `AUTO-HIT${formatDefenseConsequence(gmTask) ? ` — ${formatDefenseConsequence(gmTask)}` : ''}`,
+      });
+      return;
+    }
 
     const d20 = rollD20();
     const outcome = evaluateD20Outcome(d20, calc, isAttack);
@@ -317,10 +433,6 @@ export function DiceRollerModal({
       ? d20 + 3 * Math.max(0, calc.netSteps)
       : undefined;
 
-    setDamageApplied(false);
-    setChosenNaturalMode('damage');
-    const resolvedAt = new Date().toISOString();
-
     setLastRoll({
       d20,
       succeeded: outcome.succeeded,
@@ -345,6 +457,7 @@ export function DiceRollerModal({
       autoSuccess: calc.autoSuccess,
       impossible: calc.impossible,
       isXpReroll,
+      defenseKind: activeDefenseKind,
     });
 
     if (gmTask && onResolveTask) {
@@ -454,14 +567,34 @@ export function DiceRollerModal({
         <div className="p-4 space-y-4">
           {/* GM Task Context Banner */}
           {gmTask && (
-            <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-600/50 space-y-1.5 text-xs">
+            <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-600/50 space-y-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
                   GM Task · {GM_TASK_TYPE_META[gmTask.taskType].short}
                 </span>
+                {gmTask.sourceNpcName && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/70 text-rose-200 border border-rose-700/70 font-semibold">
+                    from {gmTask.sourceNpcName}
+                  </span>
+                )}
                 {isAreaAttack && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-950/60 text-orange-300 border border-orange-700/60">
-                    Area Attack (+2 dmg/Effort)
+                    Area Attack ({isDefenseRoll ? 'Dodge −1' : '+2 dmg/Effort'})
+                  </span>
+                )}
+                {isAutoHit && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-200 border border-red-600 font-bold uppercase">
+                    Auto-Hit (No Roll)
+                  </span>
+                )}
+                {gmTask.defenseUnawareNoEase && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/60">
+                    Unaware (no easing)
+                  </span>
+                )}
+                {formatDefenseConsequence(gmTask) && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 text-rose-300 border border-rose-800/60">
+                    On fail: {formatDefenseConsequence(gmTask)}
                   </span>
                 )}
                 {isRetry && (
@@ -481,7 +614,58 @@ export function DiceRollerModal({
                 )}
               </div>
               <p className="text-zinc-200">{gmTask.description}</p>
+              {gmTask.isConventionalAttack && !isAutoHit && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-800/30">
+                  <span className="text-[10px] uppercase tracking-widest text-zinc-400 font-bold">
+                    Defend with:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => switchConventionalDefense('block')}
+                    className={`px-2.5 py-1 rounded border text-[11px] font-bold transition-colors ${
+                      activeDefenseKind === 'block'
+                        ? 'bg-orange-600/30 border-orange-400 text-orange-100'
+                        : 'bg-zinc-950/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Block (Might)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchConventionalDefense('dodge')}
+                    className={`px-2.5 py-1 rounded border text-[11px] font-bold transition-colors ${
+                      activeDefenseKind === 'dodge'
+                        ? 'bg-emerald-600/30 border-emerald-400 text-emerald-100'
+                        : 'bg-zinc-950/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Dodge (Speed)
+                  </button>
+                </div>
+              )}
             </div>
+          )}
+
+          {isDefenseRoll && !isAutoHit && (
+            <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-950/60 border border-zinc-800 text-xs cursor-pointer">
+              <span className="flex items-center gap-2 text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={isGuarding}
+                  onChange={(e) => setIsGuarding(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>
+                  <strong>Guarding</strong>{' '}
+                  <span className="text-zinc-400">(+1 ease on all defense tasks; cannot attack)</span>
+                </span>
+              </span>
+              {isGuarding && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 font-bold">
+                  +1 Ease
+                </span>
+              )}
+            </label>
           )}
 
           {/* Stat & Attack Mode */}
@@ -876,7 +1060,12 @@ export function DiceRollerModal({
                   Unproficient Armor (Speed): {autoArmorSpeedPenalty}
                 </span>
               )}
-              {preset.situationalNotes?.map((note, idx) => (
+              {guardingEase > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300">
+                  Guarding: +1 ease
+                </span>
+              )}
+              {defenseNotes.map((note, idx) => (
                 <span
                   key={idx}
                   className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300"
@@ -898,7 +1087,8 @@ export function DiceRollerModal({
                   ))}
               {majorWounds === 0 &&
                 autoArmorSpeedPenalty === 0 &&
-                (!preset.situationalNotes || preset.situationalNotes.length === 0) &&
+                guardingEase === 0 &&
+                defenseNotes.length === 0 &&
                 activeEffectsSteps === 0 && (
                   <span className="text-zinc-600 italic">None</span>
                 )}
@@ -1007,13 +1197,21 @@ export function DiceRollerModal({
               <button
                 onClick={() => executeRoll(false)}
                 disabled={rollDisabled}
-                className="px-5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold shadow-lg shadow-violet-900/30 transition-all active:scale-95"
+                className={`px-5 py-2 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold shadow-lg transition-all active:scale-95 ${
+                  isAutoHit
+                    ? 'bg-red-700 hover:bg-red-600 shadow-red-900/30'
+                    : isDefenseRoll
+                      ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30'
+                      : 'bg-violet-600 hover:bg-violet-500 shadow-violet-900/30'
+                }`}
               >
                 {needsTargetStep
                   ? 'Select Target'
-                  : calc.autoSuccess && !hideTarget
-                    ? 'Resolve (Auto-Success)'
-                    : 'Roll d20'}
+                  : isAutoHit
+                    ? 'Apply Auto-Hit'
+                    : calc.autoSuccess && !hideTarget
+                      ? 'Resolve (Auto-Success)'
+                      : 'Roll d20'}
               </button>
             </div>
           </div>
@@ -1051,36 +1249,40 @@ export function DiceRollerModal({
                             : 'border-red-700 bg-zinc-900 text-red-300'
                     }`}
                   >
-                    {lastRoll.autoSuccess ? '✓' : lastRoll.d20}
+                    {lastRoll.autoSuccess ? '✓' : lastRoll.isAutoHit ? '!' : lastRoll.d20}
                   </div>
                   <div>
                     <div className="text-base font-bold">
-                      {lastRoll.autoSuccess
-                        ? 'AUTO-SUCCESS'
-                        : lastRoll.d20 === 1
-                          ? 'CRITICAL FAILURE'
-                          : lastRoll.impossible
-                            ? 'IMPOSSIBLE (Needs Ease)'
-                            : lastRoll.succeeded
-                              ? 'SUCCESS'
-                              : 'FAILURE'}
+                      {lastRoll.isAutoHit
+                        ? 'AUTO-HIT'
+                        : lastRoll.autoSuccess
+                          ? 'AUTO-SUCCESS'
+                          : lastRoll.d20 === 1
+                            ? 'CRITICAL FAILURE'
+                            : lastRoll.impossible
+                              ? 'IMPOSSIBLE (Needs Ease)'
+                              : lastRoll.succeeded
+                                ? 'SUCCESS'
+                                : 'FAILURE'}
                       {lastRoll.isXpReroll && (
                         <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-violet-500/30 text-violet-200 uppercase">
                           XP Reroll
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-zinc-400">
-                      Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
-                      {!hideTarget && (
-                        <>
-                          {' '}
-                          vs Target Number{' '}
-                          <strong className="text-zinc-200">{lastRoll.targetNumber}</strong> (Diff{' '}
-                          {lastRoll.finalDifficulty})
-                        </>
-                      )}
-                    </div>
+                    {!lastRoll.isAutoHit && (
+                      <div className="text-xs text-zinc-400">
+                        Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
+                        {!hideTarget && (
+                          <>
+                            {' '}
+                            vs Target Number{' '}
+                            <strong className="text-zinc-200">{lastRoll.targetNumber}</strong> (Diff{' '}
+                            {lastRoll.finalDifficulty})
+                          </>
+                        )}
+                      </div>
+                    )}
                     {lastRoll.initiativeTotal !== undefined && (
                       <div className="text-xs font-semibold text-sky-300 mt-0.5">
                         Initiative Convenience Total: <strong>{lastRoll.initiativeTotal}</strong>{' '}
@@ -1203,6 +1405,156 @@ export function DiceRollerModal({
                         </div>
                       );
                     })()}
+                    {isDefenseRoll && (() => {
+                      const defKind = lastRoll.defenseKind ?? activeDefenseKind;
+                      const woundSev = gmTask?.defenseDamageKind === 'wound'
+                        ? gmTask.defenseWoundSeverity
+                        : undefined;
+                      const poolStat = gmTask?.defenseDamageKind === 'pool'
+                        ? gmTask.defensePoolStat
+                        : undefined;
+                      const poolAmt = gmTask?.defenseDamageKind === 'pool'
+                        ? gmTask.defensePoolAmount
+                        : undefined;
+                      const specialText = gmTask?.defenseSpecialEffect;
+
+                      if (lastRoll.succeeded) {
+                        if (defKind === 'block') {
+                          const reduced = woundSev ? reduceWoundSeverity(woundSev) : undefined;
+                          return (
+                            <div className="mt-2 p-2.5 rounded-lg bg-zinc-900/80 border border-emerald-700/50 text-[11px] space-y-1.5">
+                              <div className="text-emerald-300 font-semibold">
+                                Block succeeded! Reduce wound severity by 1 step.
+                                {woundSev && (
+                                  <span className="ml-1 text-zinc-200 capitalize">
+                                    ({woundSev} → {reduced ?? 'None'})
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-zinc-400">
+                                Still subject to touch-based effects (e.g., being grabbed).
+                                {equippedShield && (
+                                  <>
+                                    {' '}
+                                    You may direct the wound to your shield (
+                                    <strong className="text-zinc-200">{equippedShield.name}</strong>
+                                    ) instead.
+                                  </>
+                                )}
+                              </p>
+                              {reduced && (
+                                consequenceApplied ? (
+                                  <div className="text-emerald-300 font-semibold">
+                                    {consequenceApplied}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const res = applyWound(character.wounds, reduced);
+                                      onUpdateCharacter({ ...character, wounds: res.wounds });
+                                      const cap =
+                                        reduced.charAt(0).toUpperCase() + reduced.slice(1);
+                                      setConsequenceApplied(
+                                        res.died
+                                          ? `Applied ${cap} wound — DEAD (last Major slot filled).`
+                                          : `Applied reduced ${cap} wound.`
+                                      );
+                                    }}
+                                    className="w-full py-1 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors capitalize"
+                                  >
+                                    Apply Reduced {reduced} Wound
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          );
+                        }
+                        if (defKind === 'dodge') {
+                          return (
+                            <div className="mt-2 p-2 rounded-lg bg-zinc-900/80 border border-emerald-700/50 text-[11px] text-emerald-300 font-semibold">
+                              Dodge succeeded! Avoided the attack completely.
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="mt-2 p-2 rounded-lg bg-zinc-900/80 border border-emerald-700/50 text-[11px] text-emerald-300 font-semibold">
+                            Defense succeeded! Resisted the effect.
+                          </div>
+                        );
+                      }
+
+                      // Failed defense (or auto-hit)
+                      if (!woundSev && !poolStat && !specialText) return null;
+                      return (
+                        <div className="mt-2 p-2.5 rounded-lg bg-zinc-900/80 border border-red-800/60 text-[11px] space-y-1.5">
+                          <div className="text-red-300 font-semibold">
+                            Consequence:{' '}
+                            {woundSev
+                              ? `${woundSev.charAt(0).toUpperCase() + woundSev.slice(1)} Wound`
+                              : poolStat && poolAmt
+                                ? `${poolAmt} ${poolStat.charAt(0).toUpperCase() + poolStat.slice(1)} Pool Damage`
+                                : specialText}
+                          </div>
+                          {specialText && (woundSev || (poolStat && poolAmt)) && (
+                            <div className="text-[10px] text-amber-200/90">
+                              Follow-up / Effect: {specialText}
+                            </div>
+                          )}
+                          {consequenceApplied ? (
+                            <div className="text-amber-300 font-semibold">
+                              {consequenceApplied}
+                            </div>
+                          ) : woundSev ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = applyWound(character.wounds, woundSev);
+                                onUpdateCharacter({ ...character, wounds: res.wounds });
+                                const cap =
+                                  woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
+                                setConsequenceApplied(
+                                  res.died
+                                    ? `Applied ${cap} wound — DEAD (last Major slot filled).`
+                                    : `Applied ${cap} wound.`
+                                );
+                              }}
+                              className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors capitalize"
+                            >
+                              Apply {woundSev} Wound to {character.name}
+                            </button>
+                          ) : poolStat && poolAmt ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = applyPoolDamageOverflow(
+                                  character.stats,
+                                  character.wounds,
+                                  poolStat,
+                                  poolAmt
+                                );
+                                onUpdateCharacter({
+                                  ...character,
+                                  stats: res.stats,
+                                  wounds: res.wounds,
+                                });
+                                const statCap =
+                                  poolStat.charAt(0).toUpperCase() + poolStat.slice(1);
+                                setConsequenceApplied(
+                                  res.overflowDamage > 0 && res.woundSeverity
+                                    ? `Applied ${poolAmt} ${statCap} dmg (overflow → ${res.woundSeverity} wound${res.died ? ' — DEAD' : ''}).`
+                                    : `Applied ${poolAmt} ${statCap} Pool damage.`
+                                );
+                              }}
+                              className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
+                            >
+                              Apply {poolAmt}{' '}
+                              {poolStat.charAt(0).toUpperCase() + poolStat.slice(1)} Damage
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                     {lastRoll.poolSpent > 0 && (
                       <div className="text-[11px] text-zinc-400 mt-0.5">
                         {lastRoll.poolRefunded
@@ -1218,7 +1570,7 @@ export function DiceRollerModal({
 
               <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
                 <span className="text-[11px] text-zinc-500">Click outside to close</span>
-                {!lastRoll.succeeded && (
+                {!lastRoll.succeeded && !lastRoll.isAutoHit && (
                   <button
                     onClick={() => executeRoll(true)}
                     disabled={character.advancement.xpCurrent < 1}

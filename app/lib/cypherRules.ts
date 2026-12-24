@@ -1346,6 +1346,48 @@ export function taskTypeToDefenseKind(taskType: GmTaskType): DefenseKind | undef
   }
 }
 
+export function defenseKindToTaskType(kind: DefenseKind): GmTaskType {
+  switch (kind) {
+    case 'block':
+      return 'defense_block';
+    case 'dodge':
+      return 'defense_dodge';
+    case 'might_endure':
+      return 'defense_might';
+    case 'intellect_resist':
+      return 'defense_intellect';
+  }
+}
+
+export function getNpcWoundSeverity(level: number): WoundSeverity {
+  if (level >= 8) return 'major';
+  if (level >= 4) return 'moderate';
+  return 'minor';
+}
+
+export function reduceWoundSeverity(severity: WoundSeverity): WoundSeverity | null {
+  if (severity === 'major') return 'moderate';
+  if (severity === 'moderate') return 'minor';
+  return null;
+}
+
+export function formatDefenseConsequence(task: GmTask): string | null {
+  if (task.defenseDamageKind === 'wound' && task.defenseWoundSeverity) {
+    const cap =
+      task.defenseWoundSeverity.charAt(0).toUpperCase() + task.defenseWoundSeverity.slice(1);
+    return `${cap} Wound`;
+  }
+  if (task.defenseDamageKind === 'pool' && task.defensePoolStat && task.defensePoolAmount) {
+    const statCap =
+      task.defensePoolStat.charAt(0).toUpperCase() + task.defensePoolStat.slice(1);
+    return `${task.defensePoolAmount} ${statCap} dmg`;
+  }
+  if (task.defenseDamageKind === 'special' && task.defenseSpecialEffect?.trim()) {
+    return task.defenseSpecialEffect.trim();
+  }
+  return null;
+}
+
 export function taskTypeToRollKind(taskType: GmTaskType): RollKind {
   if (taskType === 'attack' || taskType === 'object_damage') return 'attack';
   if (taskType.startsWith('defense_')) return 'defense';
@@ -1421,6 +1463,12 @@ export function getGmTaskEaseSteps(task: GmTask): {
 export function isSkillRelevantToTask(skill: SkillEntry, task: GmTask): boolean {
   const defKind = taskTypeToDefenseKind(task.taskType);
   if (defKind) {
+    if (task.isConventionalAttack) {
+      return (
+        skill.specialization?.kind === 'defense' &&
+        (skill.specialization.target === 'block' || skill.specialization.target === 'dodge')
+      );
+    }
     return skill.specialization?.kind === 'defense' && skill.specialization.target === defKind;
   }
   if (task.taskType === 'attack' || task.taskType === 'object_damage') {
@@ -1453,6 +1501,7 @@ export function buildGmTaskPreset(
   overrides?: Partial<{
     label: string;
     stat: StatName;
+    defenseKind: DefenseKind;
     skillSteps: number;
     situationalSteps: number;
     situationalNotes: string[];
@@ -1478,28 +1527,44 @@ export function buildGmTaskPreset(
   isAttack: boolean;
   gmTask: GmTask;
 } {
-  const defKind = taskTypeToDefenseKind(task.taskType);
+  const defKind = overrides?.defenseKind ?? taskTypeToDefenseKind(task.taskType);
+  const effectiveTaskType = defKind ? defenseKindToTaskType(defKind) : task.taskType;
   const { situationalSteps: gmEaseSteps, notes: gmNotes, coopAssetBonus } =
     getGmTaskEaseSteps(task);
 
   let defSkillSteps = 0;
   let defSitSteps = 0;
+  let defStat: StatName | undefined;
   const defNotes: string[] = [];
 
-  if (character && defKind) {
+  if (defKind && character) {
     const defMod = getDefenseModifiers(character, defKind);
+    defStat = defMod.stat;
     defSkillSteps = defMod.skillSteps;
     defSitSteps = defMod.situationalSteps;
     defNotes.push(...defMod.notes);
+  } else if (defKind) {
+    defStat =
+      defKind === 'dodge' ? 'speed' : defKind === 'intellect_resist' ? 'intellect' : 'might';
+  }
+
+  // Area attacks hinder Dodge rolls by 1 step (Block is not hindered by area attack).
+  if (task.isAreaAttack && defKind === 'dodge') {
+    defSitSteps -= 1;
+    defNotes.push('Area attack (Dodge -1 hindered)');
+  }
+
+  if (task.defenseUnawareNoEase) {
+    defNotes.push('Unaware target (GM may disallow easing)');
   }
 
   return {
     label:
       overrides?.label ??
       task.title?.trim() ??
-      `${GM_TASK_TYPE_META[task.taskType].label}: ${task.description.slice(0, 48)}`,
-    kind: taskTypeToRollKind(task.taskType),
-    stat: overrides?.stat ?? task.stat,
+      `${GM_TASK_TYPE_META[effectiveTaskType].label}: ${task.description.slice(0, 48)}`,
+    kind: taskTypeToRollKind(effectiveTaskType),
+    stat: overrides?.stat ?? defStat ?? task.stat,
     baseDifficulty: task.baseDifficulty,
     skillSteps: overrides?.skillSteps ?? defSkillSteps,
     assetSteps: Math.min(2, coopAssetBonus),
@@ -1510,7 +1575,7 @@ export function buildGmTaskPreset(
     weaponId: overrides?.weaponId,
     weaponBaseDamage: overrides?.weaponBaseDamage,
     defenseKind: defKind,
-    isAttack: task.taskType === 'attack' || task.taskType === 'object_damage',
+    isAttack: effectiveTaskType === 'attack' || effectiveTaskType === 'object_damage',
     gmTask: task,
   };
 }
