@@ -1132,9 +1132,11 @@ export function CharacterSheetView({
                     }`}
                   >
                     <div>{label}</div>
-                    <div className="text-[9px] font-normal text-zinc-500">
-                      {slot.used ? 'Used' : 'Roll Heal'}
-                    </div>
+                    {slot.used && (
+                      <div className="text-[9px] font-normal text-zinc-500">
+                        Used
+                      </div>
+                    )}
                   </button>
                 );
               })}
