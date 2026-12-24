@@ -451,13 +451,7 @@ export function CharacterSheetView({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Status / Death Banners */}
-      {dead && (
-        <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
-          <span>CHARACTER DEAD — Last Major wound slot is filled.</span>
-        </div>
-      )}
+    <>
       {statusNotice && (
         <div
           role="status"
@@ -474,6 +468,13 @@ export function CharacterSheetView({
           </button>
         </div>
       )}
+      <div className="space-y-4">
+        {/* Status / Death Banners */}
+        {dead && (
+          <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
+            <span>CHARACTER DEAD — Last Major wound slot is filled.</span>
+          </div>
+        )}
 
       {/* Pending GM Task Alerts */}
       {pendingTasks.length > 0 && (
@@ -1693,7 +1694,8 @@ export function CharacterSheetView({
           )}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
