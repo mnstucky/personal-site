@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   CypherCharacter,
   GmTask,
@@ -75,11 +75,13 @@ export function GmTaskModal({
     defaultSelectedIds?.[0] ?? characters[0]?.id ?? ''
   );
   const [intrusionAllyId, setIntrusionAllyId] = useState<string>(
-    characters.find((c) => c.id !== (defaultSelectedIds?.[0] ?? characters[0]?.id))?.id ?? ''
+    () =>
+      characters.find((c) => c.id !== (defaultSelectedIds?.[0] ?? characters[0]?.id))?.id ?? ''
   );
   const [intrusionDescription, setIntrusionDescription] = useState('');
   const [intrusionAwardXp, setIntrusionAwardXp] = useState(true);
 
+  const selectedPcSet = useMemo(() => new Set(selectedPcIds), [selectedPcIds]);
   const diffMeta = getDifficultyMeta(baseDifficulty);
 
   const togglePc = (id: string) => {
@@ -153,6 +155,7 @@ export function GmTaskModal({
             </span>
             <div className="flex items-center gap-1 bg-zinc-950/60 p-0.5 rounded-lg border border-zinc-800">
               <button
+                type="button"
                 onClick={() => setTab('task')}
                 className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
                   tab === 'task'
@@ -163,6 +166,7 @@ export function GmTaskModal({
                 Request Roll
               </button>
               <button
+                type="button"
                 onClick={() => setTab('intrusion')}
                 className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
                   tab === 'intrusion'
@@ -175,6 +179,7 @@ export function GmTaskModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="text-zinc-400 hover:text-white text-xl leading-none px-1"
             aria-label="Close GM modal"
@@ -217,7 +222,7 @@ export function GmTaskModal({
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {characters.map((pc) => {
-                    const active = selectedPcIds.includes(pc.id);
+                    const active = selectedPcSet.has(pc.id);
                     return (
                       <button
                         type="button"

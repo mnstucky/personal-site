@@ -24,6 +24,7 @@ import {
   RECOVERY_LINKED_LABELS,
   SKILL_LEVEL_LABELS,
   clampTier,
+  createDefaultCypherCharacter,
   getWeaponActionReminder,
   getWeaponAttackMode,
   getWeaponBaseDamage,
@@ -32,7 +33,7 @@ import {
 } from '../../lib/cypherRules';
 
 interface CharacterSheetEditorProps {
-  character: CypherCharacter;
+  character?: CypherCharacter;
   onSave: (char: CypherCharacter) => void;
   isNew?: boolean;
   formId?: string;
@@ -49,13 +50,28 @@ const ALL_PROFICIENCIES: ProficiencyCategory[] = [
   'shield',
 ];
 
+function numVal(v: string, fallback = 0): number {
+  const parsed = parseInt(v, 10);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
+
+function replaceAt<T>(items: T[], index: number, updater: (item: T) => T): T[] {
+  return items.map((item, i) => (i === index ? updater(item) : item));
+}
+
+function removeAt<T>(items: T[], index: number): T[] {
+  return items.filter((_, i) => i !== index);
+}
+
 export function CharacterSheetEditor({
   character,
   onSave,
   isNew = false,
   formId,
 }: CharacterSheetEditorProps) {
-  const [form, setForm] = useState<CypherCharacter>(character);
+  const [form, setForm] = useState<CypherCharacter>(
+    () => character ?? createDefaultCypherCharacter()
+  );
 
   const updateStat = (stat: StatName, field: 'currentPool' | 'maxPool' | 'edge', value: number) => {
     setForm((prev) => ({
@@ -79,9 +95,106 @@ export function CharacterSheetEditor({
     });
   };
 
-  const numVal = (v: string, fallback = 0) => {
-    const parsed = parseInt(v, 10);
-    return isNaN(parsed) ? fallback : parsed;
+  const updateSkillAt = (
+    index: number,
+    updater: (skill: CypherCharacter['skills'][number]) => CypherCharacter['skills'][number]
+  ) => {
+    setForm((prev) => ({ ...prev, skills: replaceAt(prev.skills, index, updater) }));
+  };
+
+  const updateAbilityAt = (
+    index: number,
+    updater: (ability: CypherCharacter['abilities'][number]) => CypherCharacter['abilities'][number]
+  ) => {
+    setForm((prev) => ({ ...prev, abilities: replaceAt(prev.abilities, index, updater) }));
+  };
+
+  const updateWeaponAt = (
+    index: number,
+    updater: (
+      weapon: CypherCharacter['inventory']['weapons'][number]
+    ) => CypherCharacter['inventory']['weapons'][number]
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        weapons: replaceAt(prev.inventory.weapons, index, updater),
+      },
+    }));
+  };
+
+  const updateArmorAt = (
+    index: number,
+    updater: (
+      armor: CypherCharacter['inventory']['armor'][number]
+    ) => CypherCharacter['inventory']['armor'][number]
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        armor: replaceAt(prev.inventory.armor, index, updater),
+      },
+    }));
+  };
+
+  const updateShieldAt = (
+    index: number,
+    updater: (
+      shield: CypherCharacter['inventory']['shields'][number]
+    ) => CypherCharacter['inventory']['shields'][number]
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        shields: replaceAt(prev.inventory.shields, index, updater),
+      },
+    }));
+  };
+
+  const updateGearAt = (
+    index: number,
+    updater: (
+      item: CypherCharacter['inventory']['gear'][number]
+    ) => CypherCharacter['inventory']['gear'][number]
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        gear: replaceAt(prev.inventory.gear, index, updater),
+      },
+    }));
+  };
+
+  const updateCypherAt = (
+    index: number,
+    updater: (cypher: CypherCharacter['cyphers'][number]) => CypherCharacter['cyphers'][number]
+  ) => {
+    setForm((prev) => ({ ...prev, cyphers: replaceAt(prev.cyphers, index, updater) }));
+  };
+
+  const updateArtifactAt = (
+    index: number,
+    updater: (
+      artifact: CypherCharacter['artifacts'][number]
+    ) => CypherCharacter['artifacts'][number]
+  ) => {
+    setForm((prev) => ({ ...prev, artifacts: replaceAt(prev.artifacts, index, updater) }));
+  };
+
+  const updateActiveEffectAt = (
+    index: number,
+    updater: (
+      effect: NonNullable<CypherCharacter['activeEffects']>[number]
+    ) => NonNullable<CypherCharacter['activeEffects']>[number]
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      activeEffects: replaceAt(prev.activeEffects ?? [], index, updater),
+    }));
   };
 
   return (
@@ -102,7 +215,7 @@ export function CharacterSheetEditor({
           <Field label="Name">
             <input
               value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
               className={inputCls}
               placeholder="Character name"
             />
@@ -110,7 +223,7 @@ export function CharacterSheetEditor({
           <Field label="Genre">
             <select
               value={form.genre}
-              onChange={(e) => setForm({ ...form, genre: e.target.value })}
+              onChange={(e) => setForm((prev) => ({ ...prev, genre: e.target.value }))}
               className={inputCls}
             >
               {GENRE_OPTIONS.map((g) => (
@@ -123,7 +236,7 @@ export function CharacterSheetEditor({
           <Field label="Player Name">
             <input
               value={form.playerName ?? ''}
-              onChange={(e) => setForm({ ...form, playerName: e.target.value })}
+              onChange={(e) => setForm((prev) => ({ ...prev, playerName: e.target.value }))}
               className={inputCls}
             />
           </Field>
@@ -134,13 +247,13 @@ export function CharacterSheetEditor({
             <input
               value={form.sentence.descriptor.name}
               onChange={(e) =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   sentence: {
-                    ...form.sentence,
-                    descriptor: { ...form.sentence.descriptor, name: e.target.value },
+                    ...prev.sentence,
+                    descriptor: { ...prev.sentence.descriptor, name: e.target.value },
                   },
-                })
+                }))
               }
               className={inputCls}
               placeholder="e.g. Clever"
@@ -150,15 +263,15 @@ export function CharacterSheetEditor({
             <input
               value={form.sentence.species?.name ?? ''}
               onChange={(e) =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   sentence: {
-                    ...form.sentence,
+                    ...prev.sentence,
                     species: e.target.value
-                      ? { id: form.sentence.species?.id ?? makeId('sp'), name: e.target.value }
+                      ? { id: prev.sentence.species?.id ?? makeId('sp'), name: e.target.value }
                       : undefined,
                   },
-                })
+                }))
               }
               className={inputCls}
               placeholder="Optional"
@@ -168,13 +281,13 @@ export function CharacterSheetEditor({
             <input
               value={form.sentence.type.name}
               onChange={(e) =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   sentence: {
-                    ...form.sentence,
-                    type: { ...form.sentence.type, name: e.target.value },
+                    ...prev.sentence,
+                    type: { ...prev.sentence.type, name: e.target.value },
                   },
-                })
+                }))
               }
               className={inputCls}
               placeholder="e.g. Explorer"
@@ -184,13 +297,13 @@ export function CharacterSheetEditor({
             <input
               value={form.sentence.focus.name}
               onChange={(e) =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   sentence: {
-                    ...form.sentence,
-                    focus: { ...form.sentence.focus, name: e.target.value },
+                    ...prev.sentence,
+                    focus: { ...prev.sentence.focus, name: e.target.value },
                   },
-                })
+                }))
               }
               className={inputCls}
               placeholder="e.g. Bears a Halo of Fire"
@@ -247,7 +360,9 @@ export function CharacterSheetEditor({
                 min={1}
                 max={6}
                 value={form.tier}
-                onChange={(e) => setForm({ ...form, tier: clampTier(numVal(e.target.value, 1)) })}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, tier: clampTier(numVal(e.target.value, 1)) }))
+                }
                 className={inputCls}
               />
             </Field>
@@ -256,7 +371,12 @@ export function CharacterSheetEditor({
                 type="number"
                 min={1}
                 value={form.maxEffort}
-                onChange={(e) => setForm({ ...form, maxEffort: Math.max(1, numVal(e.target.value, 1)) })}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    maxEffort: Math.max(1, numVal(e.target.value, 1)),
+                  }))
+                }
                 className={inputCls}
               />
             </Field>
@@ -265,7 +385,12 @@ export function CharacterSheetEditor({
                 type="number"
                 min={0}
                 value={form.cypherLimit}
-                onChange={(e) => setForm({ ...form, cypherLimit: Math.max(0, numVal(e.target.value, 2)) })}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    cypherLimit: Math.max(0, numVal(e.target.value, 2)),
+                  }))
+                }
                 className={inputCls}
               />
             </Field>
@@ -275,13 +400,13 @@ export function CharacterSheetEditor({
                 min={0}
                 value={form.advancement.xpCurrent}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     advancement: {
-                      ...form.advancement,
+                      ...prev.advancement,
                       xpCurrent: Math.max(0, numVal(e.target.value)),
                     },
-                  })
+                  }))
                 }
                 className={inputCls}
               />
@@ -292,13 +417,13 @@ export function CharacterSheetEditor({
                 min={0}
                 value={form.advancement.resourcePoints}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     advancement: {
-                      ...form.advancement,
+                      ...prev.advancement,
                       resourcePoints: Math.max(0, numVal(e.target.value)),
                     },
-                  })
+                  }))
                 }
                 className={inputCls}
               />
@@ -308,10 +433,10 @@ export function CharacterSheetEditor({
                 type="number"
                 value={form.recoveries.bonus}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
-                    recoveries: { ...form.recoveries, bonus: numVal(e.target.value) },
-                  })
+                  setForm((prev) => ({
+                    ...prev,
+                    recoveries: { ...prev.recoveries, bonus: numVal(e.target.value) },
+                  }))
                 }
                 className={inputCls}
               />
@@ -327,10 +452,10 @@ export function CharacterSheetEditor({
                   max={5}
                   value={form.superheroRank ?? 1}
                   onChange={(e) =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       superheroRank: Math.max(1, Math.min(5, numVal(e.target.value, 1))),
-                    })
+                    }))
                   }
                   className={inputCls}
                 />
@@ -347,13 +472,16 @@ export function CharacterSheetEditor({
                     min={0}
                     value={form.wounds[sev].current}
                     onChange={(e) =>
-                      setForm({
-                        ...form,
+                      setForm((prev) => ({
+                        ...prev,
                         wounds: {
-                          ...form.wounds,
-                          [sev]: { ...form.wounds[sev], current: Math.max(0, numVal(e.target.value)) },
+                          ...prev.wounds,
+                          [sev]: {
+                            ...prev.wounds[sev],
+                            current: Math.max(0, numVal(e.target.value)),
+                          },
                         },
-                      })
+                      }))
                     }
                     className={inputCls}
                   />
@@ -364,13 +492,16 @@ export function CharacterSheetEditor({
                     min={1}
                     value={form.wounds[sev].max}
                     onChange={(e) =>
-                      setForm({
-                        ...form,
+                      setForm((prev) => ({
+                        ...prev,
                         wounds: {
-                          ...form.wounds,
-                          [sev]: { ...form.wounds[sev], max: Math.max(1, numVal(e.target.value, 3)) },
+                          ...prev.wounds,
+                          [sev]: {
+                            ...prev.wounds[sev],
+                            max: Math.max(1, numVal(e.target.value, 3)),
+                          },
                         },
-                      })
+                      }))
                     }
                     className={inputCls}
                   />
@@ -420,13 +551,17 @@ export function CharacterSheetEditor({
                 value={slot.duration}
                 onChange={(e) => {
                   const duration = e.target.value as RecoveryDuration;
-                  const slots = [...form.recoveries.slots];
-                  slots[idx] = {
-                    ...slots[idx],
-                    duration,
-                    label: RECOVERY_DURATION_LABELS[duration],
-                  };
-                  setForm({ ...form, recoveries: { ...form.recoveries, slots } });
+                  setForm((prev) => ({
+                    ...prev,
+                    recoveries: {
+                      ...prev.recoveries,
+                      slots: replaceAt(prev.recoveries.slots, idx, (s) => ({
+                        ...s,
+                        duration,
+                        label: RECOVERY_DURATION_LABELS[duration],
+                      })),
+                    },
+                  }));
                 }}
                 className={inputCls}
               >
@@ -450,10 +585,10 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   skills: [
-                    ...form.skills,
+                    ...prev.skills,
                     {
                       id: makeId('sk'),
                       name: '',
@@ -463,7 +598,7 @@ export function CharacterSheetEditor({
                       defaultStat: 'intellect',
                     },
                   ],
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -476,21 +611,15 @@ export function CharacterSheetEditor({
                 <div className="flex gap-1.5 items-center">
                   <input
                     value={s.name}
-                    onChange={(e) => {
-                      const skills = [...form.skills];
-                      skills[i] = { ...s, name: e.target.value };
-                      setForm({ ...form, skills });
-                    }}
+                    onChange={(e) => updateSkillAt(i, (sk) => ({ ...sk, name: e.target.value }))}
                     placeholder="Skill Name"
                     className={`${inputCls} flex-1`}
                   />
                   <select
                     value={s.level}
-                    onChange={(e) => {
-                      const skills = [...form.skills];
-                      skills[i] = { ...s, level: e.target.value as SkillLevel };
-                      setForm({ ...form, skills });
-                    }}
+                    onChange={(e) =>
+                      updateSkillAt(i, (sk) => ({ ...sk, level: e.target.value as SkillLevel }))
+                    }
                     className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px] text-zinc-200"
                   >
                     {(Object.keys(SKILL_LEVEL_LABELS) as SkillLevel[]).map((lvl) => (
@@ -502,7 +631,7 @@ export function CharacterSheetEditor({
                   <button
                     type="button"
                     onClick={() =>
-                      setForm({ ...form, skills: form.skills.filter((_, idx) => idx !== i) })
+                      setForm((prev) => ({ ...prev, skills: removeAt(prev.skills, i) }))
                     }
                     className="text-zinc-500 hover:text-red-400 text-base px-1"
                   >
@@ -512,11 +641,9 @@ export function CharacterSheetEditor({
                 <div className="flex flex-wrap gap-2 items-center text-[10px] text-zinc-400">
                   <select
                     value={s.defaultStat ?? 'intellect'}
-                    onChange={(e) => {
-                      const skills = [...form.skills];
-                      skills[i] = { ...s, defaultStat: e.target.value as StatName };
-                      setForm({ ...form, skills });
-                    }}
+                    onChange={(e) =>
+                      updateSkillAt(i, (sk) => ({ ...sk, defaultStat: e.target.value as StatName }))
+                    }
                     className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px]"
                   >
                     <option value="might">Might</option>
@@ -527,30 +654,31 @@ export function CharacterSheetEditor({
                     value={s.specialization?.kind ?? 'none'}
                     onChange={(e) => {
                       const val = e.target.value;
-                      const skills = [...form.skills];
-                      if (val === 'none') {
-                        skills[i] = { ...s, specialization: undefined, isCombatSkill: false };
-                      } else if (val === 'attack') {
-                        skills[i] = {
-                          ...s,
-                          isCombatSkill: true,
-                          isTierRestricted: true,
-                          specialization: { kind: 'attack', target: 'light_bladed' },
-                        };
-                      } else if (val === 'defense') {
-                        skills[i] = {
-                          ...s,
-                          isCombatSkill: true,
-                          isTierRestricted: true,
-                          specialization: { kind: 'defense', target: 'dodge' },
-                        };
-                      } else {
-                        skills[i] = {
-                          ...s,
+                      updateSkillAt(i, (sk) => {
+                        if (val === 'none') {
+                          return { ...sk, specialization: undefined, isCombatSkill: false };
+                        }
+                        if (val === 'attack') {
+                          return {
+                            ...sk,
+                            isCombatSkill: true,
+                            isTierRestricted: true,
+                            specialization: { kind: 'attack', target: 'light_bladed' },
+                          };
+                        }
+                        if (val === 'defense') {
+                          return {
+                            ...sk,
+                            isCombatSkill: true,
+                            isTierRestricted: true,
+                            specialization: { kind: 'defense', target: 'dodge' },
+                          };
+                        }
+                        return {
+                          ...sk,
                           specialization: { kind: 'subskill', label: '' },
                         };
-                      }
-                      setForm({ ...form, skills });
+                      });
                     }}
                     className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px]"
                   >
@@ -562,17 +690,15 @@ export function CharacterSheetEditor({
                   {s.specialization?.kind === 'attack' && (
                     <select
                       value={s.specialization.target}
-                      onChange={(e) => {
-                        const skills = [...form.skills];
-                        skills[i] = {
-                          ...s,
+                      onChange={(e) =>
+                        updateSkillAt(i, (sk) => ({
+                          ...sk,
                           specialization: {
                             kind: 'attack',
                             target: e.target.value as AttackTargetKind,
                           },
-                        };
-                        setForm({ ...form, skills });
-                      }}
+                        }))
+                      }
                       className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px]"
                     >
                       {(Object.keys(ATTACK_TARGET_LABELS) as AttackTargetKind[]).map((t) => (
@@ -585,17 +711,15 @@ export function CharacterSheetEditor({
                   {s.specialization?.kind === 'defense' && (
                     <select
                       value={s.specialization.target}
-                      onChange={(e) => {
-                        const skills = [...form.skills];
-                        skills[i] = {
-                          ...s,
+                      onChange={(e) =>
+                        updateSkillAt(i, (sk) => ({
+                          ...sk,
                           specialization: {
                             kind: 'defense',
                             target: e.target.value as DefenseKind,
                           },
-                        };
-                        setForm({ ...form, skills });
-                      }}
+                        }))
+                      }
                       className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5 text-[10px]"
                     >
                       {(Object.keys(DEFENSE_LABELS) as DefenseKind[]).map((d) => (
@@ -609,11 +733,9 @@ export function CharacterSheetEditor({
                     <input
                       type="checkbox"
                       checked={s.isTierRestricted}
-                      onChange={(e) => {
-                        const skills = [...form.skills];
-                        skills[i] = { ...s, isTierRestricted: e.target.checked };
-                        setForm({ ...form, skills });
-                      }}
+                      onChange={(e) =>
+                        updateSkillAt(i, (sk) => ({ ...sk, isTierRestricted: e.target.checked }))
+                      }
                     />
                     Tier-restr.
                   </label>
@@ -622,11 +744,12 @@ export function CharacterSheetEditor({
                       <input
                         type="checkbox"
                         checked={!!s.tierRestrictionBypassed}
-                        onChange={(e) => {
-                          const skills = [...form.skills];
-                          skills[i] = { ...s, tierRestrictionBypassed: e.target.checked };
-                          setForm({ ...form, skills });
-                        }}
+                        onChange={(e) =>
+                          updateSkillAt(i, (sk) => ({
+                            ...sk,
+                            tierRestrictionBypassed: e.target.checked,
+                          }))
+                        }
                       />
                       Bypassed
                     </label>
@@ -646,10 +769,10 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   abilities: [
-                    ...form.abilities,
+                    ...prev.abilities,
                     {
                       id: makeId('ab'),
                       name: '',
@@ -659,7 +782,7 @@ export function CharacterSheetEditor({
                       description: '',
                     },
                   ],
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -672,11 +795,7 @@ export function CharacterSheetEditor({
                 <div className="flex gap-1.5 items-center">
                   <input
                     value={a.name}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = { ...a, name: e.target.value };
-                      setForm({ ...form, abilities });
-                    }}
+                    onChange={(e) => updateAbilityAt(i, (ab) => ({ ...ab, name: e.target.value }))}
                     placeholder="Ability Name"
                     className={`${inputCls} flex-1`}
                   />
@@ -684,30 +803,26 @@ export function CharacterSheetEditor({
                     type="number"
                     min={0}
                     value={a.cost?.amount ?? 0}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = {
-                        ...a,
-                        cost: { stat: a.cost?.stat ?? 'intellect', amount: numVal(e.target.value) },
-                      };
-                      setForm({ ...form, abilities });
-                    }}
+                    onChange={(e) =>
+                      updateAbilityAt(i, (ab) => ({
+                        ...ab,
+                        cost: { stat: ab.cost?.stat ?? 'intellect', amount: numVal(e.target.value) },
+                      }))
+                    }
                     className="w-14 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
                     placeholder="Cost"
                   />
                   <select
                     value={a.cost?.stat ?? 'intellect'}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = {
-                        ...a,
+                    onChange={(e) =>
+                      updateAbilityAt(i, (ab) => ({
+                        ...ab,
                         cost: {
                           stat: e.target.value as StatName,
-                          amount: a.cost?.amount ?? 0,
+                          amount: ab.cost?.amount ?? 0,
                         },
-                      };
-                      setForm({ ...form, abilities });
-                    }}
+                      }))
+                    }
                     className="bg-zinc-800 border border-zinc-700 rounded px-1 py-1 text-[10px]"
                   >
                     <option value="might">MGT</option>
@@ -717,7 +832,7 @@ export function CharacterSheetEditor({
                   <button
                     type="button"
                     onClick={() =>
-                      setForm({ ...form, abilities: form.abilities.filter((_, idx) => idx !== i) })
+                      setForm((prev) => ({ ...prev, abilities: removeAt(prev.abilities, i) }))
                     }
                     className="text-zinc-500 hover:text-red-400 text-base px-1"
                   >
@@ -727,11 +842,12 @@ export function CharacterSheetEditor({
                 <div className="flex flex-wrap gap-1.5 text-[10px]">
                   <select
                     value={a.actionType}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = { ...a, actionType: e.target.value as AbilityActionType };
-                      setForm({ ...form, abilities });
-                    }}
+                    onChange={(e) =>
+                      updateAbilityAt(i, (ab) => ({
+                        ...ab,
+                        actionType: e.target.value as AbilityActionType,
+                      }))
+                    }
                     className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5"
                   >
                     <option value="enabler">Enabler</option>
@@ -742,14 +858,12 @@ export function CharacterSheetEditor({
                   </select>
                   <select
                     value={a.duration ?? 'instant'}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = {
-                        ...a,
+                    onChange={(e) =>
+                      updateAbilityAt(i, (ab) => ({
+                        ...ab,
                         duration: e.target.value as RecoveryLinkedDuration,
-                      };
-                      setForm({ ...form, abilities });
-                    }}
+                      }))
+                    }
                     className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5"
                   >
                     {(Object.keys(RECOVERY_LINKED_LABELS) as RecoveryLinkedDuration[]).map((d) => (
@@ -760,22 +874,18 @@ export function CharacterSheetEditor({
                   </select>
                   <input
                     value={a.selectedChoice ?? ''}
-                    onChange={(e) => {
-                      const abilities = [...form.abilities];
-                      abilities[i] = { ...a, selectedChoice: e.target.value };
-                      setForm({ ...form, abilities });
-                    }}
+                    onChange={(e) =>
+                      updateAbilityAt(i, (ab) => ({ ...ab, selectedChoice: e.target.value }))
+                    }
                     placeholder="Held choice (e.g. cypher)"
                     className="flex-1 min-w-[120px] bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5"
                   />
                 </div>
                 <textarea
                   value={a.description}
-                  onChange={(e) => {
-                    const abilities = [...form.abilities];
-                    abilities[i] = { ...a, description: e.target.value };
-                    setForm({ ...form, abilities });
-                  }}
+                  onChange={(e) =>
+                    updateAbilityAt(i, (ab) => ({ ...ab, description: e.target.value }))
+                  }
                   placeholder="Description"
                   className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-300 h-12 resize-none"
                 />
@@ -795,12 +905,12 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   inventory: {
-                    ...form.inventory,
+                    ...prev.inventory,
                     weapons: [
-                      ...form.inventory.weapons,
+                      ...prev.inventory.weapons,
                       {
                         id: makeId('wpn'),
                         name: '',
@@ -813,7 +923,7 @@ export function CharacterSheetEditor({
                       },
                     ],
                   },
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -844,11 +954,9 @@ export function CharacterSheetEditor({
                 <div className="flex items-center gap-1.5">
                   <input
                     value={w.name}
-                    onChange={(e) => {
-                      const weapons = [...form.inventory.weapons];
-                      weapons[i] = { ...w, name: e.target.value };
-                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
-                    }}
+                    onChange={(e) =>
+                      updateWeaponAt(i, (wpn) => ({ ...wpn, name: e.target.value }))
+                    }
                     placeholder="Weapon Name"
                     className={`${inputCls} flex-1`}
                     disabled={isBuiltInUnarmed}
@@ -857,13 +965,11 @@ export function CharacterSheetEditor({
                     value={w.weight}
                     onChange={(e) => {
                       const nextWeight = e.target.value as WeaponWeight;
-                      const weapons = [...form.inventory.weapons];
-                      weapons[i] = {
-                        ...w,
+                      updateWeaponAt(i, (wpn) => ({
+                        ...wpn,
                         weight: nextWeight,
                         baseDamage: getWeaponBaseDamage(nextWeight),
-                      };
-                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                      }));
                     }}
                     className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
                     disabled={isBuiltInUnarmed}
@@ -883,13 +989,13 @@ export function CharacterSheetEditor({
                     <button
                       type="button"
                       onClick={() =>
-                        setForm({
-                          ...form,
+                        setForm((prev) => ({
+                          ...prev,
                           inventory: {
-                            ...form.inventory,
-                            weapons: form.inventory.weapons.filter((_, idx) => idx !== i),
+                            ...prev.inventory,
+                            weapons: removeAt(prev.inventory.weapons, i),
                           },
-                        })
+                        }))
                       }
                       className="text-zinc-500 hover:text-red-400 text-base px-1"
                     >
@@ -902,12 +1008,10 @@ export function CharacterSheetEditor({
                     value={attackMode}
                     onChange={(e) => {
                       const nextMode = e.target.value as 'melee' | 'ranged';
-                      const weapons = [...form.inventory.weapons];
-                      weapons[i] = {
-                        ...w,
-                        traits: setWeaponAttackMode(w.traits, nextMode),
-                      };
-                      setForm({ ...form, inventory: { ...form.inventory, weapons } });
+                      updateWeaponAt(i, (wpn) => ({
+                        ...wpn,
+                        traits: setWeaponAttackMode(wpn.traits, nextMode),
+                      }));
                     }}
                     className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px]"
                     disabled={isBuiltInUnarmed}
@@ -941,12 +1045,12 @@ export function CharacterSheetEditor({
               <button
                 type="button"
                 onClick={() =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
+                      ...prev.inventory,
                       armor: [
-                        ...form.inventory.armor,
+                        ...prev.inventory.armor,
                         {
                           id: makeId('arm'),
                           name: '',
@@ -958,7 +1062,7 @@ export function CharacterSheetEditor({
                         },
                       ],
                     },
-                  })
+                  }))
                 }
                 className="text-[10px] text-violet-400 hover:text-violet-300"
               >
@@ -967,12 +1071,12 @@ export function CharacterSheetEditor({
               <button
                 type="button"
                 onClick={() =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
+                      ...prev.inventory,
                       shields: [
-                        ...form.inventory.shields,
+                        ...prev.inventory.shields,
                         {
                           id: makeId('shd'),
                           name: 'Shield',
@@ -981,7 +1085,7 @@ export function CharacterSheetEditor({
                         },
                       ],
                     },
-                  })
+                  }))
                 }
                 className="text-[10px] text-violet-400 hover:text-violet-300"
               >
@@ -995,21 +1099,20 @@ export function CharacterSheetEditor({
               <div className="flex gap-1.5 items-center">
                 <input
                   value={a.name}
-                  onChange={(e) => {
-                    const armor = [...form.inventory.armor];
-                    armor[i] = { ...a, name: e.target.value };
-                    setForm({ ...form, inventory: { ...form.inventory, armor } });
-                  }}
+                  onChange={(e) =>
+                    updateArmorAt(i, (arm) => ({ ...arm, name: e.target.value }))
+                  }
                   placeholder="Armor Name"
                   className={`${inputCls} flex-1`}
                 />
                 <select
                   value={a.weight}
-                  onChange={(e) => {
-                    const armor = [...form.inventory.armor];
-                    armor[i] = { ...a, weight: e.target.value as ArmorWeight };
-                    setForm({ ...form, inventory: { ...form.inventory, armor } });
-                  }}
+                  onChange={(e) =>
+                    updateArmorAt(i, (arm) => ({
+                      ...arm,
+                      weight: e.target.value as ArmorWeight,
+                    }))
+                  }
                   className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
                 >
                   <option value="none">None</option>
@@ -1020,13 +1123,13 @@ export function CharacterSheetEditor({
                 <button
                   type="button"
                   onClick={() =>
-                    setForm({
-                      ...form,
+                    setForm((prev) => ({
+                      ...prev,
                       inventory: {
-                        ...form.inventory,
-                        armor: form.inventory.armor.filter((_, idx) => idx !== i),
+                        ...prev.inventory,
+                        armor: removeAt(prev.inventory.armor, i),
                       },
-                    })
+                    }))
                   }
                   className="text-zinc-500 hover:text-red-400 text-base px-1"
                 >
@@ -1039,11 +1142,12 @@ export function CharacterSheetEditor({
                   <input
                     type="number"
                     value={a.blockModifier}
-                    onChange={(e) => {
-                      const armor = [...form.inventory.armor];
-                      armor[i] = { ...a, blockModifier: numVal(e.target.value) };
-                      setForm({ ...form, inventory: { ...form.inventory, armor } });
-                    }}
+                    onChange={(e) =>
+                      updateArmorAt(i, (arm) => ({
+                        ...arm,
+                        blockModifier: numVal(e.target.value),
+                      }))
+                    }
                     className="w-10 bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5"
                   />
                 </label>
@@ -1053,11 +1157,12 @@ export function CharacterSheetEditor({
                     type="number"
                     min={0}
                     value={a.dodgePenalty}
-                    onChange={(e) => {
-                      const armor = [...form.inventory.armor];
-                      armor[i] = { ...a, dodgePenalty: Math.max(0, numVal(e.target.value)) };
-                      setForm({ ...form, inventory: { ...form.inventory, armor } });
-                    }}
+                    onChange={(e) =>
+                      updateArmorAt(i, (arm) => ({
+                        ...arm,
+                        dodgePenalty: Math.max(0, numVal(e.target.value)),
+                      }))
+                    }
                     className="w-10 bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5"
                   />
                 </label>
@@ -1065,11 +1170,9 @@ export function CharacterSheetEditor({
                   <input
                     type="checkbox"
                     checked={a.equipped}
-                    onChange={(e) => {
-                      const armor = [...form.inventory.armor];
-                      armor[i] = { ...a, equipped: e.target.checked };
-                      setForm({ ...form, inventory: { ...form.inventory, armor } });
-                    }}
+                    onChange={(e) =>
+                      updateArmorAt(i, (arm) => ({ ...arm, equipped: e.target.checked }))
+                    }
                   />
                   Equipped
                 </label>
@@ -1081,24 +1184,20 @@ export function CharacterSheetEditor({
             <div key={s.id} className="flex gap-1.5 items-center p-2 rounded bg-zinc-900/70 border border-zinc-800">
               <input
                 value={s.name}
-                onChange={(e) => {
-                  const shields = [...form.inventory.shields];
-                  shields[i] = { ...s, name: e.target.value };
-                  setForm({ ...form, inventory: { ...form.inventory, shields } });
-                }}
+                onChange={(e) =>
+                  updateShieldAt(i, (shd) => ({ ...shd, name: e.target.value }))
+                }
                 placeholder="Shield Name"
                 className={`${inputCls} flex-1`}
               />
               <select
                 value={s.status}
-                onChange={(e) => {
-                  const shields = [...form.inventory.shields];
-                  shields[i] = {
-                    ...s,
+                onChange={(e) =>
+                  updateShieldAt(i, (shd) => ({
+                    ...shd,
                     status: e.target.value as 'intact' | 'damaged' | 'broken',
-                  };
-                  setForm({ ...form, inventory: { ...form.inventory, shields } });
-                }}
+                  }))
+                }
                 className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
               >
                 <option value="intact">Intact</option>
@@ -1108,13 +1207,13 @@ export function CharacterSheetEditor({
               <button
                 type="button"
                 onClick={() =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
-                      shields: form.inventory.shields.filter((_, idx) => idx !== i),
+                      ...prev.inventory,
+                      shields: removeAt(prev.inventory.shields, i),
                     },
-                  })
+                  }))
                 }
                 className="text-zinc-500 hover:text-red-400 text-base px-1"
               >
@@ -1135,13 +1234,13 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   cyphers: [
-                    ...form.cyphers,
+                    ...prev.cyphers,
                     { id: makeId('cyp'), name: '', kind: 'subtle', level: 1, effect: '' },
                   ],
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -1153,21 +1252,17 @@ export function CharacterSheetEditor({
               <div className="flex gap-1.5 items-center">
                 <input
                   value={c.name}
-                  onChange={(e) => {
-                    const cyphers = [...form.cyphers];
-                    cyphers[i] = { ...c, name: e.target.value };
-                    setForm({ ...form, cyphers });
-                  }}
+                  onChange={(e) =>
+                    updateCypherAt(i, (cyp) => ({ ...cyp, name: e.target.value }))
+                  }
                   placeholder="Cypher Name"
                   className={`${inputCls} flex-1`}
                 />
                 <select
                   value={c.kind}
-                  onChange={(e) => {
-                    const cyphers = [...form.cyphers];
-                    cyphers[i] = { ...c, kind: e.target.value as CypherKind };
-                    setForm({ ...form, cyphers });
-                  }}
+                  onChange={(e) =>
+                    updateCypherAt(i, (cyp) => ({ ...cyp, kind: e.target.value as CypherKind }))
+                  }
                   className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
                 >
                   <option value="subtle">Subtle</option>
@@ -1177,17 +1272,15 @@ export function CharacterSheetEditor({
                   type="number"
                   min={1}
                   value={c.level}
-                  onChange={(e) => {
-                    const cyphers = [...form.cyphers];
-                    cyphers[i] = { ...c, level: numVal(e.target.value, 1) };
-                    setForm({ ...form, cyphers });
-                  }}
+                  onChange={(e) =>
+                    updateCypherAt(i, (cyp) => ({ ...cyp, level: numVal(e.target.value, 1) }))
+                  }
                   className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
                 />
                 <button
                   type="button"
                   onClick={() =>
-                    setForm({ ...form, cyphers: form.cyphers.filter((_, idx) => idx !== i) })
+                    setForm((prev) => ({ ...prev, cyphers: removeAt(prev.cyphers, i) }))
                   }
                   className="text-zinc-500 hover:text-red-400 text-base px-1"
                 >
@@ -1196,11 +1289,9 @@ export function CharacterSheetEditor({
               </div>
               <textarea
                 value={c.effect}
-                onChange={(e) => {
-                  const cyphers = [...form.cyphers];
-                  cyphers[i] = { ...c, effect: e.target.value };
-                  setForm({ ...form, cyphers });
-                }}
+                onChange={(e) =>
+                  updateCypherAt(i, (cyp) => ({ ...cyp, effect: e.target.value }))
+                }
                 placeholder="Effect"
                 className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-10 resize-none"
               />
@@ -1216,10 +1307,10 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   artifacts: [
-                    ...form.artifacts,
+                    ...prev.artifacts,
                     {
                       id: makeId('art'),
                       name: '',
@@ -1229,7 +1320,7 @@ export function CharacterSheetEditor({
                       effect: '',
                     },
                   ],
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -1241,11 +1332,9 @@ export function CharacterSheetEditor({
               <div className="flex gap-1.5 items-center">
                 <input
                   value={art.name}
-                  onChange={(e) => {
-                    const artifacts = [...form.artifacts];
-                    artifacts[i] = { ...art, name: e.target.value };
-                    setForm({ ...form, artifacts });
-                  }}
+                  onChange={(e) =>
+                    updateArtifactAt(i, (item) => ({ ...item, name: e.target.value }))
+                  }
                   placeholder="Artifact Name"
                   className={`${inputCls} flex-1`}
                 />
@@ -1253,27 +1342,26 @@ export function CharacterSheetEditor({
                   type="number"
                   min={1}
                   value={art.level}
-                  onChange={(e) => {
-                    const artifacts = [...form.artifacts];
-                    artifacts[i] = { ...art, level: numVal(e.target.value, 1) };
-                    setForm({ ...form, artifacts });
-                  }}
+                  onChange={(e) =>
+                    updateArtifactAt(i, (item) => ({
+                      ...item,
+                      level: numVal(e.target.value, 1),
+                    }))
+                  }
                   className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
                 />
                 <input
                   value={art.depletion}
-                  onChange={(e) => {
-                    const artifacts = [...form.artifacts];
-                    artifacts[i] = { ...art, depletion: e.target.value };
-                    setForm({ ...form, artifacts });
-                  }}
+                  onChange={(e) =>
+                    updateArtifactAt(i, (item) => ({ ...item, depletion: e.target.value }))
+                  }
                   placeholder="1 in 1d20"
                   className="w-24 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
                 />
                 <button
                   type="button"
                   onClick={() =>
-                    setForm({ ...form, artifacts: form.artifacts.filter((_, idx) => idx !== i) })
+                    setForm((prev) => ({ ...prev, artifacts: removeAt(prev.artifacts, i) }))
                   }
                   className="text-zinc-500 hover:text-red-400 text-base px-1"
                 >
@@ -1282,11 +1370,9 @@ export function CharacterSheetEditor({
               </div>
               <textarea
                 value={art.effect}
-                onChange={(e) => {
-                  const artifacts = [...form.artifacts];
-                  artifacts[i] = { ...art, effect: e.target.value };
-                  setForm({ ...form, artifacts });
-                }}
+                onChange={(e) =>
+                  updateArtifactAt(i, (item) => ({ ...item, effect: e.target.value }))
+                }
                 placeholder="Effect"
                 className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-10 resize-none"
               />
@@ -1305,16 +1391,16 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   inventory: {
-                    ...form.inventory,
+                    ...prev.inventory,
                     gear: [
-                      ...form.inventory.gear,
+                      ...prev.inventory.gear,
                       { id: makeId('gear'), name: '', quantity: 1, description: '' },
                     ],
                   },
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -1326,13 +1412,13 @@ export function CharacterSheetEditor({
               <input
                 value={form.inventory.currency.unitName}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
-                      currency: { ...form.inventory.currency, unitName: e.target.value },
+                      ...prev.inventory,
+                      currency: { ...prev.inventory.currency, unitName: e.target.value },
                     },
-                  })
+                  }))
                 }
                 className={inputCls}
               />
@@ -1342,13 +1428,13 @@ export function CharacterSheetEditor({
                 type="number"
                 value={form.inventory.currency.amount}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
-                      currency: { ...form.inventory.currency, amount: numVal(e.target.value) },
+                      ...prev.inventory,
+                      currency: { ...prev.inventory.currency, amount: numVal(e.target.value) },
                     },
-                  })
+                  }))
                 }
                 className={inputCls}
               />
@@ -1358,11 +1444,9 @@ export function CharacterSheetEditor({
             <div key={g.id} className="flex gap-1.5 items-center">
               <input
                 value={g.name}
-                onChange={(e) => {
-                  const gear = [...form.inventory.gear];
-                  gear[i] = { ...g, name: e.target.value };
-                  setForm({ ...form, inventory: { ...form.inventory, gear } });
-                }}
+                onChange={(e) =>
+                  updateGearAt(i, (item) => ({ ...item, name: e.target.value }))
+                }
                 placeholder="Item name"
                 className={`${inputCls} flex-1`}
               />
@@ -1370,23 +1454,24 @@ export function CharacterSheetEditor({
                 type="number"
                 min={1}
                 value={g.quantity}
-                onChange={(e) => {
-                  const gear = [...form.inventory.gear];
-                  gear[i] = { ...g, quantity: Math.max(1, numVal(e.target.value, 1)) };
-                  setForm({ ...form, inventory: { ...form.inventory, gear } });
-                }}
+                onChange={(e) =>
+                  updateGearAt(i, (item) => ({
+                    ...item,
+                    quantity: Math.max(1, numVal(e.target.value, 1)),
+                  }))
+                }
                 className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
               />
               <button
                 type="button"
                 onClick={() =>
-                  setForm({
-                    ...form,
+                  setForm((prev) => ({
+                    ...prev,
                     inventory: {
-                      ...form.inventory,
-                      gear: form.inventory.gear.filter((_, idx) => idx !== i),
+                      ...prev.inventory,
+                      gear: removeAt(prev.inventory.gear, i),
                     },
-                  })
+                  }))
                 }
                 className="text-zinc-500 hover:text-red-400 text-base px-1"
               >
@@ -1404,10 +1489,10 @@ export function CharacterSheetEditor({
             <button
               type="button"
               onClick={() =>
-                setForm({
-                  ...form,
+                setForm((prev) => ({
+                  ...prev,
                   activeEffects: [
-                    ...(form.activeEffects ?? []),
+                    ...(prev.activeEffects ?? []),
                     {
                       id: makeId('eff'),
                       name: '',
@@ -1416,7 +1501,7 @@ export function CharacterSheetEditor({
                       stepModifier: 0,
                     },
                   ],
-                })
+                }))
               }
               className="text-[10px] text-violet-400 hover:text-violet-300"
             >
@@ -1427,35 +1512,32 @@ export function CharacterSheetEditor({
             <div key={eff.id} className="flex gap-1.5 items-center">
               <input
                 value={eff.name}
-                onChange={(e) => {
-                  const activeEffects = [...(form.activeEffects ?? [])];
-                  activeEffects[i] = { ...eff, name: e.target.value };
-                  setForm({ ...form, activeEffects });
-                }}
+                onChange={(e) =>
+                  updateActiveEffectAt(i, (item) => ({ ...item, name: e.target.value }))
+                }
                 placeholder="Effect name"
                 className={`${inputCls} flex-1`}
               />
               <input
                 type="number"
                 value={eff.stepModifier ?? 0}
-                onChange={(e) => {
-                  const activeEffects = [...(form.activeEffects ?? [])];
-                  activeEffects[i] = { ...eff, stepModifier: numVal(e.target.value) };
-                  setForm({ ...form, activeEffects });
-                }}
+                onChange={(e) =>
+                  updateActiveEffectAt(i, (item) => ({
+                    ...item,
+                    stepModifier: numVal(e.target.value),
+                  }))
+                }
                 className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1 py-1 text-xs"
                 title="Step Modifier (+/-)"
               />
               <select
                 value={eff.duration ?? 'special'}
-                onChange={(e) => {
-                  const activeEffects = [...(form.activeEffects ?? [])];
-                  activeEffects[i] = {
-                    ...eff,
+                onChange={(e) =>
+                  updateActiveEffectAt(i, (item) => ({
+                    ...item,
                     duration: e.target.value as RecoveryLinkedDuration,
-                  };
-                  setForm({ ...form, activeEffects });
-                }}
+                  }))
+                }
                 className="bg-zinc-800 border border-zinc-700 rounded px-1 py-1 text-[10px]"
               >
                 {(Object.keys(RECOVERY_LINKED_LABELS) as RecoveryLinkedDuration[]).map((d) => (
@@ -1467,10 +1549,10 @@ export function CharacterSheetEditor({
               <button
                 type="button"
                 onClick={() =>
-                  setForm({
-                    ...form,
-                    activeEffects: (form.activeEffects ?? []).filter((_, idx) => idx !== i),
-                  })
+                  setForm((prev) => ({
+                    ...prev,
+                    activeEffects: removeAt(prev.activeEffects ?? [], i),
+                  }))
                 }
                 className="text-zinc-500 hover:text-red-400 text-base px-1"
               >
@@ -1482,7 +1564,7 @@ export function CharacterSheetEditor({
           <Field label="Notes">
             <textarea
               value={form.notes ?? ''}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
               className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs h-16 resize-y"
               placeholder="Background, connections, session notes..."
             />
