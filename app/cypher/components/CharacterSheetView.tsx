@@ -931,20 +931,6 @@ export function CharacterSheetView({
                   </div>
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => handleAddWound(sev)}
-                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-red-900/60 text-[10px]"
-                      title={`Take 1 ${sev} wound (overflows if full)`}
-                    >
-                      +
-                    </button>
-                    <button
-                      onClick={() => handleRemoveWound(sev)}
-                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-emerald-900/60 text-[10px]"
-                      title={`Remove 1 ${sev} wound`}
-                    >
-                      −
-                    </button>
-                    <button
                       onClick={() => handleTreatRoll(sev)}
                       className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] text-violet-300"
                       title={`Roll Treatment (Diff ${spec.difficulty}, ${spec.time})`}
