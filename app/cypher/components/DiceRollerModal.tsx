@@ -731,7 +731,7 @@ export function DiceRollerModal({
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950 border border-violet-500/40">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Final Diff → TN
+                Final Target Number
               </div>
               {hideTarget ? (
                 <div className="text-sm font-bold text-amber-300 py-1">
@@ -739,14 +739,16 @@ export function DiceRollerModal({
                 </div>
               ) : (
                 <div className="text-xl font-bold text-violet-300">
-                  {calc.finalDifficulty}{' '}
-                  <span className="text-sm text-zinc-400">
-                    {calc.autoSuccess
-                      ? '(Auto)'
-                      : calc.impossible
-                        ? '(TN ' + calc.targetNumber + ' — Imp.)'
-                        : `(TN ${calc.targetNumber})`}
-                  </span>
+                  {calc.autoSuccess ? (
+                    'Auto'
+                  ) : calc.impossible ? (
+                    <>
+                      {calc.targetNumber}{' '}
+                      <span className="text-sm text-zinc-400">(Imp.)</span>
+                    </>
+                  ) : (
+                    calc.targetNumber
+                  )}
                 </div>
               )}
             </div>
