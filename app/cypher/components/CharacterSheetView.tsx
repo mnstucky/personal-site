@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AdvancementChoiceType,
   CoopAction,
@@ -99,6 +99,12 @@ export function CharacterSheetView({
   } | null>(null);
 
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!statusNotice) return;
+    const timer = window.setTimeout(() => setStatusNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [statusNotice]);
 
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [coopTaskId, setCoopTaskId] = useState<string | null>(null);
@@ -445,21 +451,30 @@ export function CharacterSheetView({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Status / Death Banners */}
-      {dead && (
-        <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
-          <span>CHARACTER DEAD — Last Major wound slot is filled.</span>
-        </div>
-      )}
+    <>
       {statusNotice && (
-        <div className="px-3 py-2 rounded-lg bg-violet-950/60 border border-violet-500/60 text-violet-200 text-xs flex items-center justify-between">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(calc(100%-2rem),32rem)] px-4 py-2.5 rounded-lg bg-violet-950/90 border border-violet-500/70 text-violet-100 text-xs shadow-lg shadow-black/50 backdrop-blur-sm flex items-center justify-between gap-3"
+        >
           <span>{statusNotice}</span>
-          <button onClick={() => setStatusNotice(null)} className="text-violet-400 hover:text-white ml-2">
+          <button
+            onClick={() => setStatusNotice(null)}
+            className="text-violet-300 hover:text-white shrink-0"
+            aria-label="Dismiss notification"
+          >
             &times;
           </button>
         </div>
       )}
+      <div className="space-y-4">
+        {/* Status / Death Banners */}
+        {dead && (
+          <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
+            <span>CHARACTER DEAD — Last Major wound slot is filled.</span>
+          </div>
+        )}
 
       {/* Pending GM Task Alerts */}
       {pendingTasks.length > 0 && (
@@ -1679,7 +1694,8 @@ export function CharacterSheetView({
           )}
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
