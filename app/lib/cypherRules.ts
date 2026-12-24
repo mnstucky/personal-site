@@ -437,7 +437,7 @@ export const TREATMENT_SPECS: Record<
     difficulty: 3,
     time: '10 minutes',
     times: { realistic: '1 hour', standard: '10 min', heroic: '1 min' },
-    note: 'Intellect task (healing skill relevant); or trade removing 1 moderate to clear all minor wounds',
+    note: 'Intellect task (healing skill relevant)',
   },
   major: {
     difficulty: 6,

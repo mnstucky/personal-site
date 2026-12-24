@@ -1100,18 +1100,6 @@ export function CharacterSheetView({
               );
             })}
 
-            {character.wounds.minor.current > 0 && (
-              <div className="pt-1 flex items-center justify-between text-[10px] text-zinc-400 border-t border-zinc-800/80">
-                <span>Diff 3 (10m) can trade 1 Moderate removal to clear all Minor wounds.</span>
-                <button
-                  onClick={() => handleRemoveWound('moderate', true)}
-                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-emerald-900/60 text-emerald-300 whitespace-nowrap ml-2"
-                >
-                  Clear Minors
-                </button>
-              </div>
-            )}
-
           </div>
 
           {/* Recoveries (any order, 1d6 + Tier + bonus) */}
