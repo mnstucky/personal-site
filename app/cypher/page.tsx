@@ -10,11 +10,19 @@ export default function CypherDashboard() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchCharacters = useCallback(async () => {
     try {
       const res = await fetch('/api/characters');
       const data = await res.json();
+      if (!res.ok || !Array.isArray(data)) {
+        const message = typeof data?.error === 'string' ? data.error : `Failed to load characters (${res.status})`;
+        console.error('Failed to fetch characters:', message);
+        setError(message);
+        return;
+      }
+      setError(null);
       setCharacters(data);
       // Initially, make all characters active if it's the first load
       if (activeIds.size === 0 && data.length > 0) {
@@ -22,6 +30,7 @@ export default function CypherDashboard() {
       }
     } catch (error) {
       console.error('Failed to fetch characters:', error);
+      setError('Failed to fetch characters.');
     }
   }, [activeIds.size]);
 
@@ -47,12 +56,18 @@ export default function CypherDashboard() {
         body: JSON.stringify(char),
       });
       const newChar = await res.json();
+      if (!res.ok) {
+        setError(typeof newChar?.error === 'string' ? newChar.error : `Failed to create character (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters([...characters, newChar]);
       setActiveIds(new Set([...Array.from(activeIds), newChar.id]));
       setIsCreating(false);
       setExpandedId(newChar.id);
     } catch (error) {
       console.error('Failed to create character:', error);
+      setError('Failed to create character.');
     }
   };
 
@@ -70,7 +85,12 @@ export default function CypherDashboard() {
   const deleteCharacter = async (id: string) => {
     if (!confirm('Are you sure you want to delete this character?')) return;
     try {
-      await fetch(`/api/characters/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        setError(`Failed to delete character (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters(characters.filter(c => c.id !== id));
       const next = new Set(activeIds);
       next.delete(id);
@@ -78,6 +98,7 @@ export default function CypherDashboard() {
       if (expandedId === id) setExpandedId(null);
     } catch (error) {
       console.error('Failed to delete character:', error);
+      setError('Failed to delete character.');
     }
   };
 
@@ -89,10 +110,16 @@ export default function CypherDashboard() {
         body: JSON.stringify(char),
       });
       const updated = await res.json();
+      if (!res.ok) {
+        setError(typeof updated?.error === 'string' ? updated.error : `Failed to update character (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters(characters.map(c => c.id === updated.id ? updated : c));
       setEditingId(null);
     } catch (error) {
       console.error('Failed to update character:', error);
+      setError('Failed to update character.');
     }
   };
 
@@ -110,9 +137,15 @@ export default function CypherDashboard() {
         body: JSON.stringify(updatedChar),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setError(typeof data?.error === 'string' ? data.error : `Failed to remove cypher (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters(characters.map(c => c.id === data.id ? data : c));
     } catch (error) {
       console.error('Failed to remove cypher:', error);
+      setError('Failed to remove cypher.');
     }
   };
 
@@ -130,9 +163,15 @@ export default function CypherDashboard() {
         body: JSON.stringify(updatedChar),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setError(typeof data?.error === 'string' ? data.error : `Failed to remove artifact (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters(characters.map(c => c.id === data.id ? data : c));
     } catch (error) {
       console.error('Failed to remove artifact:', error);
+      setError('Failed to remove artifact.');
     }
   };
 
@@ -150,9 +189,15 @@ export default function CypherDashboard() {
         body: JSON.stringify(updatedChar),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setError(typeof data?.error === 'string' ? data.error : `Failed to remove item (${res.status})`);
+        return;
+      }
+      setError(null);
       setCharacters(characters.map(c => c.id === data.id ? data : c));
     } catch (error) {
       console.error('Failed to remove item:', error);
+      setError('Failed to remove item.');
     }
   };
 
@@ -162,6 +207,12 @@ export default function CypherDashboard() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 font-[family-name:var(--font-geist-mono)]">
+      {error && (
+        <div className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-xs text-red-300">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="text-red-400 hover:text-red-200">×</button>
+        </div>
+      )}
       {/* Hidden Characters List */}
       {showHidden && (
         <div className="fixed top-2 right-2 z-50 w-64 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-4 overflow-y-auto max-h-[70vh]">

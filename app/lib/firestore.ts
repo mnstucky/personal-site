@@ -3,6 +3,10 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 export const CHARACTERS_COLLECTION = 'characters';
 
+declare global {
+  var __firestoreDb: Firestore | undefined;
+}
+
 function getFirebaseApp() {
   if (getApps().length > 0) {
     return getApp();
@@ -42,13 +46,16 @@ function getFirebaseApp() {
   });
 }
 
-let dbInstance: Firestore | null = null;
-
 export function getDb(): Firestore {
-  if (!dbInstance) {
+  if (!globalThis.__firestoreDb) {
     const app = getFirebaseApp();
-    dbInstance = getFirestore(app);
-    dbInstance.settings({ ignoreUndefinedProperties: true });
+    const db = getFirestore(app);
+    try {
+      db.settings({ ignoreUndefinedProperties: true });
+    } catch {
+      // Firestore settings may already be applied if another module instance initialized it.
+    }
+    globalThis.__firestoreDb = db;
   }
-  return dbInstance;
+  return globalThis.__firestoreDb;
 }
