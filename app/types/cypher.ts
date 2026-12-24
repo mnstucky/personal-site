@@ -1,60 +1,477 @@
-export enum SkillLevel {
+// ============================================================================
+// 2026 Cypher System: OG-CRD v1.01r TypeScript Schema
+// Based on Old Gus' Cypher Reference Document (OG-CRD v1.01r, July 29, 2026)
+// and the 2026 Cypher Character Rulebook (CCR).
+// ============================================================================
+
+// ============================================================================
+// Core Primitives & Genre Definitions
+// ============================================================================
+
+export type StatName = 'might' | 'speed' | 'intellect';
+
+export type Tier = 1 | 2 | 3 | 4 | 5 | 6;
+
+export type GenreId =
+  | 'real_world'
+  | 'fantasy'
+  | 'hard_sci_fi'
+  | 'space_opera'
+  | 'postapocalypse'
+  | 'superheroes'
+  | (string & {});
+
+// ============================================================================
+// Stats, Effort, Wounds & Recoveries
+// ============================================================================
+
+export interface StatBlock {
+  maxPool: number;
+  currentPool: number;
+  edge: number;
+}
+
+export interface CharacterStats {
+  might: StatBlock;
+  speed: StatBlock;
+  intellect: StatBlock;
+}
+
+export type WoundSeverity = 'minor' | 'moderate' | 'major';
+
+export interface WoundSlotState {
+  current: number;
+  max: number;
+}
+
+/**
+ * 2026 rules replace the old Pool-based Damage Track with Wounds.
+ * Excess minor -> moderate -> major; each major wound hinders tasks
+ * by 1 step; filling the last major wound is death.
+ */
+export interface WoundTrack {
+  minor: WoundSlotState;
+  moderate: WoundSlotState;
+  major: WoundSlotState;
+  notes?: Partial<Record<WoundSeverity, string[]>>;
+}
+
+export type RecoveryDuration =
+  | 'one_action'
+  | 'ten_minute'
+  | 'one_hour'
+  | 'ten_hour';
+
+export interface RecoveryRollSlot {
+  id: string;
+  duration: RecoveryDuration;
+  used: boolean;
+  label?: string;
+}
+
+export interface RecoveryState {
+  bonus: number;
+  slots: RecoveryRollSlot[];
+}
+
+// ============================================================================
+// Skills & Combat Proficiencies
+// ============================================================================
+
+export type SkillLevel = 'inability' | 'trained' | 'specialized' | 'expert';
+
+export type ProficiencyCategory =
+  | 'light_weapon'
+  | 'medium_weapon'
+  | 'heavy_weapon'
+  | 'unarmed'
+  | 'light_armor'
+  | 'medium_armor'
+  | 'heavy_armor'
+  | 'shield';
+
+export type DefenseKind =
+  | 'block'            // Might task to block an attack
+  | 'dodge'            // Speed task to dodge an attack
+  | 'might_endure'     // Might defense roll vs. unwanted physical effect
+  | 'intellect_resist'; // Intellect defense roll vs. unwanted mental effect
+
+export type AttackTargetKind =
+  | 'light_bashing'
+  | 'light_bladed'
+  | 'light_ranged'
+  | 'medium_bashing'
+  | 'medium_bladed'
+  | 'medium_ranged'
+  | 'heavy_bashing'
+  | 'heavy_bladed'
+  | 'heavy_ranged'
+  | 'unarmed'
+  | 'ability'
+  | 'weapon_name';
+
+export interface SkillEntry {
+  id: string;
+  name: string;
+  level: SkillLevel;
+  isTierRestricted: boolean;
+  isCombatSkill: boolean;
+  defaultStat?: StatName;
+  specialization?:
+    | { kind: 'attack'; target: AttackTargetKind; label?: string }
+    | { kind: 'defense'; target: DefenseKind }
+    | { kind: 'subskill'; label: string };
+  tierRestrictionBypassed?: boolean;
+}
+
+// ============================================================================
+// Character Sentence (Descriptor, Species, Type, Focus)
+// ============================================================================
+
+export interface CharacterOptionRef {
+  id: string;
+  name: string;
+  summary?: string;
+  genre?: GenreId;
+}
+
+export interface FocusSelection extends CharacterOptionRef {
+  chosenNodeIds?: string[];
+}
+
+export interface CharacterSentence {
+  customSentence?: string;
+  descriptor: CharacterOptionRef;
+  species?: CharacterOptionRef;
+  type: CharacterOptionRef;
+  focus: FocusSelection;
+}
+
+// ============================================================================
+// Abilities
+// ============================================================================
+
+export type AbilityActionType =
+  | 'enabler'
+  | 'action'
+  | 'part_of_action'
+  | 'reaction'
+  | 'extended';
+
+export interface AbilityCost {
+  stat: StatName;
+  amount: number;
+  scalable?: boolean;
+}
+
+export type RecoveryLinkedDuration =
+  | 'instant'
+  | 'one_round'
+  | 'until_ten_minute_recovery'
+  | 'until_one_hour_recovery'
+  | 'until_ten_hour_recovery'
+  | 'permanent'
+  | 'special';
+
+export interface CharacterAbility {
+  id: string;
+  name: string;
+  tier?: Tier;
+  actionType: AbilityActionType;
+  cost?: AbilityCost;
+  range?: string;
+  duration?: RecoveryLinkedDuration;
+  description: string;
+  mechanics?: {
+    grantsProficiency?: ProficiencyCategory[];
+    addsWoundSlots?: Partial<Record<WoundSeverity, number>>;
+    addsCypherLimit?: number;
+    weaponDamageBonus?: { value: number; filterTraits?: WeaponTrait[] };
+    replacesRecovery?: {
+      replaces: RecoveryDuration;
+      with: RecoveryDuration;
+      label?: string;
+    };
+  };
+  selectedChoice?: string;
+}
+
+// ============================================================================
+// Equipment: Weapons, Armor, Shields, General Gear & Currency
+// ============================================================================
+
+export type WeaponWeight = 'light' | 'medium' | 'heavy' | 'unarmed';
+
+export type WeaponTrait =
+  | 'melee'
+  | 'ranged'
+  | 'thrown'
+  | 'bladed'
+  | 'bashing'
+  | 'gun'
+  | 'exotic'
+  | (string & {});
+
+export interface WeaponItem {
+  id: string;
+  name: string;
+  weight: WeaponWeight;
+  traits: WeaponTrait[];
+  baseDamage: number;
+  range: string;
+  notes?: string;
+  equipped: boolean;
+  quantity: number;
+}
+
+export type ArmorWeight = 'none' | 'light' | 'medium' | 'heavy';
+
+export interface ArmorItem {
+  id: string;
+  name: string;
+  weight: ArmorWeight;
+  blockModifier: number;
+  dodgePenalty: number;
+  reducesWoundSeverity?: boolean;
+  notes?: string;
+  equipped: boolean;
+}
+
+export interface ShieldItem {
+  id: string;
+  name: string;
+  equipped: boolean;
+  status: 'intact' | 'damaged' | 'broken';
+  notes?: string;
+}
+
+export interface GearItem {
+  id: string;
+  name: string;
+  quantity: number;
+  description?: string;
+  isAssetFor?: string[];
+  costText?: string;
+  priceCategory?: string;
+}
+
+export interface Inventory {
+  weapons: WeaponItem[];
+  armor: ArmorItem[];
+  shields: ShieldItem[];
+  gear: GearItem[];
+  currency: {
+    unitName: string;
+    amount: number;
+  };
+}
+
+// ============================================================================
+// Cyphers & Artifacts
+// ============================================================================
+
+export type CypherKind = 'subtle' | 'manifest';
+
+export interface CypherItem {
+  id: string;
+  name: string;
+  kind: CypherKind;
+  level: number;
+  isFantastic?: boolean;
+  form?: string;
+  effect: string;
+  grantedByAbilityId?: string;
+}
+
+export interface ArtifactItem {
+  id: string;
+  name: string;
+  level: number;
+  depletion: string;
+  form: string;
+  effect: string;
+  depleted?: boolean;
+}
+
+// ============================================================================
+// XP, Advancement & Resource Points
+// ============================================================================
+
+export type AdvancementChoiceType =
+  | 'increase_capabilities'
+  | 'move_toward_perfection'
+  | 'extra_effort'
+  | 'skill_training'
+  | 'other';
+
+export interface TierAdvancementRecord {
+  tier: Tier;
+  completedChoices: Array<{
+    type: AdvancementChoiceType;
+    detail: string;
+    xpCost: number;
+  }>;
+}
+
+export interface AdvancementState {
+  xpCurrent: number;
+  xpTotalEarned: number;
+  resourcePoints: number;
+  tierHistory: TierAdvancementRecord[];
+}
+
+// ============================================================================
+// Followers (Player-Controlled NPCs)
+// ============================================================================
+
+export interface Follower {
+  id: string;
+  name: string;
+  level: number;
+  role: string;
+  modifications?: string[];
+  healthOrWounds?: string;
+  damage?: number;
+  abilities?: string[];
+  notes?: string;
+}
+
+// ============================================================================
+// Active Effects & Top-Level Character Sheet Interface
+// ============================================================================
+
+export interface ActiveEffect {
+  id: string;
+  name: string;
+  description: string;
+  duration?: RecoveryLinkedDuration;
+  stepModifier?: number;
+}
+
+export interface CypherCharacter {
+  schemaVersion: 'og-crd-2026-v1';
+  id: string;
+  name: string;
+  playerName?: string;
+  campaignName?: string;
+  genre: GenreId;
+  superheroRank?: number;
+
+  sentence: CharacterSentence;
+  tier: Tier;
+  stats: CharacterStats;
+  maxEffort: number;
+
+  wounds: WoundTrack;
+  recoveries: RecoveryState;
+
+  proficiencies: ProficiencyCategory[];
+  skills: SkillEntry[];
+  abilities: CharacterAbility[];
+
+  cypherLimit: number;
+  cyphers: CypherItem[];
+  artifacts: ArtifactItem[];
+
+  inventory: Inventory;
+  advancement: AdvancementState;
+  followers: Follower[];
+
+  background?: string;
+  appearance?: string;
+  connections?: string[];
+  notes?: string;
+
+  activeEffects?: ActiveEffect[];
+
+  meta: {
+    createdAt: string;
+    updatedAt: string;
+  };
+}
+
+// ============================================================================
+// Task Roll Calculator Helper
+// ============================================================================
+
+export interface TaskRollInput {
+  baseDifficulty: number;     // 0–10 from GM
+  skillSteps: number;         // -1 (inability) to +3 (expert)
+  assetSteps: number;         // 0 to +2
+  effortLevels: number;       // 0 to maxEffort (applied to ease the roll)
+  effortForDamageOrOther?: number; // extra Effort levels not easing the roll
+  situationalSteps?: number;  // light weapon (+1), unproficient (-1), armor mods, etc.
+  majorWounds: number;        // each hinders by -1
+  abilityCost?: number;       // Pool cost of ability used (0 if none)
+  statEdge: number;           // Edge of the stat being used
+}
+
+export interface TaskRollResult {
+  netSteps: number;
+  finalDifficulty: number;
+  targetNumber: number;
+  autoSuccess: boolean;
+  impossible: boolean;
+  poolCostBeforeEdge: number;
+  poolCostAfterEdge: number;
+}
+
+export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
+  const clampedSkill = Math.max(-1, Math.min(3, input.skillSteps));
+  const clampedAssets = Math.max(0, Math.min(2, input.assetSteps));
+
+  const netSteps =
+    clampedSkill +
+    clampedAssets +
+    input.effortLevels +
+    (input.situationalSteps ?? 0) -
+    input.majorWounds;
+
+  const finalDifficulty = Math.max(0, Math.min(10, input.baseDifficulty - netSteps));
+  const targetNumber = finalDifficulty * 3;
+
+  const totalEffortLevels = input.effortLevels + (input.effortForDamageOrOther ?? 0);
+  const effortCost = totalEffortLevels > 0 ? 3 + (totalEffortLevels - 1) * 2 : 0;
+  const poolCostBeforeEdge = (input.abilityCost ?? 0) + effortCost;
+  const poolCostAfterEdge = Math.max(0, poolCostBeforeEdge - input.statEdge);
+
+  return {
+    netSteps,
+    finalDifficulty,
+    targetNumber,
+    autoSuccess: finalDifficulty === 0,
+    impossible: finalDifficulty >= 7,
+    poolCostBeforeEdge,
+    poolCostAfterEdge,
+  };
+}
+
+// ============================================================================
+// Legacy Prisma Types (Retained for backwards compatibility & DB syncing)
+// ============================================================================
+
+export enum LegacySkillLevel {
   TRAINED = 'TRAINED',
   SPECIALIZED = 'SPECIALIZED'
 }
 
-export enum StatType {
+export enum LegacyStatType {
   MIGHT = 'MIGHT',
   SPEED = 'SPEED',
   INTELLECT = 'INTELLECT'
 }
 
-export enum DamageTrack {
+export enum LegacyDamageTrack {
   HALE = 'HALE',
   IMPAIRED = 'IMPAIRED',
   DEBILITATED = 'DEBILITATED',
   DEAD = 'DEAD'
 }
 
-export interface Skill {
-  id: string;
-  name: string;
-  level: SkillLevel;
-}
-
-export interface Ability {
-  id: string;
-  name: string;
-  description: string | null;
-  cost: number;
-  statType: StatType | null;
-}
-
-export interface Cypher {
-  id: string;
-  name: string;
-  level: number | null;
-  effect: string | null;
-}
-
-export interface Artifact {
-  id: string;
-  name: string;
-  level: number | null;
-  effect: string | null;
-  depletion: string | null;
-}
-
-export interface Item {
-  id: string;
-  name: string;
-  description: string | null;
-}
-
-export interface Character {
-  id: string;
-  createdAt: string;
-  updatedAt: string;
+export interface LegacyCharacterRow {
+  id: string | number;
+  createdAt: string | Date;
+  updatedAt: string | Date;
   name: string;
   descriptor: string;
   type: string;
@@ -72,11 +489,70 @@ export interface Character {
   intellectEdge: number;
   intellectMax: number;
   recoveryRollsUsed: number;
-  damageTrack: DamageTrack;
+  damageTrack: string;
   armor: number;
-  skills: Skill[];
-  abilities: Ability[];
-  cyphers: Cypher[];
-  artifacts: Artifact[];
-  inventory: Item[];
+  schemaVersion?: string | null;
+  sheetData?: unknown;
+  skills?: Array<{ id: string | number; name: string; level: string; characterId?: string | number }>;
+  abilities?: Array<{ id: string | number; name: string; description: string | null; cost: number; statType: string | null; characterId?: string | number }>;
+  cyphers?: Array<{ id: string | number; name: string; level: number | null; effect: string | null; characterId?: string | number }>;
+  artifacts?: Array<{ id: string | number; name: string; level: number | null; effect: string | null; depletion: string | null; characterId?: string | number }>;
+  inventory?: Array<{ id: string | number; name: string; description: string | null; characterId?: string | number }>;
+}
+
+// ============================================================================
+// Dice Roll Log & Preset Types
+// ============================================================================
+
+export type RollKind =
+  | 'task'
+  | 'attack'
+  | 'defense'
+  | 'treatment'
+  | 'recovery'
+  | 'depletion'
+  | 'custom';
+
+export interface DiceRollPreset {
+  label: string;
+  kind: RollKind;
+  stat: StatName;
+  baseDifficulty?: number;
+  skillSteps?: number;
+  assetSteps?: number;
+  effortLevels?: number;
+  situationalSteps?: number;
+  situationalNotes?: string[];
+  abilityCost?: number;
+  abilityId?: string;
+  weaponId?: string;
+  weaponBaseDamage?: number;
+  defenseKind?: DefenseKind;
+  treatmentSeverity?: WoundSeverity;
+  isAttack?: boolean;
+}
+
+export interface DiceRollLogEntry {
+  id: string;
+  timestamp: string;
+  characterId: string;
+  characterName: string;
+  kind: RollKind;
+  label: string;
+  stat?: StatName;
+  d20?: number;
+  dieLabel?: string;
+  dieValue?: number;
+  baseDifficulty?: number;
+  finalDifficulty?: number;
+  targetNumber?: number;
+  netSteps?: number;
+  succeeded?: boolean;
+  special?: string;
+  bonusDamage?: number;
+  totalDamage?: number;
+  poolSpent?: number;
+  poolRefunded?: boolean;
+  xpReroll?: boolean;
+  summary: string;
 }

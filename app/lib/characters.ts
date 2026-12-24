@@ -1,99 +1,67 @@
-import { randomUUID } from 'node:crypto';
 import type { DocumentData } from 'firebase-admin/firestore';
-import {
-  DamageTrack,
-  type Ability,
-  type Artifact,
-  type Character,
-  type Cypher,
-  type Item,
-  type Skill,
-} from '@/app/types/cypher';
+import { normalizeCharacterRecord } from '@/app/lib/cypherRules';
+import type { CypherCharacter, LegacyCharacterRow } from '@/app/types/cypher';
 
-export type CharacterDoc = Omit<Character, 'id'>;
+export type CypherCharacterDoc = Omit<CypherCharacter, 'id'>;
 
-function ensureId(value: unknown): string {
-  return typeof value === 'string' && value.length > 0 ? value : randomUUID();
+export function is2026Payload(body: unknown): body is CypherCharacter {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    (body as Partial<CypherCharacter>).schemaVersion === 'og-crd-2026-v1' &&
+    typeof (body as Partial<CypherCharacter>).stats === 'object' &&
+    (body as Partial<CypherCharacter>).stats !== null
+  );
 }
 
-export function normalizeSkills(input: unknown): Skill[] {
-  if (!Array.isArray(input)) return [];
-  return input.map((s) => ({
-    id: ensureId(s?.id),
-    name: String(s?.name ?? ''),
-    level: s?.level,
-  }));
-}
-
-export function normalizeAbilities(input: unknown): Ability[] {
-  if (!Array.isArray(input)) return [];
-  return input.map((a) => ({
-    id: ensureId(a?.id),
-    name: String(a?.name ?? ''),
-    description: a?.description ?? null,
-    cost: Number.isFinite(a?.cost) ? Number(a.cost) : 0,
-    statType: a?.statType ?? null,
-  }));
-}
-
-export function normalizeCyphers(input: unknown): Cypher[] {
-  if (!Array.isArray(input)) return [];
-  return input.map((c) => ({
-    id: ensureId(c?.id),
-    name: String(c?.name ?? ''),
-    level: Number.isFinite(c?.level) ? Number(c.level) : null,
-    effect: c?.effect ?? null,
-  }));
-}
-
-export function normalizeArtifacts(input: unknown): Artifact[] {
-  if (!Array.isArray(input)) return [];
-  return input.map((art) => ({
-    id: ensureId(art?.id),
-    name: String(art?.name ?? ''),
-    level: Number.isFinite(art?.level) ? Number(art.level) : null,
-    effect: art?.effect ?? null,
-    depletion: art?.depletion ?? null,
-  }));
-}
-
-export function normalizeInventory(input: unknown): Item[] {
-  if (!Array.isArray(input)) return [];
-  return input.map((item) => ({
-    id: ensureId(item?.id),
-    name: String(item?.name ?? ''),
-    description: item?.description ?? null,
-  }));
-}
-
-export function toCharacter(id: string, data: DocumentData): Character {
+export function toCharacterDocument(
+  character: CypherCharacter,
+  now = new Date().toISOString()
+): CypherCharacterDoc {
+  const { id: _ignoredId, ...rest } = character;
+  void _ignoredId;
   return {
-    id,
-    createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
-    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
-    name: data.name ?? '',
-    descriptor: data.descriptor ?? '',
-    type: data.type ?? '',
-    focus: data.focus ?? '',
-    tier: data.tier ?? 1,
-    effort: data.effort ?? 1,
-    xp: data.xp ?? 0,
-    mightPool: data.mightPool ?? 0,
-    mightEdge: data.mightEdge ?? 0,
-    mightMax: data.mightMax ?? data.mightPool ?? 0,
-    speedPool: data.speedPool ?? 0,
-    speedEdge: data.speedEdge ?? 0,
-    speedMax: data.speedMax ?? data.speedPool ?? 0,
-    intellectPool: data.intellectPool ?? 0,
-    intellectEdge: data.intellectEdge ?? 0,
-    intellectMax: data.intellectMax ?? data.intellectPool ?? 0,
-    recoveryRollsUsed: data.recoveryRollsUsed ?? 0,
-    damageTrack: data.damageTrack ?? DamageTrack.HALE,
-    armor: data.armor ?? 0,
-    skills: normalizeSkills(data.skills),
-    abilities: normalizeAbilities(data.abilities),
-    cyphers: normalizeCyphers(data.cyphers),
-    artifacts: normalizeArtifacts(data.artifacts),
-    inventory: normalizeInventory(data.inventory),
+    ...rest,
+    schemaVersion: 'og-crd-2026-v1',
+    meta: {
+      createdAt: character.meta?.createdAt || now,
+      updatedAt: now,
+    },
   };
+}
+
+export function toCypherCharacter(id: string, data: DocumentData): CypherCharacter {
+  if (is2026Payload(data)) {
+    return normalizeCharacterRecord({
+      id,
+      createdAt: data.meta?.createdAt ?? '',
+      updatedAt: data.meta?.updatedAt ?? '',
+      name: data.name ?? '',
+      descriptor: data.sentence?.descriptor?.name ?? '',
+      type: data.sentence?.type?.name ?? '',
+      focus: data.sentence?.focus?.name ?? '',
+      tier: data.tier ?? 1,
+      effort: data.tier ?? 1,
+      xp: data.advancement?.xpCurrent ?? 0,
+      mightPool: data.stats?.might?.currentPool ?? 0,
+      mightEdge: data.stats?.might?.edge ?? 0,
+      mightMax: data.stats?.might?.maxPool ?? 0,
+      speedPool: data.stats?.speed?.currentPool ?? 0,
+      speedEdge: data.stats?.speed?.edge ?? 0,
+      speedMax: data.stats?.speed?.maxPool ?? 0,
+      intellectPool: data.stats?.intellect?.currentPool ?? 0,
+      intellectEdge: data.stats?.intellect?.edge ?? 0,
+      intellectMax: data.stats?.intellect?.maxPool ?? 0,
+      recoveryRollsUsed: 0,
+      damageTrack: 'HALE',
+      armor: 0,
+      schemaVersion: 'og-crd-2026-v1',
+      sheetData: data,
+    });
+  }
+
+  return normalizeCharacterRecord({
+    ...(data as LegacyCharacterRow),
+    id,
+  });
 }

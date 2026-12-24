@@ -1,42 +1,45 @@
 import { NextResponse } from 'next/server';
 import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
-  normalizeAbilities,
-  normalizeArtifacts,
-  normalizeCyphers,
-  normalizeInventory,
-  normalizeSkills,
-  toCharacter,
-  type CharacterDoc,
+  is2026Payload,
+  toCharacterDocument,
+  toCypherCharacter,
 } from '@/app/lib/characters';
-import { DamageTrack } from '@/app/types/cypher';
+import { normalizeCharacterRecord } from '@/app/lib/cypherRules';
+import type { LegacyCharacterRow } from '@/app/types/cypher';
 
 export async function GET() {
   try {
     const db = getDb();
     const snapshot = await db.collection(CHARACTERS_COLLECTION).get();
-    const characters = snapshot.docs.map((doc) => toCharacter(doc.id, doc.data()));
+    const characters = snapshot.docs.map((doc) => toCypherCharacter(doc.id, doc.data()));
     return NextResponse.json(characters);
   } catch (error) {
     console.error(describeFirestoreError(error, 'fetch characters'), error);
-    return NextResponse.json(
-      { error: 'Failed to load characters.' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to load characters.' }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const db = getDb();
+
+    if (is2026Payload(body)) {
+      if (!body.name?.trim()) {
+        return NextResponse.json({ error: 'Character name is required.' }, { status: 400 });
+      }
+      const docData = toCharacterDocument(body);
+      const ref = await db.collection(CHARACTERS_COLLECTION).add(docData);
+      return NextResponse.json(toCypherCharacter(ref.id, docData), { status: 201 });
+    }
+
+    // Legacy payload fallback
     const {
       name,
       descriptor,
       type,
       focus,
-      tier = 1,
-      effort = 1,
-      xp = 0,
       mightPool,
       mightMax,
       speedPool,
@@ -46,9 +49,6 @@ export async function POST(request: Request) {
       mightEdge = 0,
       speedEdge = 0,
       intellectEdge = 0,
-      recoveryRollsUsed = 0,
-      damageTrack = DamageTrack.HALE,
-      armor = 0,
       skills = [],
       abilities = [],
       cyphers = [],
@@ -56,9 +56,8 @@ export async function POST(request: Request) {
       inventory = [],
     } = body;
 
-    // Basic validation
     if (!name || !descriptor || !type || !focus) {
-      return NextResponse.json({ error: 'Missing identity fields' }, { status: 400 });
+      return NextResponse.json({ error: 'Missing identity fields.' }, { status: 400 });
     }
 
     if (
@@ -66,20 +65,21 @@ export async function POST(request: Request) {
       speedPool === undefined ||
       intellectPool === undefined
     ) {
-      return NextResponse.json({ error: 'Missing stat pools' }, { status: 400 });
+      return NextResponse.json({ error: 'Missing stat pools.' }, { status: 400 });
     }
 
     const now = new Date().toISOString();
-    const docData: CharacterDoc = {
+    const normalized = normalizeCharacterRecord({
+      id: '',
       createdAt: now,
       updatedAt: now,
       name,
       descriptor,
       type,
       focus,
-      tier,
-      effort,
-      xp,
+      tier: body.tier ?? 1,
+      effort: body.effort ?? 1,
+      xp: body.xp ?? 0,
       mightPool,
       mightMax: mightMax ?? mightPool,
       mightEdge,
@@ -89,24 +89,21 @@ export async function POST(request: Request) {
       intellectPool,
       intellectMax: intellectMax ?? intellectPool,
       intellectEdge,
-      recoveryRollsUsed,
-      damageTrack,
-      armor,
-      skills: normalizeSkills(skills),
-      abilities: normalizeAbilities(abilities),
-      cyphers: normalizeCyphers(cyphers),
-      artifacts: normalizeArtifacts(artifacts),
-      inventory: normalizeInventory(inventory),
-    };
+      recoveryRollsUsed: body.recoveryRollsUsed ?? 0,
+      damageTrack: body.damageTrack ?? 'HALE',
+      armor: body.armor ?? 0,
+      skills,
+      abilities,
+      cyphers,
+      artifacts,
+      inventory,
+    } as LegacyCharacterRow);
 
-    const db = getDb();
+    const docData = toCharacterDocument(normalized, now);
     const ref = await db.collection(CHARACTERS_COLLECTION).add(docData);
-    return NextResponse.json({ id: ref.id, ...docData }, { status: 201 });
+    return NextResponse.json(toCypherCharacter(ref.id, docData), { status: 201 });
   } catch (error) {
     console.error(describeFirestoreError(error, 'create character'), error);
-    return NextResponse.json(
-      { error: 'Failed to create character.' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to create character.' }, { status: 500 });
   }
 }
