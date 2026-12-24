@@ -166,6 +166,8 @@ export function DiceRollerModal({
     isXpReroll: boolean;
     isAutoHit?: boolean;
     defenseKind?: DefenseKind;
+    autoAppliedWound?: boolean;
+    preRollWounds?: CypherCharacter['wounds'];
   } | null>(null);
 
   const [prevPreset, setPrevPreset] = useState(preset);
@@ -269,7 +271,29 @@ export function DiceRollerModal({
     setConsequenceApplied(null);
     setChosenNaturalMode('damage');
 
+    const woundSev =
+      gmTask?.defenseDamageKind === 'wound' ? gmTask.defenseWoundSeverity : undefined;
+
     if (isAutoHit && gmTask && !isXpReroll) {
+      let autoWoundMsg: string | null = null;
+      let autoAppliedWound = false;
+      const preRollWounds = character.wounds;
+
+      if (woundSev) {
+        const res = applyWound(character.wounds, woundSev);
+        onUpdateCharacter({ ...character, wounds: res.wounds });
+        autoAppliedWound = true;
+        const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
+        const overflow =
+          res.appliedChain.length > 0 && res.appliedChain[0] !== woundSev
+            ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
+            : '';
+        autoWoundMsg = res.died
+          ? `Applied ${cap} wound${overflow} — DEAD (last Major slot filled).`
+          : `Automatically applied ${cap} wound${overflow}.`;
+        setConsequenceApplied(autoWoundMsg);
+      }
+
       setLastRoll({
         d20: 0,
         succeeded: false,
@@ -294,6 +318,8 @@ export function DiceRollerModal({
         isXpReroll: false,
         isAutoHit: true,
         defenseKind: activeDefenseKind,
+        autoAppliedWound,
+        preRollWounds,
       });
 
       if (onResolveTask) {
@@ -333,7 +359,7 @@ export function DiceRollerModal({
         revealTarget: gmTask.revealTarget,
         succeeded: false,
         special: 'Auto-Hit (no roll)',
-        summary: `AUTO-HIT${formatDefenseConsequence(gmTask) ? ` — ${formatDefenseConsequence(gmTask)}` : ''}`,
+        summary: `AUTO-HIT${formatDefenseConsequence(gmTask) ? ` — ${formatDefenseConsequence(gmTask)}` : ''}${autoAppliedWound ? ' (applied)' : ''}`,
       });
       return;
     }
@@ -345,11 +371,17 @@ export function DiceRollerModal({
     let poolSpent = 0;
     let didRefund = false;
     let xpSpentLuckyShot = false;
+    const preRollWounds = isXpReroll
+      ? (lastRoll?.preRollWounds ?? character.wounds)
+      : character.wounds;
 
     if (isXpReroll) {
       if (character.advancement.xpCurrent < 1) return;
       updatedChar = {
         ...updatedChar,
+        wounds: lastRoll?.autoAppliedWound && lastRoll.preRollWounds
+          ? lastRoll.preRollWounds
+          : updatedChar.wounds,
         advancement: {
           ...updatedChar.advancement,
           xpCurrent: updatedChar.advancement.xpCurrent - 1,
@@ -418,6 +450,23 @@ export function DiceRollerModal({
       };
     }
 
+    let autoAppliedWound = false;
+    if (isDefenseRoll && !outcome.succeeded && woundSev) {
+      const res = applyWound(updatedChar.wounds, woundSev);
+      updatedChar = { ...updatedChar, wounds: res.wounds };
+      autoAppliedWound = true;
+      const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
+      const overflow =
+        res.appliedChain.length > 0 && res.appliedChain[0] !== woundSev
+          ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
+          : '';
+      setConsequenceApplied(
+        res.died
+          ? `Applied ${cap} wound${overflow} — DEAD (last Major slot filled).`
+          : `Automatically applied ${cap} wound${overflow}.`
+      );
+    }
+
     if (updatedChar !== character) {
       onUpdateCharacter(updatedChar);
     }
@@ -458,6 +507,8 @@ export function DiceRollerModal({
       impossible: calc.impossible,
       isXpReroll,
       defenseKind: activeDefenseKind,
+      autoAppliedWound,
+      preRollWounds,
     });
 
     if (gmTask && onResolveTask) {
@@ -525,7 +576,11 @@ export function DiceRollerModal({
       xpReroll: isXpReroll,
       targetId: selectedTarget?.id,
       targetName: selectedTarget?.name,
-      summary: selectedTarget ? `${outcomeText} vs ${selectedTarget.name}` : outcomeText,
+      summary: selectedTarget
+        ? `${outcomeText} vs ${selectedTarget.name}`
+        : autoAppliedWound && woundSev
+          ? `${outcomeText} · Applied ${woundSev} wound`
+          : outcomeText,
     });
   };
 
