@@ -367,7 +367,7 @@ export function DiceRollerModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
+        className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -832,23 +832,30 @@ export function DiceRollerModal({
             </div>
           </div>
 
-          {/* Roll Result Banner */}
-          {lastRoll && (
+        </div>
+
+        {/* Roll Result Overlay */}
+        {lastRoll && (
+          <div
+            className="absolute inset-0 z-10 flex items-center justify-center bg-zinc-950/85 backdrop-blur-sm p-6 rounded-xl"
+            onClick={onClose}
+          >
             <div
-              className={`p-4 rounded-xl border transition-all ${
+              className={`w-full max-w-md p-5 rounded-xl border shadow-2xl transition-all ${
                 lastRoll.d20 === 1
-                  ? 'bg-red-950/50 border-red-700'
+                  ? 'bg-red-950/90 border-red-700'
                   : lastRoll.d20 === 20
-                    ? 'bg-amber-950/40 border-amber-500'
+                    ? 'bg-amber-950/90 border-amber-500'
                     : lastRoll.succeeded
-                      ? 'bg-emerald-950/40 border-emerald-600'
-                      : 'bg-zinc-950 border-red-800/70'
+                      ? 'bg-emerald-950/90 border-emerald-600'
+                      : 'bg-zinc-950 border-red-800/80'
               }`}
+              onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center text-2xl font-extrabold ${
+                    className={`w-14 h-14 shrink-0 rounded-xl border-2 flex items-center justify-center text-2xl font-extrabold ${
                       lastRoll.d20 === 1
                         ? 'border-red-500 bg-red-900/30 text-red-300'
                         : lastRoll.d20 === 20
@@ -914,23 +921,24 @@ export function DiceRollerModal({
                     )}
                   </div>
                 </div>
+              </div>
 
-                {/* XP Reroll */}
-                <button
-                  onClick={() => executeRoll(true)}
-                  disabled={character.advancement.xpCurrent < 1}
-                  className="px-3 py-1.5 rounded-lg border border-violet-500/50 bg-violet-500/10 text-violet-200 text-xs font-bold hover:bg-violet-500/20 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                  title="Spend 1 XP to reroll and keep the new result"
-                >
-                  Reroll (1 XP)
-                  <div className="text-[9px] font-normal text-zinc-400">
-                    XP: {character.advancement.xpCurrent}
-                  </div>
-                </button>
+              <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
+                <span className="text-[11px] text-zinc-500">Click outside to close</span>
+                {!lastRoll.succeeded && (
+                  <button
+                    onClick={() => executeRoll(true)}
+                    disabled={character.advancement.xpCurrent < 1}
+                    className="px-3 py-1.5 rounded-lg border border-violet-500/50 bg-violet-500/10 text-violet-200 text-xs font-bold hover:bg-violet-500/20 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="Spend 1 XP to reroll and keep the new result"
+                  >
+                    Reroll (1 XP · {character.advancement.xpCurrent} left)
+                  </button>
+                )}
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );
