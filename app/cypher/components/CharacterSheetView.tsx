@@ -385,6 +385,7 @@ export function CharacterSheetView({
       kind: 'recovery',
       stat: 'might',
       baseDifficulty: 6,
+      treatmentSeverity: 'major',
       situationalNotes: ['On a success, remove one major wound.'],
     });
   };
