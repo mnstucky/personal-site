@@ -222,23 +222,40 @@ export function RollLog({
             ? pendingTasks.find((t) => t.id === entry.taskId)
             : undefined;
 
+          if (entry.isPrivate) {
+            return (
+              <div
+                key={entry.id}
+                className="px-3 py-2 flex flex-col gap-1 text-xs bg-purple-950/15"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-purple-950/70 text-purple-300 border-purple-700/80">
+                    Private
+                  </span>
+                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+                    {new Date(entry.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <div className="text-[11px] italic text-zinc-500">
+                  Private log entry (included in downloads)
+                </div>
+              </div>
+            );
+          }
+
           if (entryType === 'note') {
             return (
               <div
                 key={entry.id}
-                className={`px-3 py-2 flex flex-col gap-1 text-xs ${
-                  entry.isPrivate ? 'bg-purple-950/15' : 'bg-zinc-900/40'
-                }`}
+                className="px-3 py-2 flex flex-col gap-1 text-xs bg-zinc-900/40"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider ${
-                      entry.isPrivate
-                        ? 'bg-purple-950/70 text-purple-300 border-purple-700/80'
-                        : 'bg-zinc-800 text-zinc-300 border-zinc-700'
-                    }`}
-                  >
-                    {entry.isPrivate ? 'Private' : 'Note'}
+                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-zinc-800 text-zinc-300 border-zinc-700">
+                    Note
                   </span>
                   <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
                     {new Date(entry.timestamp).toLocaleTimeString([], {
