@@ -11,6 +11,8 @@ import {
   calculateTaskRoll,
 } from '../../types/cypher';
 import {
+  COMBAT_MAJOR_EFFECT_EXAMPLES,
+  COMBAT_MINOR_EFFECT_EXAMPLES,
   GM_TASK_TYPE_META,
   applyDamageToTarget,
   buildDiegeticDifficultyCue,
@@ -66,7 +68,6 @@ export function DiceRollerModal({
   onResolveTask,
 }: DiceRollerModalProps) {
   const gmTask = preset?.gmTask;
-  const isAreaAttack = !!gmTask?.isAreaAttack;
   const isRetry = !!gmTask?.isRetry;
   const isLuckyShot = !!gmTask?.isLuckyShot;
   const isInitiative = gmTask?.taskType === 'initiative';
@@ -87,7 +88,10 @@ export function DiceRollerModal({
   const [extraSituational, setExtraSituational] = useState<number>(preset?.situationalSteps ?? 0);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
+  const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
   const [weaponBaseDamage, setWeaponBaseDamage] = useState<number>(preset?.weaponBaseDamage ?? 0);
+  const [flatBonusDamage, setFlatBonusDamage] = useState<number>(0);
+  const [chosenNaturalMode, setChosenNaturalMode] = useState<'damage' | 'effect'>('damage');
   const [autoSpendPool, setAutoSpendPool] = useState<boolean>(true);
   const [applyActiveEffects, setApplyActiveEffects] = useState<boolean>(true);
 
@@ -109,7 +113,14 @@ export function DiceRollerModal({
     succeeded: boolean;
     specialLabel?: string;
     bonusDamage: number;
+    baseDamagePart: number;
+    flatBonusPart: number;
+    effortDamagePart: number;
+    effortForDamageUsed: number;
+    areaAttackUsed: boolean;
     totalDamage?: number;
+    minorEffect: boolean;
+    majorEffect: boolean;
     initiativeTotal?: number;
     gmIntrusion: boolean;
     refundPool: boolean;
@@ -142,7 +153,10 @@ export function DiceRollerModal({
     setExtraSituational(preset.situationalSteps ?? 0);
     setAbilityCost(preset.abilityCost ?? 0);
     setIsAttack(preset.isAttack ?? false);
+    setIsAreaAttack(!!preset.gmTask?.isAreaAttack);
     setWeaponBaseDamage(preset.weaponBaseDamage ?? 0);
+    setFlatBonusDamage(0);
+    setChosenNaturalMode('damage');
     setLastRoll(null);
   }, [preset]);
 
@@ -293,15 +307,18 @@ export function DiceRollerModal({
     }
 
     const dmgPerEffort = isAreaAttack ? 2 : 3;
-    const totalDamage = isAttack
-      ? weaponBaseDamage + effortForDamage * dmgPerEffort + outcome.bonusDamage
-      : undefined;
+    const effortDamagePart = effortForDamage * dmgPerEffort;
+    const totalDamage =
+      isAttack && outcome.succeeded
+        ? weaponBaseDamage + flatBonusDamage + effortDamagePart + outcome.bonusDamage
+        : undefined;
 
     const initiativeTotal = isInitiative
       ? d20 + 3 * Math.max(0, calc.netSteps)
       : undefined;
 
     setDamageApplied(false);
+    setChosenNaturalMode('damage');
     const resolvedAt = new Date().toISOString();
 
     setLastRoll({
@@ -309,7 +326,14 @@ export function DiceRollerModal({
       succeeded: outcome.succeeded,
       specialLabel: outcome.specialLabel,
       bonusDamage: outcome.bonusDamage,
+      baseDamagePart: weaponBaseDamage,
+      flatBonusPart: flatBonusDamage,
+      effortDamagePart,
+      effortForDamageUsed: effortForDamage,
+      areaAttackUsed: isAreaAttack,
       totalDamage,
+      minorEffect: outcome.minorEffect,
+      majorEffect: outcome.majorEffect,
       initiativeTotal,
       gmIntrusion: outcome.gmIntrusion,
       refundPool: outcome.refundPool,
@@ -619,7 +643,7 @@ export function DiceRollerModal({
                   )}
                 </>
               )}
-              <div className="mt-1.5 flex items-center gap-3 text-xs">
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                 <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
                   <input
                     type="checkbox"
@@ -636,16 +660,45 @@ export function DiceRollerModal({
                   Attack roll
                 </label>
                 {isAttack && (
-                  <label className="flex items-center gap-1.5 text-zinc-400">
-                    Base dmg:
-                    <input
-                      type="number"
-                      min={0}
-                      value={weaponBaseDamage}
-                      onChange={(e) => setWeaponBaseDamage(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                      className="w-12 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-xs text-zinc-100"
-                    />
-                  </label>
+                  <>
+                    <label className="flex items-center gap-1 text-zinc-400">
+                      Base dmg:
+                      <input
+                        type="number"
+                        min={0}
+                        value={weaponBaseDamage}
+                        onChange={(e) => setWeaponBaseDamage(Math.max(0, parseInt(e.target.value || '0', 10)))}
+                        className="w-12 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label
+                      className="flex items-center gap-1 text-zinc-400"
+                      title="Flat bonus damage from cyphers, poisons, special ammo, or fighting abilities"
+                    >
+                      Bonus dmg:
+                      <input
+                        type="number"
+                        min={0}
+                        value={flatBonusDamage}
+                        onChange={(e) => setFlatBonusDamage(Math.max(0, parseInt(e.target.value || '0', 10)))}
+                        className="w-12 bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-xs text-zinc-100"
+                      />
+                    </label>
+                    {!gmTask && (
+                      <label
+                        className="flex items-center gap-1.5 cursor-pointer text-zinc-400"
+                        title="Area attacks add +2 damage per Effort instead of +3"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isAreaAttack}
+                          onChange={(e) => setIsAreaAttack(e.target.checked)}
+                          className="accent-orange-500"
+                        />
+                        Area (+2/lvl)
+                      </label>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1053,59 +1106,128 @@ export function DiceRollerModal({
                         {lastRoll.specialLabel}
                       </div>
                     )}
-                    {isAttack && lastRoll.totalDamage !== undefined && lastRoll.succeeded && (
-                      <div className="text-xs text-emerald-300 mt-1 space-y-1.5">
-                        <div>
-                          Total Attack Damage: <strong>{lastRoll.totalDamage}</strong>
-                          {lastRoll.bonusDamage > 0 && ` (includes +${lastRoll.bonusDamage} nat bonus)`}
-                        </div>
-                        {selectedTarget && onUpdateTarget && (
-                          <div className="p-2 rounded bg-zinc-900/80 border border-zinc-700/80 space-y-1.5 text-[11px]">
-                            <div className="flex items-center justify-between gap-2 text-zinc-300">
-                              <span>
-                                vs <strong>{selectedTarget.name}</strong>
-                              </span>
-                              <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={ignoreTargetArmor}
-                                  onChange={(e) => setIgnoreTargetArmor(e.target.checked)}
+                    {isAttack && lastRoll.totalDamage !== undefined && lastRoll.succeeded && (() => {
+                      const hasNatChoice = lastRoll.minorEffect || lastRoll.majorEffect;
+                      const natBonusUsed =
+                        hasNatChoice && chosenNaturalMode === 'effect' ? 0 : lastRoll.bonusDamage;
+                      const effectiveDamage =
+                        lastRoll.baseDamagePart +
+                        lastRoll.flatBonusPart +
+                        lastRoll.effortDamagePart +
+                        natBonusUsed;
+                      const breakdownParts = [`Base ${lastRoll.baseDamagePart}`];
+                      if (lastRoll.flatBonusPart > 0) {
+                        breakdownParts.push(`Bonus +${lastRoll.flatBonusPart}`);
+                      }
+                      if (lastRoll.effortForDamageUsed > 0) {
+                        breakdownParts.push(
+                          `Effort +${lastRoll.effortDamagePart} (${lastRoll.effortForDamageUsed}×${lastRoll.areaAttackUsed ? 2 : 3})`
+                        );
+                      }
+                      if (natBonusUsed > 0) {
+                        breakdownParts.push(`Nat +${natBonusUsed}`);
+                      }
+                      const effectExamples = lastRoll.majorEffect
+                        ? COMBAT_MAJOR_EFFECT_EXAMPLES
+                        : COMBAT_MINOR_EFFECT_EXAMPLES;
+
+                      return (
+                        <div className="text-xs text-emerald-300 mt-1.5 space-y-2">
+                          {hasNatChoice && (
+                            <div className="p-2 rounded bg-zinc-900/90 border border-amber-600/50 space-y-1.5">
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
                                   disabled={damageApplied}
-                                  className="accent-violet-500"
-                                />
-                                Ignore Armor
-                              </label>
-                            </div>
-                            {damageApplied ? (
-                              <div className="text-emerald-300 font-semibold">
-                                Applied to {selectedTarget.name}.
+                                  onClick={() => setChosenNaturalMode('damage')}
+                                  className={`flex-1 py-1 px-2 rounded border text-[11px] font-bold transition-colors ${
+                                    chosenNaturalMode === 'damage'
+                                      ? 'bg-amber-600 border-amber-400 text-white'
+                                      : 'bg-zinc-950 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                                  }`}
+                                >
+                                  +{lastRoll.bonusDamage} Damage
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={damageApplied}
+                                  onClick={() => setChosenNaturalMode('effect')}
+                                  className={`flex-1 py-1 px-2 rounded border text-[11px] font-bold transition-colors ${
+                                    chosenNaturalMode === 'effect'
+                                      ? 'bg-amber-600 border-amber-400 text-white'
+                                      : 'bg-zinc-950 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                                  }`}
+                                >
+                                  {lastRoll.majorEffect ? 'Major Effect' : 'Minor Effect'}
+                                </button>
                               </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const res = applyDamageToTarget(
-                                    selectedTarget,
-                                    lastRoll.totalDamage ?? 0,
-                                    ignoreTargetArmor
-                                  );
-                                  onUpdateTarget(res.updated);
-                                  setDamageApplied(true);
-                                }}
-                                className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
-                              >
-                                Apply {lastRoll.totalDamage} dmg to {selectedTarget.name}
-                              </button>
-                            )}
+                              {chosenNaturalMode === 'effect' && (
+                                <p className="text-[10px] text-amber-200/90 leading-snug">
+                                  Typical: {effectExamples.join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="space-y-0.5">
+                            <div>
+                              Total Damage: <strong className="text-sm">{effectiveDamage}</strong>
+                            </div>
+                            <div className="text-[10px] text-zinc-400">
+                              {breakdownParts.join(' + ')}
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    )}
+
+                          {selectedTarget && onUpdateTarget && (
+                            <div className="p-2 rounded bg-zinc-900/80 border border-zinc-700/80 space-y-1.5 text-[11px]">
+                              <div className="flex items-center justify-between gap-2 text-zinc-300">
+                                <span>
+                                  vs <strong>{selectedTarget.name}</strong>
+                                </span>
+                                <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={ignoreTargetArmor}
+                                    onChange={(e) => setIgnoreTargetArmor(e.target.checked)}
+                                    disabled={damageApplied}
+                                    className="accent-violet-500"
+                                  />
+                                  Ignore Armor
+                                </label>
+                              </div>
+                              {damageApplied ? (
+                                <div className="text-emerald-300 font-semibold">
+                                  Applied to {selectedTarget.name}.
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = applyDamageToTarget(
+                                      selectedTarget,
+                                      effectiveDamage,
+                                      ignoreTargetArmor
+                                    );
+                                    onUpdateTarget(res.updated);
+                                    setDamageApplied(true);
+                                  }}
+                                  className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
+                                >
+                                  Apply {effectiveDamage} dmg to {selectedTarget.name}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {lastRoll.poolSpent > 0 && (
                       <div className="text-[11px] text-zinc-400 mt-0.5">
                         {lastRoll.poolRefunded
                           ? `Pool refunded (+${lastRoll.poolSpent} ${STAT_META[lastRoll.stat].label}) on Nat 20!`
-                          : `Spent ${lastRoll.poolSpent} ${STAT_META[lastRoll.stat].label} Pool.`}
+                          : isAttack && !lastRoll.succeeded && lastRoll.effortForDamageUsed > 0
+                            ? `Spent ${lastRoll.poolSpent} ${STAT_META[lastRoll.stat].label} Pool (still spent on a miss — no damage dealt).`
+                            : `Spent ${lastRoll.poolSpent} ${STAT_META[lastRoll.stat].label} Pool.`}
                       </div>
                     )}
                   </div>
