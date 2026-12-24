@@ -16,6 +16,7 @@ import {
   getArmorModifiers,
   getEffortCost,
   makeId,
+  removeWound,
   rollD20,
 } from '../../lib/cypherRules';
 
@@ -244,6 +245,19 @@ export function DiceRollerModal({
             ),
           },
         },
+      };
+    }
+
+    if (
+      outcome.succeeded &&
+      !lastRoll?.succeeded &&
+      preset?.kind === 'treatment' &&
+      preset.treatmentSeverity &&
+      updatedChar.wounds[preset.treatmentSeverity].current > 0
+    ) {
+      updatedChar = {
+        ...updatedChar,
+        wounds: removeWound(updatedChar.wounds, preset.treatmentSeverity),
       };
     }
 
