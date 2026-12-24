@@ -600,14 +600,32 @@ export default function CypherDashboard() {
                   ) : (
                     expandedChar && (
                       <>
-                        <button
-                          onClick={() =>
-                            setEditingId(editingId === expandedChar.id ? null : expandedChar.id)
-                          }
-                          className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-950 text-xs font-bold hover:bg-white transition-colors"
-                        >
-                          {editingId === expandedChar.id ? 'Done' : 'Edit'}
-                        </button>
+                        {editingId === expandedChar.id ? (
+                          <>
+                            <button
+                              type="submit"
+                              form="character-sheet-editor-form"
+                              className="px-3 py-1 rounded-full bg-violet-600 text-white text-xs font-bold hover:bg-violet-500 transition-colors"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                              className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-950 text-xs font-bold hover:bg-white transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(expandedChar.id)}
+                            className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-950 text-xs font-bold hover:bg-white transition-colors"
+                          >
+                            Edit
+                          </button>
+                        )}
                         <button
                           onClick={() => deleteCharacter(expandedChar.id)}
                           className="px-3 py-1 rounded-full border border-red-900 text-red-400 text-xs hover:bg-red-950/30 transition-colors"
@@ -629,6 +647,8 @@ export default function CypherDashboard() {
                   />
                 ) : expandedChar && editingId === expandedChar.id ? (
                   <CharacterSheetEditor
+                    key={expandedChar.id}
+                    formId="character-sheet-editor-form"
                     character={expandedChar}
                     onSave={saveCharacterFromEditor}
                   />

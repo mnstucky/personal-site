@@ -31,6 +31,7 @@ interface CharacterSheetEditorProps {
   character: CypherCharacter;
   onSave: (char: CypherCharacter) => void;
   isNew?: boolean;
+  formId?: string;
 }
 
 const ALL_PROFICIENCIES: ProficiencyCategory[] = [
@@ -48,6 +49,7 @@ export function CharacterSheetEditor({
   character,
   onSave,
   isNew = false,
+  formId,
 }: CharacterSheetEditorProps) {
   const [form, setForm] = useState<CypherCharacter>(character);
 
@@ -79,7 +81,14 @@ export function CharacterSheetEditor({
   };
 
   return (
-    <div className="space-y-5 text-xs">
+    <form
+      id={formId}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(form);
+      }}
+      className="space-y-5 text-xs"
+    >
       {/* Identity & Sentence */}
       <section className="space-y-2.5 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">
         <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
@@ -1451,16 +1460,17 @@ export function CharacterSheetEditor({
         </section>
       </div>
 
-      <div className="flex justify-end pt-1">
-        <button
-          type="button"
-          onClick={() => onSave(form)}
-          className="px-6 py-2 rounded-full bg-violet-600 text-white text-xs font-bold hover:bg-violet-500 transition-colors shadow-lg shadow-violet-900/20"
-        >
-          {isNew ? 'Create Character' : 'Save Character Changes'}
-        </button>
-      </div>
-    </div>
+      {isNew && (
+        <div className="flex justify-end pt-1">
+          <button
+            type="submit"
+            className="px-6 py-2 rounded-full bg-violet-600 text-white text-xs font-bold hover:bg-violet-500 transition-colors shadow-lg shadow-violet-900/20"
+          >
+            Create Character
+          </button>
+        </div>
+      )}
+    </form>
   );
 }
 
