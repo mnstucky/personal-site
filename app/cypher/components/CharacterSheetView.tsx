@@ -20,7 +20,6 @@ import {
   RECOVERY_LINKED_LABELS,
   SKILL_LEVEL_LABELS,
   TREATMENT_SPECS,
-  applyPoolDamageOverflow,
   applyWound,
   expireActiveEffectsForRecovery,
   getArmorModifiers,
@@ -82,8 +81,6 @@ export function CharacterSheetView({
     expiredNames: string[];
   } | null>(null);
 
-  const [poolDmgStat, setPoolDmgStat] = useState<StatName>('might');
-  const [poolDmgAmount, setPoolDmgAmount] = useState<number>(3);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const armorMods = getArmorModifiers(character);
@@ -128,24 +125,6 @@ export function CharacterSheetView({
     onUpdate({ ...character, wounds: next });
     if (tradeModerateForAllMinor) {
       flashNotice('Traded 1 Moderate treatment to clear all Minor wounds.');
-    }
-  };
-
-  const handleDirectPoolDamage = () => {
-    if (poolDmgAmount <= 0) return;
-    const res = applyPoolDamageOverflow(
-      character.stats,
-      character.wounds,
-      poolDmgStat,
-      poolDmgAmount
-    );
-    onUpdate({ ...character, stats: res.stats, wounds: res.wounds });
-    if (res.overflowDamage > 0) {
-      flashNotice(
-        `Pool hit 0! ${res.overflowDamage} overflow dmg → ${res.appliedChain.join(' → ').toUpperCase()} wound${res.died ? ' (DEAD!)' : ''}.`
-      );
-    } else {
-      flashNotice(`Drained ${poolDmgAmount} from ${STAT_CONFIG[poolDmgStat].label} Pool.`);
     }
   };
 
@@ -703,32 +682,6 @@ export function CharacterSheetView({
               </div>
             )}
 
-            {/* Rare Direct Pool Damage Overflow Helper */}
-            <div className="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center gap-1.5 text-[10px]">
-              <span className="text-zinc-500">Direct Pool Dmg (poison/psychic):</span>
-              <select
-                value={poolDmgStat}
-                onChange={(e) => setPoolDmgStat(e.target.value as StatName)}
-                className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-zinc-200"
-              >
-                <option value="might">Might</option>
-                <option value="speed">Speed</option>
-                <option value="intellect">Intellect</option>
-              </select>
-              <input
-                type="number"
-                min={1}
-                value={poolDmgAmount}
-                onChange={(e) => setPoolDmgAmount(Math.max(1, parseInt(e.target.value || '1', 10)))}
-                className="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-zinc-200"
-              />
-              <button
-                onClick={handleDirectPoolDamage}
-                className="px-2 py-0.5 rounded bg-red-950/60 border border-red-800/70 text-red-300 hover:bg-red-900/60"
-              >
-                Apply
-              </button>
-            </div>
           </div>
 
           {/* Recoveries (any order, 1d6 + Tier + bonus) */}
