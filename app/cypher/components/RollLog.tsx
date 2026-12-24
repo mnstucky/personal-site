@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useId, useState, useTransition } from 'react';
 import { DiceRollLogEntry, GmTask } from '../../types/cypher';
 import { COOP_ACTION_LABELS, GM_TASK_TYPE_META } from '../../lib/cypherRules';
 
@@ -13,6 +13,14 @@ interface RollLogProps {
   onSelectTask?: (task: GmTask) => void;
   variant?: 'inline' | 'sidebar';
   onCollapse?: () => void;
+}
+
+function formatLogTime(timestamp: string): string {
+  return new Date(timestamp).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
 function toLocalDateKey(iso: string): string {
@@ -29,11 +37,7 @@ function getTodayLocalDateKey(): string {
 }
 
 function formatEntryForDownload(entry: DiceRollLogEntry): string {
-  const time = new Date(entry.timestamp).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const time = formatLogTime(entry.timestamp);
   const entryType = entry.entryType ?? 'roll';
   const privatePrefix = entry.isPrivate ? '[PRIVATE] ' : '';
 
@@ -89,6 +93,222 @@ function formatEntryForDownload(entry: DiceRollLogEntry): string {
   return `[${time}] ${privatePrefix}${rollBadge} — ${entry.characterName}: ${entry.label}\n${entry.summary}${extraText}${specialText}`;
 }
 
+interface RollLogEntryRowProps {
+  entry: DiceRollLogEntry;
+  matchingTask?: GmTask;
+  onSelectTask?: (task: GmTask) => void;
+}
+
+function RollLogEntryRow({
+  entry,
+  matchingTask,
+  onSelectTask,
+}: RollLogEntryRowProps) {
+  const entryType = entry.entryType ?? 'roll';
+  const isTaskPending = !!matchingTask;
+  const formattedTime = formatLogTime(entry.timestamp);
+
+  if (entry.isPrivate) {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-purple-950/15">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-purple-950/70 text-purple-300 border-purple-700/80">
+            Private
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="text-[11px] italic text-zinc-500">
+          Private log entry (included in downloads)
+        </div>
+      </div>
+    );
+  }
+
+  if (entryType === 'note') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-zinc-900/40">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-zinc-800 text-zinc-300 border-zinc-700">
+            Note
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="text-[11px] text-zinc-200 whitespace-pre-wrap break-words">
+          {entry.summary}
+        </div>
+      </div>
+    );
+  }
+
+  if (entryType === 'task_assigned') {
+    return (
+      <div
+        className={`px-3 py-2 flex flex-col gap-1 text-xs ${
+          isTaskPending ? 'bg-amber-950/15' : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider ${
+              isTaskPending
+                ? 'bg-amber-950/70 text-amber-300 border-amber-600/80'
+                : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+            }`}
+          >
+            {isTaskPending ? 'GM Task · Pending' : 'GM Task'}
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="min-w-0">
+          <div className="font-bold text-zinc-100">
+            {entry.label}{' '}
+            <span className="text-amber-300/80 font-normal">→ {entry.characterName}</span>
+          </div>
+          <div className="text-[11px] text-zinc-400 break-words">
+            {entry.taskType && (
+              <span className="uppercase text-[10px] text-zinc-500 mr-1">
+                [{GM_TASK_TYPE_META[entry.taskType].short} · {entry.stat ?? '—'}]
+              </span>
+            )}
+            {entry.summary}
+          </div>
+          {matchingTask && onSelectTask && (
+            <button
+              type="button"
+              onClick={() => onSelectTask(matchingTask)}
+              className="mt-1 px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
+            >
+              Open Sheet &amp; Roll
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (entryType === 'task_cancelled') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs opacity-70">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-400 font-bold text-[10px] uppercase tracking-wider">
+            Cancelled
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="text-[11px] text-zinc-400">
+          {entry.label} · {entry.characterName}
+        </div>
+      </div>
+    );
+  }
+
+  if (entryType === 'coop_action') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-sky-950/10">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border border-sky-700/70 bg-sky-950/60 text-sky-300 font-bold text-[10px] uppercase tracking-wider">
+            Co-op · {entry.coopKind ? COOP_ACTION_LABELS[entry.coopKind].label : 'Action'}
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="text-[11px] text-zinc-300 break-words">
+          <strong className="text-sky-200">{entry.characterName}</strong>: {entry.summary}
+        </div>
+      </div>
+    );
+  }
+
+  if (entryType === 'gm_intrusion') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-red-950/20">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border border-red-700 bg-red-950/70 text-red-300 font-bold text-[10px] uppercase tracking-wider">
+            GM Intrusion
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="font-bold text-red-200">
+          {entry.intrusionTargetName ?? entry.characterName}
+          {entry.intrusionXpAwarded && entry.intrusionXpAwarded > 0 ? (
+            <span className="ml-1.5 text-[10px] font-normal text-amber-300">
+              (+1 XP{entry.intrusionAllyName ? ` & +1 XP to ${entry.intrusionAllyName}` : ''})
+            </span>
+          ) : (
+            <span className="ml-1.5 text-[10px] font-normal text-zinc-400">(0 XP)</span>
+          )}
+        </div>
+        <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
+      </div>
+    );
+  }
+
+  // Standard Roll Entry
+  const isCritFail = entry.d20 === 1;
+  const isCritWin = entry.d20 === 20;
+  const badgeColor = isCritFail
+    ? 'bg-red-950/60 text-red-300 border-red-800'
+    : isCritWin
+      ? 'bg-amber-950/50 text-amber-300 border-amber-700'
+      : entry.succeeded === true
+        ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800'
+        : entry.succeeded === false
+          ? 'bg-red-950/30 text-red-300 border-red-900'
+          : 'bg-zinc-800 text-zinc-300 border-zinc-700';
+
+  return (
+    <div className="px-3 py-2 flex flex-col gap-1 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`px-1.5 py-0.5 rounded border font-bold text-[11px] shrink-0 ${badgeColor}`}>
+            {entry.d20 !== undefined
+              ? `d20: ${entry.d20}`
+              : entry.dieLabel
+                ? `${entry.dieLabel}: ${entry.dieValue}`
+                : 'ROLL'}
+          </span>
+          <span className="text-[11px] font-medium text-zinc-300 truncate">
+            {entry.characterName}
+          </span>
+        </div>
+        <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+          {formattedTime}
+        </span>
+      </div>
+      <div className="min-w-0">
+        <div className="font-bold text-zinc-100 truncate">{entry.label}</div>
+        <div className="text-[11px] text-zinc-400 break-words">
+          {entry.summary}
+          {entry.initiativeTotal !== undefined
+            ? ` · Init Total ${entry.initiativeTotal}`
+            : ''}
+          {entry.isAreaAttack ? ' · Area' : ''}
+          {entry.special ? ` — ${entry.special}` : ''}
+          {entry.totalDamage !== undefined && entry.succeeded
+            ? ` · Dmg ${entry.totalDamage}`
+            : ''}
+          {entry.poolSpent && entry.poolSpent > 0
+            ? entry.poolRefunded
+              ? ` · Refunded ${entry.poolSpent} ${entry.stat ?? ''}`
+              : ` · -${entry.poolSpent} ${entry.stat ?? ''}`
+            : ''}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function RollLog({
   entries,
   pendingTasks = [],
@@ -100,25 +320,24 @@ export function RollLog({
   onCollapse,
 }: RollLogProps) {
   const isSidebar = variant === 'sidebar';
+  const downloadDateId = useId();
   const [noteText, setNoteText] = useState('');
-  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [isSavingNote, startNoteTransition] = useTransition();
   const [showDownloadPanel, setShowDownloadPanel] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateKey);
 
-  const pendingTaskIds = new Set(pendingTasks.map((t) => t.id));
+  const pendingTaskMap = new Map(pendingTasks.map((t) => [t.id, t]));
   const pendingCount = pendingTasks.length;
 
-  const entriesForSelectedDate = useMemo(() => {
-    if (!selectedDate) return [];
-    return entries
-      .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
-      .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
-  }, [entries, selectedDate]);
+  const entriesForSelectedDate = selectedDate
+    ? entries
+        .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
+        .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''))
+    : [];
 
-  const privateCountForSelectedDate = useMemo(
-    () => entriesForSelectedDate.filter((entry) => entry.isPrivate).length,
-    [entriesForSelectedDate]
-  );
+  const privateCountForSelectedDate = entriesForSelectedDate.filter(
+    (entry) => entry.isPrivate
+  ).length;
 
   const handleDownload = () => {
     if (entriesForSelectedDate.length === 0) return;
@@ -137,29 +356,26 @@ export function RollLog({
     URL.revokeObjectURL(url);
   };
 
-  const submitNote = async (isPrivate: boolean) => {
+  const submitNote = (isPrivate: boolean) => {
     const trimmed = noteText.trim();
     if (!trimmed || !onAddNote || isSavingNote) return;
-    setIsSavingNote(true);
-    try {
+    startNoteTransition(async () => {
       await onAddNote(trimmed, isPrivate);
       setNoteText('');
-    } finally {
-      setIsSavingNote(false);
-    }
+    });
   };
 
   const downloadPanel = showDownloadPanel && (
     <div className="px-3 py-2 bg-zinc-950/90 border-b border-zinc-800 flex flex-col gap-2 text-[11px] shrink-0">
       <div className="flex items-center justify-between gap-2">
         <label
-          htmlFor={isSidebar ? 'log-download-date-sidebar' : 'log-download-date-inline'}
+          htmlFor={downloadDateId}
           className="text-[10px] font-bold uppercase tracking-wider text-zinc-400"
         >
           Download Day
         </label>
         <input
-          id={isSidebar ? 'log-download-date-sidebar' : 'log-download-date-inline'}
+          id={downloadDateId}
           type="date"
           value={selectedDate}
           onChange={(e) => setSelectedDate(e.target.value)}
@@ -215,250 +431,14 @@ export function RollLog({
           isSidebar ? 'flex-1 min-h-0' : 'max-h-64'
         }`}
       >
-        {entries.map((entry) => {
-          const entryType = entry.entryType ?? 'roll';
-          const isTaskPending = !!entry.taskId && pendingTaskIds.has(entry.taskId);
-          const matchingTask = entry.taskId
-            ? pendingTasks.find((t) => t.id === entry.taskId)
-            : undefined;
-
-          if (entry.isPrivate) {
-            return (
-              <div
-                key={entry.id}
-                className="px-3 py-2 flex flex-col gap-1 text-xs bg-purple-950/15"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-purple-950/70 text-purple-300 border-purple-700/80">
-                    Private
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="text-[11px] italic text-zinc-500">
-                  Private log entry (included in downloads)
-                </div>
-              </div>
-            );
-          }
-
-          if (entryType === 'note') {
-            return (
-              <div
-                key={entry.id}
-                className="px-3 py-2 flex flex-col gap-1 text-xs bg-zinc-900/40"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider bg-zinc-800 text-zinc-300 border-zinc-700">
-                    Note
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="text-[11px] text-zinc-200 whitespace-pre-wrap break-words">
-                  {entry.summary}
-                </div>
-              </div>
-            );
-          }
-
-          if (entryType === 'task_assigned') {
-            return (
-              <div
-                key={entry.id}
-                className={`px-3 py-2 flex flex-col gap-1 text-xs ${
-                  isTaskPending ? 'bg-amber-950/15' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider ${
-                      isTaskPending
-                        ? 'bg-amber-950/70 text-amber-300 border-amber-600/80'
-                        : 'bg-zinc-800 text-zinc-400 border-zinc-700'
-                    }`}
-                  >
-                    {isTaskPending ? 'GM Task · Pending' : 'GM Task'}
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-zinc-100">
-                    {entry.label}{' '}
-                    <span className="text-amber-300/80 font-normal">→ {entry.characterName}</span>
-                  </div>
-                  <div className="text-[11px] text-zinc-400 break-words">
-                    {entry.taskType && (
-                      <span className="uppercase text-[10px] text-zinc-500 mr-1">
-                        [{GM_TASK_TYPE_META[entry.taskType].short} · {entry.stat ?? '—'}]
-                      </span>
-                    )}
-                    {entry.summary}
-                  </div>
-                  {matchingTask && onSelectTask && (
-                    <button
-                      onClick={() => onSelectTask(matchingTask)}
-                      className="mt-1 px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
-                    >
-                      Open Sheet &amp; Roll
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          }
-
-          if (entryType === 'task_cancelled') {
-            return (
-              <div key={entry.id} className="px-3 py-2 flex flex-col gap-1 text-xs opacity-70">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-400 font-bold text-[10px] uppercase tracking-wider">
-                    Cancelled
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  {entry.label} · {entry.characterName}
-                </div>
-              </div>
-            );
-          }
-
-          if (entryType === 'coop_action') {
-            return (
-              <div key={entry.id} className="px-3 py-2 flex flex-col gap-1 text-xs bg-sky-950/10">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-1.5 py-0.5 rounded border border-sky-700/70 bg-sky-950/60 text-sky-300 font-bold text-[10px] uppercase tracking-wider">
-                    Co-op · {entry.coopKind ? COOP_ACTION_LABELS[entry.coopKind].label : 'Action'}
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="text-[11px] text-zinc-300 break-words">
-                  <strong className="text-sky-200">{entry.characterName}</strong>: {entry.summary}
-                </div>
-              </div>
-            );
-          }
-
-          if (entryType === 'gm_intrusion') {
-            return (
-              <div key={entry.id} className="px-3 py-2 flex flex-col gap-1 text-xs bg-red-950/20">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-1.5 py-0.5 rounded border border-red-700 bg-red-950/70 text-red-300 font-bold text-[10px] uppercase tracking-wider">
-                    GM Intrusion
-                  </span>
-                  <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                    {new Date(entry.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <div className="font-bold text-red-200">
-                  {entry.intrusionTargetName ?? entry.characterName}
-                  {entry.intrusionXpAwarded && entry.intrusionXpAwarded > 0 ? (
-                    <span className="ml-1.5 text-[10px] font-normal text-amber-300">
-                      (+1 XP{entry.intrusionAllyName ? ` & +1 XP to ${entry.intrusionAllyName}` : ''})
-                    </span>
-                  ) : (
-                    <span className="ml-1.5 text-[10px] font-normal text-zinc-400">(0 XP)</span>
-                  )}
-                </div>
-                <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
-              </div>
-            );
-          }
-
-          // Standard Roll Entry
-          const isCritFail = entry.d20 === 1;
-          const isCritWin = entry.d20 === 20;
-          const badgeColor = isCritFail
-            ? 'bg-red-950/60 text-red-300 border-red-800'
-            : isCritWin
-              ? 'bg-amber-950/50 text-amber-300 border-amber-700'
-              : entry.succeeded === true
-                ? 'bg-emerald-950/50 text-emerald-300 border-emerald-800'
-                : entry.succeeded === false
-                  ? 'bg-red-950/30 text-red-300 border-red-900'
-                  : 'bg-zinc-800 text-zinc-300 border-zinc-700';
-
-          return (
-            <div
-              key={entry.id}
-              className="px-3 py-2 flex flex-col gap-1 text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className={`px-1.5 py-0.5 rounded border font-bold text-[11px] shrink-0 ${badgeColor}`}>
-                    {entry.d20 !== undefined
-                      ? `d20: ${entry.d20}`
-                      : entry.dieLabel
-                        ? `${entry.dieLabel}: ${entry.dieValue}`
-                        : 'ROLL'}
-                  </span>
-                  <span className="text-[11px] font-medium text-zinc-300 truncate">
-                    {entry.characterName}
-                  </span>
-                </div>
-                <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
-                  {new Date(entry.timestamp).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}
-                </span>
-              </div>
-              <div className="min-w-0">
-                <div className="font-bold text-zinc-100 truncate">{entry.label}</div>
-                <div className="text-[11px] text-zinc-400 break-words">
-                  {entry.summary}
-                  {entry.initiativeTotal !== undefined
-                    ? ` · Init Total ${entry.initiativeTotal}`
-                    : ''}
-                  {entry.isAreaAttack ? ' · Area' : ''}
-                  {entry.special ? ` — ${entry.special}` : ''}
-                  {entry.totalDamage !== undefined && entry.succeeded
-                    ? ` · Dmg ${entry.totalDamage}`
-                    : ''}
-                  {entry.poolSpent && entry.poolSpent > 0
-                    ? entry.poolRefunded
-                      ? ` · Refunded ${entry.poolSpent} ${entry.stat ?? ''}`
-                      : ` · -${entry.poolSpent} ${entry.stat ?? ''}`
-                    : ''}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {entries.map((entry) => (
+          <RollLogEntryRow
+            key={entry.id}
+            entry={entry}
+            matchingTask={entry.taskId ? pendingTaskMap.get(entry.taskId) : undefined}
+            onSelectTask={onSelectTask}
+          />
+        ))}
       </div>
     );
 
@@ -470,7 +450,7 @@ export function RollLog({
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();
-            void submitNote(false);
+            submitNote(false);
           }
         }}
         rows={2}
@@ -480,7 +460,7 @@ export function RollLog({
       <div className="flex items-center justify-end gap-1.5">
         <button
           type="button"
-          onClick={() => void submitNote(true)}
+          onClick={() => submitNote(true)}
           disabled={!noteText.trim() || isSavingNote}
           className="px-2 py-1 rounded border border-purple-700/70 bg-purple-950/60 hover:bg-purple-900/70 disabled:opacity-40 disabled:cursor-not-allowed text-purple-200 text-[10px] font-bold transition-colors"
           title="Save as a private note (stored in Firebase, marked private)"
@@ -489,7 +469,7 @@ export function RollLog({
         </button>
         <button
           type="button"
-          onClick={() => void submitNote(false)}
+          onClick={() => submitNote(false)}
           disabled={!noteText.trim() || isSavingNote}
           className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[10px] font-bold transition-colors"
           title="Post publicly to the game log (Ctrl/Cmd+Enter)"
@@ -525,6 +505,7 @@ export function RollLog({
             </button>
             {entries.length > 0 && (
               <button
+                type="button"
                 onClick={onClear}
                 className="text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors"
               >
@@ -533,6 +514,7 @@ export function RollLog({
             )}
             {onCollapse && (
               <button
+                type="button"
                 onClick={onCollapse}
                 className="px-1.5 py-0.5 rounded border border-zinc-800 text-[10px] text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 transition-colors"
                 title="Collapse sidebar"
@@ -575,6 +557,7 @@ export function RollLog({
             </button>
             {entries.length > 0 && (
               <button
+                type="button"
                 onClick={onClear}
                 className="text-[10px] text-zinc-500 hover:text-zinc-300 transition-colors"
               >

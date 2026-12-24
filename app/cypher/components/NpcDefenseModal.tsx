@@ -120,6 +120,7 @@ export function NpcDefenseModal({
   const [extraModSteps, setExtraModSteps] = useState(0);
   const [extraModLabel, setExtraModLabel] = useState('');
 
+  const selectedPcSet = new Set(selectedPcIds);
   const modeMeta = DEFENSE_MODE_META[defenseMode];
   const diffMeta = getDifficultyMeta(difficulty);
 
@@ -274,7 +275,7 @@ export function NpcDefenseModal({
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {characters.map((pc) => {
-                  const active = selectedPcIds.includes(pc.id);
+                  const active = selectedPcSet.has(pc.id);
                   return (
                     <button
                       type="button"
@@ -527,7 +528,10 @@ export function NpcDefenseModal({
                     type="number"
                     min={1}
                     value={poolAmount}
-                    onChange={(e) => setPoolAmount(Math.max(1, parseInt(e.target.value || '1', 10)))}
+                    onChange={(e) => {
+                      const parsed = parseInt(e.target.value, 10);
+                      setPoolAmount(Math.max(1, Number.isNaN(parsed) ? 1 : parsed));
+                    }}
                     className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-100"
                   />
                 </div>

@@ -249,9 +249,10 @@ export function NpcSheetView({
                     type="number"
                     min={0}
                     value={target.currentHealth}
-                    onChange={(e) =>
-                      patch({ currentHealth: Math.max(0, parseInt(e.target.value || '0', 10)) })
-                    }
+                    onChange={(e) => {
+                      const parsed = parseInt(e.target.value, 10);
+                      patch({ currentHealth: Math.max(0, Number.isNaN(parsed) ? 0 : parsed) });
+                    }}
                     className={`w-16 text-center text-2xl font-extrabold bg-zinc-900 border rounded px-1 py-0.5 ${
                       defeated
                         ? 'border-red-700 text-red-400'
@@ -263,9 +264,10 @@ export function NpcSheetView({
                     type="number"
                     min={0}
                     value={target.maxHealth}
-                    onChange={(e) =>
-                      patch({ maxHealth: Math.max(0, parseInt(e.target.value || '0', 10)) })
-                    }
+                    onChange={(e) => {
+                      const parsed = parseInt(e.target.value, 10);
+                      patch({ maxHealth: Math.max(0, Number.isNaN(parsed) ? 0 : parsed) });
+                    }}
                     className="w-16 text-center text-lg font-bold bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-300"
                   />
                 </div>

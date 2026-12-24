@@ -1,0 +1,348 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  CoopAction,
+  CoopActionKind,
+  CypherCharacter,
+  DiceRollPreset,
+  GmTask,
+  StatName,
+} from '../../../types/cypher';
+import {
+  COOP_ACTION_LABELS,
+  GM_TASK_TYPE_META,
+  buildDiegeticDifficultyCue,
+  buildGmTaskPreset,
+  formatDefenseConsequence,
+  makeId,
+} from '../../../lib/cypherRules';
+
+interface StatDisplayMeta {
+  label: string;
+  color: string;
+  bar: string;
+  border: string;
+}
+
+interface PendingGmTasksPanelProps {
+  character: CypherCharacter;
+  pendingTasks: GmTask[];
+  focusedTask: GmTask | null;
+  allies: CypherCharacter[];
+  statConfig: Record<StatName, StatDisplayMeta>;
+  onSelectFocusedTask: (taskId: string) => void;
+  onOpenRoller: (preset: DiceRollPreset) => void;
+  onAddCoopAction?: (taskId: string, action: CoopAction) => void;
+  onCancelTask?: (taskId: string) => void;
+}
+
+export function PendingGmTasksPanel({
+  character,
+  pendingTasks,
+  focusedTask,
+  allies,
+  statConfig,
+  onSelectFocusedTask,
+  onOpenRoller,
+  onAddCoopAction,
+  onCancelTask,
+}: PendingGmTasksPanelProps) {
+  const [coopTaskId, setCoopTaskId] = useState<string | null>(null);
+  const [coopKind, setCoopKind] = useState<CoopActionKind>('help');
+  const [coopActorId, setCoopActorId] = useState<string>('');
+  const [coopTrained, setCoopTrained] = useState<boolean>(false);
+
+  if (pendingTasks.length === 0) return null;
+
+  const submitCoopAction = (task: GmTask) => {
+    if (!onAddCoopAction) return;
+    const actor = allies.find((a) => a.id === coopActorId) ?? allies[0];
+    const actorName = actor?.name ?? 'Ally';
+    const action: CoopAction = {
+      id: makeId('coop'),
+      kind: coopKind,
+      actorPcId: actor?.id ?? 'ally',
+      actorName,
+      assetGrant: coopKind === 'help' ? (coopTrained ? 2 : 1) : undefined,
+      helperTrained: coopKind === 'help' ? coopTrained : undefined,
+      timestamp: new Date().toISOString(),
+    };
+    onAddCoopAction(task.id, action);
+    setCoopTaskId(null);
+    setCoopTrained(false);
+  };
+
+  return (
+    <div className="rounded-lg border border-amber-500/70 bg-amber-950/25 shadow-[0_0_20px_rgba(245,158,11,0.12)] overflow-hidden">
+      <div className="px-3 py-1.5 bg-amber-900/40 border-b border-amber-600/40 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+          <span className="text-[11px] font-bold uppercase tracking-widest text-amber-200">
+            Action Required — {pendingTasks.length} Pending GM Task
+            {pendingTasks.length > 1 ? 's' : ''}
+          </span>
+        </div>
+        <span className="text-[10px] text-amber-300/80 hidden sm:inline">
+          Highlighted items below match the selected task
+        </span>
+      </div>
+      <div className="divide-y divide-amber-800/30">
+        {pendingTasks.map((task) => {
+          const isFocused = focusedTask?.id === task.id;
+          const isCoopOpen = coopTaskId === task.id;
+          const taskStatCfg = statConfig[task.stat];
+          const modTotal = task.gmModifiers.reduce((sum, m) => sum + m.steps, 0);
+          const isDefenseTask = task.taskType.startsWith('defense_');
+          const consequence = formatDefenseConsequence(task);
+          return (
+            <div
+              key={task.id}
+              onClick={() => onSelectFocusedTask(task.id)}
+              className={`p-3 space-y-2 transition-colors cursor-pointer ${
+                isFocused ? 'bg-amber-950/35' : 'hover:bg-amber-950/20'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border font-bold ${
+                        isDefenseTask
+                          ? 'bg-rose-500/20 border-rose-500/60 text-rose-200'
+                          : 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                      }`}
+                    >
+                      {task.isConventionalAttack
+                        ? 'Defense: Block or Dodge'
+                        : GM_TASK_TYPE_META[task.taskType].label}
+                    </span>
+                    {task.sourceNpcName && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/70 text-rose-200 font-semibold">
+                        from {task.sourceNpcName}
+                      </span>
+                    )}
+                    {!task.isConventionalAttack && (
+                      <span
+                        className={`text-[10px] uppercase px-1.5 py-0.5 rounded bg-zinc-900 border ${taskStatCfg.border} ${taskStatCfg.color} font-bold`}
+                      >
+                        {taskStatCfg.label}
+                      </span>
+                    )}
+                    {task.revealTarget ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/60 text-violet-200 font-bold">
+                        Diff {task.baseDifficulty} (TN {task.baseDifficulty * 3})
+                      </span>
+                    ) : (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
+                        {buildDiegeticDifficultyCue(task.baseDifficulty).split(' — ')[0]}
+                      </span>
+                    )}
+                    {task.isAreaAttack && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-orange-950/60 border border-orange-700/60 text-orange-300">
+                        Area{isDefenseTask ? ' (Dodge −1)' : ''}
+                      </span>
+                    )}
+                    {task.defenseAutoHit && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-950/80 border border-red-600/80 text-red-200 font-bold uppercase">
+                        Auto-Hit
+                      </span>
+                    )}
+                    {task.defenseUnawareNoEase && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300">
+                        Unaware (no ease)
+                      </span>
+                    )}
+                    {consequence && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-rose-800/60 text-rose-300">
+                        Fail: {consequence}
+                      </span>
+                    )}
+                    {task.isRetry && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-950/60 border border-red-700/60 text-red-300">
+                        Retry (1+ Effort)
+                      </span>
+                    )}
+                    {task.isLuckyShot && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/60 text-violet-300">
+                        Lucky Shot (1 XP)
+                      </span>
+                    )}
+                  </div>
+                  {task.title && (
+                    <div className="text-sm font-bold text-amber-100">{task.title}</div>
+                  )}
+                  {task.description &&
+                    task.description !== task.title &&
+                    task.description !== GM_TASK_TYPE_META[task.taskType].label && (
+                      <p className="text-xs text-zinc-200">{task.description}</p>
+                    )}
+                  {(task.gmModifiers.length > 0 || task.coopActions.length > 0) && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {task.gmModifiers.map((m) => (
+                        <span
+                          key={m.id}
+                          className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                            m.steps < 0
+                              ? 'bg-emerald-950/50 border-emerald-800 text-emerald-300'
+                              : 'bg-red-950/50 border-red-800 text-red-300'
+                          }`}
+                        >
+                          {m.label} ({m.steps > 0 ? `+${m.steps}` : m.steps})
+                        </span>
+                      ))}
+                      {modTotal !== 0 && task.revealTarget && (
+                        <span className="text-[10px] text-zinc-400 self-center">
+                          (adj. Diff {Math.max(0, Math.min(10, task.baseDifficulty + modTotal))})
+                        </span>
+                      )}
+                      {task.coopActions.map((ca) => (
+                        <span
+                          key={ca.id}
+                          className="text-[10px] px-1.5 py-0.5 rounded border bg-sky-950/50 border-sky-700/70 text-sky-200"
+                        >
+                          {COOP_ACTION_LABELS[ca.kind].label}: {ca.actorName}
+                          {ca.kind === 'help'
+                            ? ` (+${ca.helperTrained ? 2 : ca.assetGrant ?? 1} asset)`
+                            : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center gap-1.5 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {onAddCoopAction && !task.defenseAutoHit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isCoopOpen) {
+                          setCoopTaskId(null);
+                        } else {
+                          setCoopTaskId(task.id);
+                          setCoopActorId(allies[0]?.id ?? '');
+                        }
+                      }}
+                      className="px-2 py-1 rounded border border-sky-700/70 bg-sky-950/40 hover:bg-sky-900/60 text-sky-200 text-[10px] font-bold"
+                    >
+                      + Co-op
+                    </button>
+                  )}
+                  {task.isConventionalAttack && !task.defenseAutoHit ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenRoller(
+                            buildGmTaskPreset(task, character, { defenseKind: 'block' })
+                          )
+                        }
+                        className="px-2.5 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shadow"
+                      >
+                        Block
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenRoller(
+                            buildGmTaskPreset(task, character, { defenseKind: 'dodge' })
+                          )
+                        }
+                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow"
+                      >
+                        Dodge
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRoller(buildGmTaskPreset(task, character))}
+                      className={`px-3 py-1 rounded text-white text-xs font-bold shadow ${
+                        task.defenseAutoHit
+                          ? 'bg-red-700 hover:bg-red-600'
+                          : isDefenseTask
+                            ? 'bg-rose-600 hover:bg-rose-500'
+                            : 'bg-amber-600 hover:bg-amber-500'
+                      }`}
+                    >
+                      {task.defenseAutoHit ? 'Apply Hit' : 'Resolve Roll'}
+                    </button>
+                  )}
+                  {onCancelTask && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelTask(task.id)}
+                      className="px-1.5 py-1 rounded border border-zinc-700 text-zinc-400 hover:text-red-300 hover:border-red-800 text-[10px]"
+                      title="Cancel GM task"
+                    >
+                      &times;
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Inline Cooperative Action Form */}
+              {isCoopOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="p-2.5 rounded-lg bg-zinc-950/80 border border-sky-800/60 flex flex-wrap items-center gap-2 text-xs"
+                >
+                  <select
+                    value={coopActorId}
+                    onChange={(e) => setCoopActorId(e.target.value)}
+                    className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100"
+                  >
+                    {allies.length > 0 ? (
+                      allies.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="ally">Ally</option>
+                    )}
+                  </select>
+                  <select
+                    value={coopKind}
+                    onChange={(e) => setCoopKind(e.target.value as CoopActionKind)}
+                    className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100"
+                  >
+                    {(Object.keys(COOP_ACTION_LABELS) as CoopActionKind[]).map((k) => (
+                      <option key={k} value={k}>
+                        {COOP_ACTION_LABELS[k].label}
+                      </option>
+                    ))}
+                  </select>
+                  {coopKind === 'help' && (
+                    <label className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={coopTrained}
+                        onChange={(e) => setCoopTrained(e.target.checked)}
+                        className="accent-sky-500"
+                      />
+                      Trained (+2 assets)
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => submitCoopAction(task)}
+                    className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold"
+                  >
+                    Apply
+                  </button>
+                  <span className="text-[10px] text-zinc-500 w-full">
+                    {COOP_ACTION_LABELS[coopKind].summary}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
