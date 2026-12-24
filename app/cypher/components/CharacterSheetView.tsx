@@ -21,8 +21,10 @@ import {
   DEFENSE_LABELS,
   GM_TASK_TYPE_META,
   PROFICIENCY_LABELS,
+  RALLY_SPECS,
   RECOVERY_DURATION_LABELS,
   RECOVERY_LINKED_LABELS,
+  RECOVERY_WOUND_NOTES,
   SKILL_LEVEL_LABELS,
   TREATMENT_SPECS,
   applyWound,
@@ -182,6 +184,46 @@ export function CharacterSheetView({
     }
   };
 
+  const handleRallyWound = (severity: WoundSeverity) => {
+    const spec = RALLY_SPECS[severity];
+    const slot = character.wounds[severity];
+    if (slot.current <= 0) return;
+    if (character.stats.might.currentPool < spec.mightCost) {
+      flashNotice(
+        `Need ${spec.mightCost} Might to rally a ${severity} wound (Edge does not reduce this cost).`
+      );
+      return;
+    }
+    const nextWounds = removeWound(character.wounds, severity);
+    onUpdate({
+      ...character,
+      wounds: nextWounds,
+      stats: {
+        ...character.stats,
+        might: {
+          ...character.stats.might,
+          currentPool: character.stats.might.currentPool - spec.mightCost,
+        },
+      },
+    });
+    const sevLabel = severity.charAt(0).toUpperCase() + severity.slice(1);
+    flashNotice(
+      `Rallied ${sevLabel} wound (−${spec.mightCost} Might, Edge ignored).`
+    );
+    onLogRoll({
+      id: makeId('roll'),
+      timestamp: new Date().toISOString(),
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'rally',
+      label: `Rally ${sevLabel} Wound`,
+      stat: 'might',
+      poolSpent: spec.mightCost,
+      succeeded: true,
+      summary: `Removed 1 ${severity} wound for ${spec.mightCost} Might (Edge does not apply)`,
+    });
+  };
+
   const handleTreatRoll = (severity: WoundSeverity) => {
     const spec = TREATMENT_SPECS[severity];
     const matchingSkill = character.skills.find((s) =>
@@ -194,7 +236,10 @@ export function CharacterSheetView({
       baseDifficulty: spec.difficulty,
       skillSteps: matchingSkill ? getSkillSteps(matchingSkill.level) : 0,
       treatmentSeverity: severity,
-      situationalNotes: [spec.note],
+      situationalNotes: [
+        spec.note,
+        `Time — Realistic: ${spec.times.realistic} · Standard: ${spec.times.standard} · Heroic: ${spec.times.heroic}`,
+      ],
     });
   };
 
@@ -913,6 +958,10 @@ export function CharacterSheetView({
             {(['minor', 'moderate', 'major'] as WoundSeverity[]).map((sev) => {
               const slot = character.wounds[sev];
               const spec = TREATMENT_SPECS[sev];
+              const rally = RALLY_SPECS[sev];
+              const hasWound = slot.current > 0;
+              const canAffordRally = character.stats.might.currentPool >= rally.mightCost;
+              const rallyRestricted = rally.genreRestricted && character.genre !== 'superheroes';
               const pipActive =
                 sev === 'minor'
                   ? 'bg-amber-400 border-amber-300'
@@ -944,11 +993,24 @@ export function CharacterSheetView({
                       {slot.current}/{slot.max}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => handleRallyWound(sev)}
+                      disabled={!hasWound || !canAffordRally}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                        rallyRestricted
+                          ? 'bg-zinc-900 border border-amber-800/50 text-amber-300/80 hover:bg-amber-950/60'
+                          : 'bg-zinc-800 hover:bg-orange-700/60 text-orange-300'
+                      }`}
+                      title={`Rally: ${rally.note} (${rally.time})`}
+                    >
+                      Rally {rally.mightCost}M{rallyRestricted ? '*' : ''}
+                    </button>
                     <button
                       onClick={() => handleTreatRoll(sev)}
-                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] text-violet-300"
-                      title={`Roll Treatment (Diff ${spec.difficulty}, ${spec.time})`}
+                      disabled={!hasWound}
+                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] font-medium text-violet-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                      title={`Treat: Diff ${spec.difficulty} Intellect · Realistic: ${spec.times.realistic} / Standard: ${spec.times.standard} / Heroic: ${spec.times.heroic}`}
                     >
                       Treat D{spec.difficulty}
                     </button>
@@ -956,6 +1018,12 @@ export function CharacterSheetView({
                 </div>
               );
             })}
+
+            {character.wounds.major.current > 0 && character.genre !== 'superheroes' && (
+              <div className="text-[9px] text-amber-400/70">
+                * Rallying a Major wound (10 Might) is genre-restricted (e.g., Superheroes).
+              </div>
+            )}
 
             {character.wounds.minor.current > 0 && (
               <div className="pt-1 flex items-center justify-between text-[10px] text-zinc-400 border-t border-zinc-800/80">
@@ -988,11 +1056,13 @@ export function CharacterSheetView({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {character.recoveries.slots.map((slot) => {
                 const label = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
+                const woundNote = RECOVERY_WOUND_NOTES[slot.duration];
                 return (
                   <button
                     key={slot.id}
                     onClick={() => handleUseRecovery(slot)}
                     disabled={slot.used}
+                    title={woundNote}
                     className={`p-2 rounded-lg border text-center text-xs transition-all ${
                       slot.used
                         ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 line-through cursor-not-allowed'

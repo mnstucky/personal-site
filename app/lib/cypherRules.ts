@@ -403,21 +403,64 @@ export function applyPoolDamageOverflow(
   };
 }
 
+export const RALLY_SPECS: Record<
+  WoundSeverity,
+  { mightCost: number; time: string; genreRestricted: boolean; note: string }
+> = {
+  minor: {
+    mightCost: 2,
+    time: 'One action',
+    genreRestricted: false,
+    note: 'Spend 2 Might (Edge does not apply)',
+  },
+  moderate: {
+    mightCost: 5,
+    time: 'One action',
+    genreRestricted: false,
+    note: 'Spend 5 Might (Edge does not apply)',
+  },
+  major: {
+    mightCost: 10,
+    time: 'One action',
+    genreRestricted: true,
+    note: 'Spend 10 Might (Edge does not apply; genre-restricted, e.g., Superheroes)',
+  },
+};
+
 export const TREATMENT_SPECS: Record<
   WoundSeverity,
-  { difficulty: number; time: string; note: string }
+  {
+    difficulty: number;
+    time: string;
+    times: { realistic: string; standard: string; heroic: string };
+    note: string;
+  }
 > = {
-  minor: { difficulty: 0, time: '1 minute', note: 'Routine healing / first aid' },
+  minor: {
+    difficulty: 0,
+    time: '1 minute',
+    times: { realistic: '10 min', standard: '1 min', heroic: 'Last action' },
+    note: 'Routine Intellect task (healing skill relevant)',
+  },
   moderate: {
     difficulty: 3,
     time: '10 minutes',
-    note: 'Or trade removing 1 moderate to clear all minor wounds',
+    times: { realistic: '1 hour', standard: '10 min', heroic: '1 min' },
+    note: 'Intellect task (healing skill relevant); or trade removing 1 moderate to clear all minor wounds',
   },
   major: {
     difficulty: 6,
     time: '1 hour',
-    note: 'Cannot be removed via a standard rally/recovery',
+    times: { realistic: '1 week', standard: '1 hour', heroic: '10 min' },
+    note: 'Intellect task (healing skill relevant)',
   },
+};
+
+export const RECOVERY_WOUND_NOTES: Record<RecoveryDuration, string> = {
+  one_action: 'No wound removal (+2 if Last action)',
+  ten_minute: 'Removes all minor wounds',
+  one_hour: 'Removes 1 moderate or all minor',
+  ten_hour: 'Removes all minor & mod; D6 Might for 1 major',
 };
 
 // ============================================================================

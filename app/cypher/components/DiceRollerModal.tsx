@@ -443,24 +443,26 @@ export function DiceRollerModal({
 
             <div>
               <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
-                {hideTarget ? 'Difficulty (Target Hidden by GM)' : 'Base Difficulty (0–10)'}
+                {hideTarget
+                  ? 'Difficulty (Target Hidden by GM)'
+                  : gmTask
+                    ? 'Difficulty (Set by GM)'
+                    : 'Difficulty (Fixed)'}
               </p>
               {hideTarget ? (
                 <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-amber-700/40 text-xs text-amber-200">
                   {buildDiegeticDifficultyCue(baseDifficulty)}
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={10}
-                    value={baseDifficulty}
-                    onChange={(e) => setBaseDifficulty(parseInt(e.target.value, 10))}
-                    className="flex-1 accent-violet-500"
-                  />
-                  <span className="w-16 text-center px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-sm font-bold text-violet-300">
-                    {baseDifficulty} <span className="text-[10px] text-zinc-500">({baseDifficulty * 3})</span>
+                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80">
+                  <span className="text-xs text-zinc-400">
+                    {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
+                  </span>
+                  <span className="text-sm font-bold text-violet-300">
+                    Diff {baseDifficulty}{' '}
+                    <span className="text-[10px] text-zinc-500 font-normal">
+                      (TN {baseDifficulty * 3})
+                    </span>
                   </span>
                 </div>
               )}

@@ -517,6 +517,7 @@ export type RollKind =
   | 'attack'
   | 'defense'
   | 'treatment'
+  | 'rally'
   | 'recovery'
   | 'depletion'
   | 'custom';
