@@ -416,19 +416,28 @@ export function DiceRollerModal({
           {/* Stat & Attack Mode */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Stat</p>
+              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
+                {preset.kind === 'treatment' ? 'Stat (Locked to Intellect)' : 'Stat'}
+              </p>
               <div className="grid grid-cols-3 gap-1.5">
                 {(['might', 'speed', 'intellect'] as StatName[]).map((s) => {
                   const meta = STAT_META[s];
                   const active = stat === s;
+                  const statLocked = preset.kind === 'treatment' && !active;
                   return (
                     <button
                       key={s}
-                      onClick={() => setStat(s)}
+                      onClick={() => {
+                        if (preset.kind === 'treatment') return;
+                        setStat(s);
+                      }}
+                      disabled={statLocked}
                       className={`px-2 py-1.5 rounded-lg border text-xs font-bold transition-all ${
                         active
                           ? `${meta.bg} ${meta.ring} ${meta.color}`
-                          : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                          : statLocked
+                            ? 'bg-zinc-950/40 border-zinc-800/60 text-zinc-600 opacity-50 cursor-not-allowed'
+                            : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                       }`}
                     >
                       <div>{meta.label}</div>
