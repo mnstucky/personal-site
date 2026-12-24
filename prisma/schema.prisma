@@ -55,6 +55,9 @@ model Character {
   damageTrack       DamageTrack @default(HALE)
   armor             Int         @default(0)
 
+  schemaVersion String @default("og-crd-2026-v1")
+  sheetData     Json?
+
   skills    Skill[]
   abilities Ability[]
   cyphers   Cypher[]
