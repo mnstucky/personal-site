@@ -650,20 +650,8 @@ export default function CypherDashboard() {
                 )}
               </div>
             </div>
-          ) : isLoadingCharacters ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex flex-col items-center justify-center gap-2.5 h-48 rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-400"
-            >
-              <span
-                className="h-5 w-5 rounded-full border-2 border-zinc-700 border-t-violet-400 animate-spin"
-                aria-hidden="true"
-              />
-              <span>Loading characters...</span>
-            </div>
           ) : (
-            <div className="flex items-center justify-center h-48 rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-500">
+            <div className="flex items-center justify-center h-48 text-xs text-zinc-500">
               Select a character from the top bar or click New.
             </div>
           )}
