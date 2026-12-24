@@ -93,11 +93,15 @@ export function CharacterSheetView({
 }: CharacterSheetViewProps) {
   const [pendingRecovery, setPendingRecovery] = useState<{
     slotId: string;
+    duration: RecoveryDuration;
     label: string;
     rolledDie: number;
     total: number;
     remaining: number;
     expiredNames: string[];
+    woundSummary?: string;
+    needsOneHourChoice?: boolean;
+    majorTaskOffered?: boolean;
   } | null>(null);
 
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -281,8 +285,44 @@ export function CharacterSheetView({
       s.id === slot.id ? { ...s, used: true } : s
     );
 
+    let nextWounds = character.wounds;
+    let woundSummary: string | undefined;
+    let needsOneHourChoice = false;
+    let majorTaskOffered = false;
+
+    if (slot.duration === 'ten_minute' && character.wounds.minor.current > 0) {
+      const count = character.wounds.minor.current;
+      nextWounds = {
+        ...character.wounds,
+        minor: { ...character.wounds.minor, current: 0 },
+      };
+      woundSummary = `Removed all minor wounds (${count})`;
+    } else if (slot.duration === 'one_hour') {
+      if (character.wounds.minor.current > 0 || character.wounds.moderate.current > 0) {
+        needsOneHourChoice = true;
+      }
+    } else if (slot.duration === 'ten_hour') {
+      const minorCount = character.wounds.minor.current;
+      const modCount = character.wounds.moderate.current;
+      if (minorCount > 0 || modCount > 0) {
+        nextWounds = {
+          ...character.wounds,
+          minor: { ...character.wounds.minor, current: 0 },
+          moderate: { ...character.wounds.moderate, current: 0 },
+        };
+        const parts: string[] = [];
+        if (minorCount > 0) parts.push(`${minorCount} minor`);
+        if (modCount > 0) parts.push(`${modCount} moderate`);
+        woundSummary = `Removed all minor & moderate wounds (${parts.join(', ')})`;
+      }
+      if (character.wounds.major.current > 0) {
+        majorTaskOffered = true;
+      }
+    }
+
     onUpdate({
       ...character,
+      wounds: nextWounds,
       recoveries: { ...character.recoveries, slots: nextSlots },
       activeEffects: remainingEffects,
     });
@@ -290,11 +330,15 @@ export function CharacterSheetView({
     const slotLabel = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
     setPendingRecovery({
       slotId: slot.id,
+      duration: slot.duration,
       label: slotLabel,
       rolledDie: d6,
       total,
       remaining: total,
       expiredNames: expired.map((e) => e.name),
+      woundSummary,
+      needsOneHourChoice,
+      majorTaskOffered,
     });
 
     onLogRoll({
@@ -306,7 +350,44 @@ export function CharacterSheetView({
       label: `Recovery Roll (${slotLabel})`,
       dieLabel: '1d6',
       dieValue: d6,
-      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${character.recoveries.bonus ? ` + ${character.recoveries.bonus}` : ''})${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
+      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${character.recoveries.bonus ? ` + ${character.recoveries.bonus}` : ''})${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
+    });
+  };
+
+  const handleOneHourWoundChoice = (choice: 'moderate' | 'minor') => {
+    if (!pendingRecovery?.needsOneHourChoice) return;
+    let nextWounds = character.wounds;
+    let summary = '';
+    if (choice === 'moderate' && character.wounds.moderate.current > 0) {
+      nextWounds = removeWound(character.wounds, 'moderate');
+      summary = 'Removed 1 moderate wound';
+    } else if (choice === 'minor' && character.wounds.minor.current > 0) {
+      const count = character.wounds.minor.current;
+      nextWounds = {
+        ...character.wounds,
+        minor: { ...character.wounds.minor, current: 0 },
+      };
+      summary = `Removed all minor wounds (${count})`;
+    } else {
+      return;
+    }
+    onUpdate({ ...character, wounds: nextWounds });
+    flashNotice(`1-Hour Recovery: ${summary}.`);
+    setPendingRecovery({
+      ...pendingRecovery,
+      needsOneHourChoice: false,
+      woundSummary: summary,
+    });
+  };
+
+  const handleTenHourMajorTask = () => {
+    if (character.wounds.major.current <= 0) return;
+    onOpenRoller({
+      label: 'Ten-Hour Recovery: Remove Major Wound',
+      kind: 'recovery',
+      stat: 'might',
+      baseDifficulty: 6,
+      situationalNotes: ['On a success, remove one major wound.'],
     });
   };
 
@@ -1089,6 +1170,41 @@ export function CharacterSheetView({
                     Done
                   </button>
                 </div>
+                {pendingRecovery.woundSummary && (
+                  <div className="text-[10px] text-emerald-300 font-medium">
+                    Wounds: {pendingRecovery.woundSummary}
+                  </div>
+                )}
+                {pendingRecovery.needsOneHourChoice && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] text-zinc-300">Wound removal choice:</span>
+                    <button
+                      onClick={() => handleOneHourWoundChoice('moderate')}
+                      disabled={character.wounds.moderate.current <= 0}
+                      className="px-2 py-0.5 rounded bg-zinc-900 border border-orange-700/60 hover:bg-orange-950/60 text-orange-300 disabled:opacity-40 text-[10px] font-bold"
+                    >
+                      −1 Moderate ({character.wounds.moderate.current})
+                    </button>
+                    <button
+                      onClick={() => handleOneHourWoundChoice('minor')}
+                      disabled={character.wounds.minor.current <= 0}
+                      className="px-2 py-0.5 rounded bg-zinc-900 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 disabled:opacity-40 text-[10px] font-bold"
+                    >
+                      −All Minor ({character.wounds.minor.current})
+                    </button>
+                  </div>
+                )}
+                {pendingRecovery.majorTaskOffered && character.wounds.major.current > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] text-zinc-300">Major wound:</span>
+                    <button
+                      onClick={handleTenHourMajorTask}
+                      className="px-2 py-0.5 rounded bg-zinc-900 border border-red-700/60 hover:bg-red-950/60 text-red-300 text-[10px] font-bold"
+                    >
+                      Roll D6 Might (−1 Major)
+                    </button>
+                  </div>
+                )}
                 {pendingRecovery.expiredNames.length > 0 && (
                   <div className="text-[10px] text-amber-300">
                     Ended effects: {pendingRecovery.expiredNames.join(', ')}
