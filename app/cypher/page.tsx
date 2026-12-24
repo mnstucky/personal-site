@@ -324,6 +324,7 @@ export default function CypherDashboard() {
                     character={expandedChar!} 
                     onRemoveCypher={removeCypher} 
                     onRemoveArtifact={removeArtifact}
+                    onRemoveItem={removeItem}
                   />
                 )
               )}
@@ -338,11 +339,13 @@ export default function CypherDashboard() {
 function CharacterDetails({ 
   character, 
   onRemoveCypher, 
-  onRemoveArtifact 
+  onRemoveArtifact,
+  onRemoveItem
 }: { 
   character: Character, 
   onRemoveCypher: (charId: number, cypherId: number) => void,
-  onRemoveArtifact: (charId: number, artifactId: number) => void
+  onRemoveArtifact: (charId: number, artifactId: number) => void,
+  onRemoveItem: (charId: number, itemId: number) => void
 }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
