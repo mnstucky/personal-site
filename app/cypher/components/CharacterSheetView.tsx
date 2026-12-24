@@ -940,7 +940,7 @@ export function CharacterSheetView({
               </div>
             </div>
             <div className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center">
-              <p className="text-[9px] text-zinc-500 uppercase tracking-wider">Res. Pts</p>
+              <p className="text-[9px] text-zinc-500 uppercase tracking-wider">Resources</p>
               <div className="flex items-center justify-center gap-1.5 mt-0.5">
                 <button
                   onClick={() => adjustResourcePoints(-1)}

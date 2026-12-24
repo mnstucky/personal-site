@@ -273,7 +273,7 @@ export function CharacterSheetEditor({
                 className={inputCls}
               />
             </Field>
-            <Field label="Res. Pts">
+            <Field label="Resources">
               <input
                 type="number"
                 min={0}
