@@ -8,6 +8,7 @@ import {
   DiceRollPreset,
   GmTask,
   GmTaskSubmission,
+  NpcTarget,
 } from '../types/cypher';
 import {
   COOP_ACTION_LABELS,
@@ -18,16 +19,20 @@ import {
   createDefaultCypherCharacter,
   formatCharacterSentence,
   isCharacterDead,
+  isNpcDefeated,
   makeId,
 } from '../lib/cypherRules';
 import { CharacterSheetView } from './components/CharacterSheetView';
 import { CharacterSheetEditor } from './components/CharacterSheetEditor';
 import { DiceRollerModal } from './components/DiceRollerModal';
 import { GmTaskModal } from './components/GmTaskModal';
+import { NpcCreateModal } from './components/NpcCreateModal';
+import { NpcSheetView } from './components/NpcSheetView';
 import { RollLog } from './components/RollLog';
 
 const TASKS_STORAGE_KEY = 'cypher-gm-tasks-v1';
 const LOG_STORAGE_KEY = 'cypher-game-log-v1';
+const NPCS_STORAGE_KEY = 'cypher-npcs-v1';
 
 export default function CypherDashboard() {
   const [characters, setCharacters] = useState<CypherCharacter[]>([]);
@@ -41,6 +46,9 @@ export default function CypherDashboard() {
   const [rollerPreset, setRollerPreset] = useState<DiceRollPreset | null>(null);
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
   const [tasks, setTasks] = useState<GmTask[]>([]);
+  const [npcs, setNpcs] = useState<NpcTarget[]>([]);
+  const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
+  const [showNpcModal, setShowNpcModal] = useState(false);
   const [isLoadingCharacters, setIsLoadingCharacters] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +82,7 @@ export default function CypherDashboard() {
     fetchCharacters();
   }, [fetchCharacters]);
 
-  // Hydrate GM tasks & game log from localStorage
+  // Hydrate GM tasks, NPCs & game log from localStorage
   useEffect(() => {
     try {
       const savedTasks = localStorage.getItem(TASKS_STORAGE_KEY);
@@ -86,6 +94,11 @@ export default function CypherDashboard() {
       if (savedLog) {
         const parsed = JSON.parse(savedLog);
         if (Array.isArray(parsed)) setRollLog(parsed);
+      }
+      const savedNpcs = localStorage.getItem(NPCS_STORAGE_KEY);
+      if (savedNpcs) {
+        const parsed = JSON.parse(savedNpcs);
+        if (Array.isArray(parsed)) setNpcs(parsed);
       }
     } catch {
       // Ignore storage parse errors
@@ -107,6 +120,28 @@ export default function CypherDashboard() {
       // Ignore quota errors
     }
   }, [rollLog]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NPCS_STORAGE_KEY, JSON.stringify(npcs));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [npcs]);
+
+  const handleCreateNpc = useCallback((npc: NpcTarget) => {
+    setNpcs((prev) => [...prev, npc]);
+    setShowNpcModal(false);
+  }, []);
+
+  const handleUpdateNpc = useCallback((updated: NpcTarget) => {
+    setNpcs((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+  }, []);
+
+  const handleDeleteNpc = useCallback((id: string) => {
+    setNpcs((prev) => prev.filter((n) => n.id !== id));
+    setExpandedNpcId((prev) => (prev === id ? null : prev));
+  }, []);
 
   const handleLogRoll = useCallback((entry: DiceRollLogEntry) => {
     setRollLog((prev) => [entry, ...prev].slice(0, 60));
@@ -250,6 +285,7 @@ export default function CypherDashboard() {
 
   const handleCreateNew = () => {
     setExpandedId(null);
+    setExpandedNpcId(null);
     setEditingId(null);
     setIsCreating(true);
   };
@@ -405,12 +441,13 @@ export default function CypherDashboard() {
   const activeCharacters = characters.filter((c) => activeIds.has(c.id));
   const hiddenCharacters = characters.filter((c) => !activeIds.has(c.id));
   const expandedChar = characters.find((c) => c.id === expandedId) ?? null;
+  const expandedNpc = npcs.find((n) => n.id === expandedNpcId) ?? null;
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100 font-[family-name:var(--font-geist-mono)]">
       {/* Condensed Top Bar: Character Quick Switcher + Actions */}
       <header className="sticky top-0 z-30 h-11 bg-zinc-950/95 backdrop-blur border-b border-zinc-800 px-2 flex items-center gap-2">
-        {/* Character Name Quick Switcher */}
+        {/* Character & NPC Quick Switcher */}
         <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto scrollbar-hide">
           {isLoadingCharacters && activeCharacters.length === 0 ? (
             <span className="flex items-center gap-1.5 text-[11px] text-zinc-400 px-1 whitespace-nowrap">
@@ -420,7 +457,7 @@ export default function CypherDashboard() {
               />
               Loading characters...
             </span>
-          ) : activeCharacters.length === 0 ? (
+          ) : activeCharacters.length === 0 && npcs.length === 0 ? (
             <span className="text-[11px] text-zinc-600 px-1 whitespace-nowrap">
               No active characters
             </span>
@@ -434,6 +471,7 @@ export default function CypherDashboard() {
                   key={char.id}
                   onClick={() => {
                     setIsCreating(false);
+                    setExpandedNpcId(null);
                     setExpandedId(char.id === expandedId ? null : char.id);
                   }}
                   className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-colors text-xs ${
@@ -472,6 +510,54 @@ export default function CypherDashboard() {
               );
             })
           )}
+
+          {/* NPC / Object Target Pills */}
+          {npcs.length > 0 && (
+            <>
+              <div className="h-5 w-px bg-zinc-800 mx-1 shrink-0" aria-hidden="true" />
+              {npcs.map((npc) => {
+                const defeated = isNpcDefeated(npc);
+                const isSelected = expandedNpcId === npc.id;
+                const isObject = npc.kind === 'object';
+                return (
+                  <div
+                    key={npc.id}
+                    onClick={() => {
+                      setIsCreating(false);
+                      setExpandedId(null);
+                      setEditingId(null);
+                      setExpandedNpcId(npc.id === expandedNpcId ? null : npc.id);
+                    }}
+                    className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-colors text-xs ${
+                      isSelected
+                        ? isObject
+                          ? 'bg-amber-950/60 border-amber-400 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
+                          : 'bg-rose-950/60 border-rose-400 text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.2)]'
+                        : defeated
+                          ? 'bg-zinc-950/60 border-zinc-800 text-zinc-500 line-through'
+                          : isObject
+                            ? 'bg-amber-950/20 border-amber-900/60 text-amber-200 hover:border-amber-700'
+                            : 'bg-rose-950/20 border-rose-900/60 text-rose-200 hover:border-rose-700'
+                    }`}
+                  >
+                    <span className="font-medium truncate max-w-[120px]">{npc.name}</span>
+                    <span className="text-[10px] opacity-75">L{npc.level}</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteNpc(npc.id);
+                      }}
+                      className="text-zinc-600 hover:text-red-400 transition-colors leading-none"
+                      title={`Remove ${npc.name}`}
+                      aria-label={`Remove ${npc.name}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </>
+          )}
         </div>
 
         {/* Action Buttons */}
@@ -491,6 +577,13 @@ export default function CypherDashboard() {
             className="px-2.5 py-1 rounded-md border border-zinc-800 text-[11px] text-zinc-300 hover:text-zinc-100 hover:border-zinc-700 transition-colors whitespace-nowrap"
           >
             New
+          </button>
+          <button
+            onClick={() => setShowNpcModal(true)}
+            className="px-2.5 py-1 rounded-md bg-rose-700/80 hover:bg-rose-600 text-white text-[11px] font-bold transition-colors whitespace-nowrap"
+            title="GM: Add a basic NPC or Object target"
+          >
+            + NPC
           </button>
           <button
             onClick={() => setShowGmModal(true)}
@@ -670,9 +763,16 @@ export default function CypherDashboard() {
                 )}
               </div>
             </div>
+          ) : expandedNpc ? (
+            <NpcSheetView
+              target={expandedNpc}
+              onUpdate={handleUpdateNpc}
+              onDelete={handleDeleteNpc}
+              onClose={() => setExpandedNpcId(null)}
+            />
           ) : (
             <div className="flex items-center justify-center h-48 text-xs text-zinc-500">
-              Select a character from the top bar or click New.
+              Select a character or target from the top bar, or click New / + NPC.
             </div>
           )}
 
@@ -723,6 +823,8 @@ export default function CypherDashboard() {
         <DiceRollerModal
           character={expandedChar}
           preset={rollerPreset}
+          targets={npcs}
+          onUpdateTarget={handleUpdateNpc}
           onClose={() => setRollerPreset(null)}
           onLogRoll={handleLogRoll}
           onUpdateCharacter={persistCharacter}
@@ -738,6 +840,14 @@ export default function CypherDashboard() {
           onClose={() => setShowGmModal(false)}
           onAssignTasks={handleAssignTasks}
           onTriggerIntrusion={handleTriggerIntrusion}
+        />
+      )}
+
+      {/* Quick-Create NPC / Object Modal */}
+      {showNpcModal && (
+        <NpcCreateModal
+          onClose={() => setShowNpcModal(false)}
+          onCreate={handleCreateNpc}
         />
       )}
     </div>

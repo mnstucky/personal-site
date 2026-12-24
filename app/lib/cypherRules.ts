@@ -16,6 +16,8 @@ import {
   GmTask,
   GmTaskType,
   LegacyCharacterRow,
+  NpcTarget,
+  NpcTargetKind,
   ProficiencyCategory,
   RecoveryDuration,
   RecoveryLinkedDuration,
@@ -27,6 +29,7 @@ import {
   TaskRollResult,
   Tier,
   WeaponItem,
+  WeaponTrait,
   WeaponWeight,
   WoundSeverity,
   WoundTrack,
@@ -494,6 +497,65 @@ export function getArmorModifiers(char: CypherCharacter): {
   };
 }
 
+export const WEAPON_BASE_DAMAGE: Record<WeaponWeight, number> = {
+  light: 2,
+  medium: 4,
+  heavy: 6,
+  unarmed: 2,
+};
+
+export function getWeaponBaseDamage(weight: WeaponWeight): number {
+  return WEAPON_BASE_DAMAGE[weight] ?? 2;
+}
+
+export function getWeaponActionReminder(
+  weight: WeaponWeight
+): 'First Action' | 'Last Action' | null {
+  if (weight === 'light' || weight === 'unarmed') return 'First Action';
+  if (weight === 'heavy') return 'Last Action';
+  return null;
+}
+
+export function getWeaponAttackMode(weapon: WeaponItem): 'melee' | 'ranged' {
+  const traits = weapon.traits.map((t) => t.toLowerCase());
+  if (traits.includes('ranged') || traits.includes('thrown') || traits.includes('gun')) {
+    return 'ranged';
+  }
+  return 'melee';
+}
+
+export function setWeaponAttackMode(
+  traits: WeaponTrait[],
+  mode: 'melee' | 'ranged'
+): WeaponTrait[] {
+  const filtered = traits.filter((t) => {
+    const lower = t.toLowerCase();
+    return lower !== 'melee' && lower !== 'ranged';
+  });
+  return [mode, ...filtered];
+}
+
+export function createUnarmedWeapon(): WeaponItem {
+  return {
+    id: 'wpn_unarmed',
+    name: 'Unarmed',
+    weight: 'unarmed',
+    traits: ['melee', 'bashing'],
+    baseDamage: WEAPON_BASE_DAMAGE.unarmed,
+    range: 'Immediate',
+    notes: 'Always available',
+    equipped: true,
+    quantity: 1,
+  };
+}
+
+export function ensureUnarmedWeapon(weapons: WeaponItem[]): WeaponItem[] {
+  const hasUnarmed = weapons.some(
+    (w) => w.id === 'wpn_unarmed' || w.weight === 'unarmed'
+  );
+  return hasUnarmed ? weapons : [createUnarmedWeapon(), ...weapons];
+}
+
 export function isProficientWithWeapon(char: CypherCharacter, weight: WeaponWeight): boolean {
   if (weight === 'unarmed') {
     return true;
@@ -516,7 +578,7 @@ export function getWeaponAttackModifiers(
   const notes: string[] = [];
   let steps = 0;
 
-  if (weapon.weight === 'light') {
+  if (weapon.weight === 'light' || weapon.weight === 'unarmed') {
     steps += 1;
     notes.push('Light weapon (+1 eased)');
   }
@@ -564,10 +626,9 @@ export function getWeaponAttackModifiers(
   }
 
   const isRangedOrLight =
-    weaponTraits.includes('ranged') ||
-    weaponTraits.includes('thrown') ||
-    weaponTraits.includes('gun') ||
-    weapon.weight === 'light';
+    getWeaponAttackMode(weapon) === 'ranged' ||
+    weapon.weight === 'light' ||
+    weapon.weight === 'unarmed';
 
   return {
     steps,
@@ -575,7 +636,7 @@ export function getWeaponAttackModifiers(
     skillSteps,
     stat: isRangedOrLight ? 'speed' : 'might',
     proficient,
-    totalBaseDamage: weapon.baseDamage + bonusDmg,
+    totalBaseDamage: getWeaponBaseDamage(weapon.weight) + bonusDmg,
   };
 }
 
@@ -1425,4 +1486,87 @@ export function buildDiegeticDifficultyCue(level: number): string {
 export function ensureGmModifier(label: string, steps: number): GmModifier {
   return { id: makeId('mod'), label, steps };
 }
+
+// ============================================================================
+// Basic NPC / Creature & Object Target Helpers (OG-CRD)
+// ============================================================================
+
+export function createNpcTarget(params: {
+  name: string;
+  level: number;
+  kind?: NpcTargetKind;
+  revealTarget?: boolean;
+}): NpcTarget {
+  const kind: NpcTargetKind = params.kind ?? 'npc';
+  const level = Math.max(0, Math.min(10, Math.round(params.level)));
+  const maxHealth = kind === 'npc' ? level * 3 : 0;
+  const armor = kind === 'object' ? level : 0;
+  const now = new Date().toISOString();
+  return {
+    id: makeId(kind === 'object' ? 'obj' : 'npc'),
+    name: params.name.trim() || (kind === 'object' ? 'Unnamed Object' : 'Unnamed NPC'),
+    kind,
+    level,
+    maxHealth,
+    currentHealth: maxHealth,
+    armor,
+    revealTarget: !!params.revealTarget,
+    guarding: false,
+    notes: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function isNpcDefeated(target: NpcTarget): boolean {
+  if (target.kind === 'object') {
+    return target.level <= 0;
+  }
+  return target.maxHealth > 0 && target.currentHealth <= 0;
+}
+
+export function getNpcWoundConversionLabel(level: number): 'Minor' | 'Moderate' | 'Major' {
+  if (level >= 8) return 'Major';
+  if (level >= 4) return 'Moderate';
+  return 'Minor';
+}
+
+export function applyDamageToTarget(
+  target: NpcTarget,
+  rawDamage: number,
+  ignoreArmor = false
+): {
+  updated: NpcTarget;
+  effectiveDamage: number;
+  defeated: boolean;
+} {
+  const dmg = Math.max(0, Math.floor(rawDamage));
+  const armorApplied = ignoreArmor ? 0 : Math.max(0, target.armor);
+  const effectiveDamage = Math.max(0, dmg - armorApplied);
+  const now = new Date().toISOString();
+
+  if (target.kind === 'object') {
+    if (effectiveDamage <= 0) {
+      return { updated: target, effectiveDamage: 0, defeated: target.level <= 0 };
+    }
+    const nextLevel = Math.max(0, target.level - 1);
+    const nextArmor = target.armor === target.level ? nextLevel : Math.min(target.armor, nextLevel);
+    const updated: NpcTarget = {
+      ...target,
+      level: nextLevel,
+      armor: nextArmor,
+      updatedAt: now,
+    };
+    return { updated, effectiveDamage, defeated: nextLevel <= 0 };
+  }
+
+  const nextHealth = Math.max(0, target.currentHealth - effectiveDamage);
+  const updated: NpcTarget = {
+    ...target,
+    currentHealth: nextHealth,
+    updatedAt: now,
+  };
+  return { updated, effectiveDamage, defeated: nextHealth <= 0 };
+}
+
 

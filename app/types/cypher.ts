@@ -631,6 +631,24 @@ export interface DiceRollPreset {
   /** If fulfilling a GM-assigned task, links the roller to that task. */
   gmTask?: GmTask;
   sourceLabel?: string;
+  targetId?: string;
+}
+
+export type NpcTargetKind = 'npc' | 'object';
+
+export interface NpcTarget {
+  id: string;
+  name: string;
+  kind: NpcTargetKind;
+  level: number;
+  maxHealth: number;
+  currentHealth: number;
+  armor: number;
+  revealTarget?: boolean;
+  guarding?: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type GameLogEntryType =
@@ -673,5 +691,7 @@ export interface DiceRollLogEntry {
   intrusionXpAwarded?: number;
   intrusionTargetName?: string;
   intrusionAllyName?: string;
+  targetId?: string;
+  targetName?: string;
   summary: string;
 }

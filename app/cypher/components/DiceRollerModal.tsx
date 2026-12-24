@@ -6,15 +6,18 @@ import {
   DiceRollLogEntry,
   DiceRollPreset,
   GmTaskSubmission,
+  NpcTarget,
   StatName,
   calculateTaskRoll,
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
+  applyDamageToTarget,
   buildDiegeticDifficultyCue,
   evaluateD20Outcome,
   getArmorModifiers,
   getEffortCost,
+  isNpcDefeated,
   makeId,
   removeWound,
   rollD20,
@@ -23,6 +26,8 @@ import {
 interface DiceRollerModalProps {
   character: CypherCharacter;
   preset: DiceRollPreset | null;
+  targets?: NpcTarget[];
+  onUpdateTarget?: (updated: NpcTarget) => void;
   onClose: () => void;
   onLogRoll: (entry: DiceRollLogEntry) => void;
   onUpdateCharacter: (updated: CypherCharacter) => void;
@@ -53,13 +58,14 @@ const STAT_META: Record<StatName, { label: string; color: string; ring: string; 
 export function DiceRollerModal({
   character,
   preset,
+  targets = [],
+  onUpdateTarget,
   onClose,
   onLogRoll,
   onUpdateCharacter,
   onResolveTask,
 }: DiceRollerModalProps) {
   const gmTask = preset?.gmTask;
-  const hideTarget = !!gmTask && !gmTask.revealTarget;
   const isAreaAttack = !!gmTask?.isAreaAttack;
   const isRetry = !!gmTask?.isRetry;
   const isLuckyShot = !!gmTask?.isLuckyShot;
@@ -68,6 +74,10 @@ export function DiceRollerModal({
   const [stat, setStat] = useState<StatName>(preset?.stat ?? 'speed');
   const [label, setLabel] = useState<string>(preset?.label ?? 'Custom Task Roll');
   const [baseDifficulty, setBaseDifficulty] = useState<number>(preset?.baseDifficulty ?? 3);
+  const [selectedTargetId, setSelectedTargetId] = useState<string>(preset?.targetId ?? 'custom');
+  const [targetChosen, setTargetChosen] = useState<boolean>(!!preset?.targetId);
+  const [ignoreTargetArmor, setIgnoreTargetArmor] = useState<boolean>(false);
+  const [damageApplied, setDamageApplied] = useState<boolean>(false);
   const [skillSteps, setSkillSteps] = useState<number>(preset?.skillSteps ?? 0);
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
@@ -80,6 +90,19 @@ export function DiceRollerModal({
   const [weaponBaseDamage, setWeaponBaseDamage] = useState<number>(preset?.weaponBaseDamage ?? 0);
   const [autoSpendPool, setAutoSpendPool] = useState<boolean>(true);
   const [applyActiveEffects, setApplyActiveEffects] = useState<boolean>(true);
+
+  const selectedTarget =
+    !gmTask && isAttack && targetChosen && selectedTargetId !== 'custom'
+      ? targets.find((t) => t.id === selectedTargetId) ?? null
+      : null;
+
+  const hideTarget =
+    (!!gmTask && !gmTask.revealTarget) ||
+    (!!selectedTarget && !selectedTarget.revealTarget);
+
+  const showTargetSelector = !gmTask && isAttack;
+  const needsTargetStep = showTargetSelector && !targetChosen;
+  const showDifficultySlider = !gmTask && targetChosen && (!isAttack || selectedTargetId === 'custom' || !selectedTarget) && (preset?.kind === 'custom' || isAttack);
 
   const [lastRoll, setLastRoll] = useState<{
     d20: number;
@@ -106,6 +129,10 @@ export function DiceRollerModal({
     setStat(preset.stat);
     setLabel(preset.label);
     setBaseDifficulty(preset.baseDifficulty ?? 3);
+    setSelectedTargetId(preset.targetId ?? 'custom');
+    setTargetChosen(!!preset.targetId);
+    setIgnoreTargetArmor(false);
+    setDamageApplied(false);
     setSkillSteps(preset.skillSteps ?? 0);
     setAssetSteps(preset.assetSteps ?? 0);
     setEffortLevels(preset.effortLevels ?? 0);
@@ -176,7 +203,7 @@ export function DiceRollerModal({
   const retryNeedsEffort = isRetry && totalEffort < 1;
   const luckyShotNeedsXp = isLuckyShot && !lastRoll && character.advancement.xpCurrent < 1;
   const overPool = calc.poolCostAfterEdge > statBlock.currentPool;
-  const rollDisabled = retryNeedsEffort || luckyShotNeedsXp;
+  const rollDisabled = retryNeedsEffort || luckyShotNeedsXp || needsTargetStep;
 
   const executeRoll = (isXpReroll = false) => {
     if (!isXpReroll && rollDisabled) return;
@@ -274,6 +301,7 @@ export function DiceRollerModal({
       ? d20 + 3 * Math.max(0, calc.netSteps)
       : undefined;
 
+    setDamageApplied(false);
     const resolvedAt = new Date().toISOString();
 
     setLastRoll({
@@ -344,7 +372,11 @@ export function DiceRollerModal({
       baseDifficulty,
       finalDifficulty: calc.finalDifficulty,
       targetNumber: calc.targetNumber,
-      revealTarget: gmTask ? gmTask.revealTarget : true,
+      revealTarget: gmTask
+        ? gmTask.revealTarget
+        : selectedTarget
+          ? !!selectedTarget.revealTarget
+          : true,
       netSteps: calc.netSteps,
       succeeded: outcome.succeeded,
       special: outcome.specialLabel,
@@ -355,7 +387,9 @@ export function DiceRollerModal({
       poolSpent: isXpReroll ? 0 : poolSpent,
       poolRefunded: didRefund,
       xpReroll: isXpReroll,
-      summary: outcomeText,
+      targetId: selectedTarget?.id,
+      targetName: selectedTarget?.name,
+      summary: selectedTarget ? `${outcomeText} vs ${selectedTarget.name}` : outcomeText,
     });
   };
 
@@ -465,33 +499,138 @@ export function DiceRollerModal({
             </div>
 
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
-                {hideTarget
-                  ? 'Difficulty (Target Hidden by GM)'
-                  : gmTask
-                    ? 'Difficulty (Set by GM)'
-                    : 'Difficulty (Fixed)'}
-              </p>
-              {hideTarget ? (
-                <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-amber-700/40 text-xs text-amber-200">
-                  {buildDiegeticDifficultyCue(baseDifficulty)}
+              {needsTargetStep ? (
+                <div>
+                  <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
+                    Select Target
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {targets.map((t) => {
+                      const defeated = isNpcDefeated(t);
+                      const parts: string[] = [];
+                      if (t.kind === 'object') parts.push('Obj');
+                      if (t.revealTarget) parts.push(`Lvl ${t.level}`);
+                      if (defeated) parts.push(t.kind === 'object' ? 'Cleared' : 'Defeated');
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTargetId(t.id);
+                            setBaseDifficulty(t.level);
+                            setDamageApplied(false);
+                            setTargetChosen(true);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                            defeated
+                              ? 'bg-zinc-950/60 border-zinc-800 text-zinc-500 line-through hover:border-zinc-700'
+                              : t.kind === 'object'
+                                ? 'bg-amber-950/30 border-amber-800/60 text-amber-200 hover:border-amber-500'
+                                : 'bg-rose-950/30 border-rose-800/60 text-rose-200 hover:border-rose-500'
+                          }`}
+                        >
+                          {t.name}
+                          {parts.length > 0 && (
+                            <span className="ml-1 text-[10px] opacity-75">
+                              ({parts.join(' · ')})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTargetId('custom');
+                        setDamageApplied(false);
+                        setTargetChosen(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-700 bg-zinc-950/80 text-zinc-200 hover:border-violet-500 hover:text-violet-200 text-xs font-medium transition-colors"
+                    >
+                      Custom
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80">
-                  <span className="text-sm font-bold text-violet-300">
-                    {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-normal">
-                    (Diff {baseDifficulty})
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <p className="text-[10px] uppercase tracking-widest text-zinc-500">
+                      {hideTarget
+                        ? selectedTarget
+                          ? `Target: ${selectedTarget.name} (Hidden)`
+                          : 'Difficulty (Target Hidden by GM)'
+                        : gmTask
+                          ? 'Difficulty (Set by GM)'
+                          : selectedTarget
+                            ? `Target: ${selectedTarget.name}`
+                            : showDifficultySlider
+                              ? 'Difficulty (Custom)'
+                              : 'Difficulty (Fixed)'}
+                    </p>
+                    {showTargetSelector && (
+                      <button
+                        type="button"
+                        onClick={() => setTargetChosen(false)}
+                        className="text-[10px] text-violet-400 hover:text-violet-300 underline underline-offset-2"
+                      >
+                        Change target
+                      </button>
+                    )}
+                  </div>
+                  {hideTarget ? (
+                    <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-amber-700/40 text-xs text-amber-200">
+                      {buildDiegeticDifficultyCue(baseDifficulty)}
+                    </div>
+                  ) : showDifficultySlider ? (
+                    <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-violet-300">
+                          {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
+                        </span>
+                        <span className="text-[10px] text-zinc-500 font-normal">
+                          (Diff {baseDifficulty})
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={10}
+                        value={baseDifficulty}
+                        onChange={(e) => setBaseDifficulty(parseInt(e.target.value, 10))}
+                        className="w-full accent-violet-500 cursor-pointer"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700/80">
+                      <span className="text-sm font-bold text-violet-300">
+                        {baseDifficulty === 0 ? 'Routine' : `Target Number ${baseDifficulty * 3}`}
+                      </span>
+                      <span className="text-[10px] text-zinc-500 font-normal">
+                        (Diff {baseDifficulty})
+                      </span>
+                    </div>
+                  )}
+                  {selectedTarget?.guarding && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
+                        Guarding (hindered Speed task)
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
               <div className="mt-1.5 flex items-center gap-3 text-xs">
                 <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
                   <input
                     type="checkbox"
                     checked={isAttack}
-                    onChange={(e) => setIsAttack(e.target.checked)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setIsAttack(next);
+                      if (next && !gmTask) {
+                        setTargetChosen(false);
+                      }
+                    }}
                     className="accent-violet-500"
                   />
                   Attack roll
@@ -747,7 +886,11 @@ export function DiceRollerModal({
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                 Final Target Number
               </div>
-              {hideTarget ? (
+              {needsTargetStep ? (
+                <div className="text-sm font-bold text-zinc-500 py-1">
+                  Select target
+                </div>
+              ) : hideTarget ? (
                 <div className="text-sm font-bold text-amber-300 py-1">
                   Hidden by GM
                 </div>
@@ -827,7 +970,11 @@ export function DiceRollerModal({
                 disabled={rollDisabled}
                 className="px-5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold shadow-lg shadow-violet-900/30 transition-all active:scale-95"
               >
-                {calc.autoSuccess && !hideTarget ? 'Resolve (Auto-Success)' : 'Roll d20'}
+                {needsTargetStep
+                  ? 'Select Target'
+                  : calc.autoSuccess && !hideTarget
+                    ? 'Resolve (Auto-Success)'
+                    : 'Roll d20'}
               </button>
             </div>
           </div>
@@ -907,9 +1054,51 @@ export function DiceRollerModal({
                       </div>
                     )}
                     {isAttack && lastRoll.totalDamage !== undefined && lastRoll.succeeded && (
-                      <div className="text-xs text-emerald-300 mt-1">
-                        Total Attack Damage: <strong>{lastRoll.totalDamage}</strong>
-                        {lastRoll.bonusDamage > 0 && ` (includes +${lastRoll.bonusDamage} nat bonus)`}
+                      <div className="text-xs text-emerald-300 mt-1 space-y-1.5">
+                        <div>
+                          Total Attack Damage: <strong>{lastRoll.totalDamage}</strong>
+                          {lastRoll.bonusDamage > 0 && ` (includes +${lastRoll.bonusDamage} nat bonus)`}
+                        </div>
+                        {selectedTarget && onUpdateTarget && (
+                          <div className="p-2 rounded bg-zinc-900/80 border border-zinc-700/80 space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 text-zinc-300">
+                              <span>
+                                vs <strong>{selectedTarget.name}</strong>
+                              </span>
+                              <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={ignoreTargetArmor}
+                                  onChange={(e) => setIgnoreTargetArmor(e.target.checked)}
+                                  disabled={damageApplied}
+                                  className="accent-violet-500"
+                                />
+                                Ignore Armor
+                              </label>
+                            </div>
+                            {damageApplied ? (
+                              <div className="text-emerald-300 font-semibold">
+                                Applied to {selectedTarget.name}.
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = applyDamageToTarget(
+                                    selectedTarget,
+                                    lastRoll.totalDamage ?? 0,
+                                    ignoreTargetArmor
+                                  );
+                                  onUpdateTarget(res.updated);
+                                  setDamageApplied(true);
+                                }}
+                                className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors"
+                              >
+                                Apply {lastRoll.totalDamage} dmg to {selectedTarget.name}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                     {lastRoll.poolSpent > 0 && (
