@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { CHARACTERS_COLLECTION, getDb } from '@/app/lib/firestore';
+import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   normalizeAbilities,
   normalizeArtifacts,
@@ -30,7 +30,10 @@ export async function GET(
     return NextResponse.json(toCharacter(doc.id, doc.data()!));
   } catch (error) {
     console.error('Error fetching character:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: describeFirestoreError(error, 'fetch character') },
+      { status: 500 }
+    );
   }
 }
 
@@ -57,7 +60,10 @@ export async function DELETE(
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     console.error('Error deleting character:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: describeFirestoreError(error, 'delete character') },
+      { status: 500 }
+    );
   }
 }
 
@@ -152,6 +158,9 @@ export async function PUT(
     return NextResponse.json(toCharacter(updated.id, updated.data()!));
   } catch (error) {
     console.error('Error updating character:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: describeFirestoreError(error, 'update character') },
+      { status: 500 }
+    );
   }
 }

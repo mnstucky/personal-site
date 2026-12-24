@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { CHARACTERS_COLLECTION, getDb } from '@/app/lib/firestore';
+import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   normalizeAbilities,
   normalizeArtifacts,
@@ -19,7 +19,10 @@ export async function GET() {
     return NextResponse.json(characters);
   } catch (error) {
     console.error('Error fetching characters:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: describeFirestoreError(error, 'fetch characters') },
+      { status: 500 }
+    );
   }
 }
 
@@ -101,6 +104,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ id: ref.id, ...docData }, { status: 201 });
   } catch (error) {
     console.error('Error creating character:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: describeFirestoreError(error, 'create character') },
+      { status: 500 }
+    );
   }
 }

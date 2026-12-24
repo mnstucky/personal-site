@@ -87,7 +87,8 @@ export default function CypherDashboard() {
     try {
       const res = await fetch(`/api/characters/${id}`, { method: 'DELETE' });
       if (!res.ok) {
-        setError(`Failed to delete character (${res.status})`);
+        const data = await res.json().catch(() => null);
+        setError(typeof data?.error === 'string' ? data.error : `Failed to delete character (${res.status})`);
         return;
       }
       setError(null);
