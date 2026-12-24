@@ -5,10 +5,13 @@ import {
   CypherCharacter,
   DiceRollLogEntry,
   DiceRollPreset,
+  GmTaskSubmission,
   StatName,
   calculateTaskRoll,
 } from '../../types/cypher';
 import {
+  GM_TASK_TYPE_META,
+  buildDiegeticDifficultyCue,
   evaluateD20Outcome,
   getArmorModifiers,
   getEffortCost,
@@ -22,6 +25,7 @@ interface DiceRollerModalProps {
   onClose: () => void;
   onLogRoll: (entry: DiceRollLogEntry) => void;
   onUpdateCharacter: (updated: CypherCharacter) => void;
+  onResolveTask?: (taskId: string, submission: GmTaskSubmission) => void;
 }
 
 const STAT_META: Record<StatName, { label: string; color: string; ring: string; bg: string }> = {
@@ -51,7 +55,15 @@ export function DiceRollerModal({
   onClose,
   onLogRoll,
   onUpdateCharacter,
+  onResolveTask,
 }: DiceRollerModalProps) {
+  const gmTask = preset?.gmTask;
+  const hideTarget = !!gmTask && !gmTask.revealTarget;
+  const isAreaAttack = !!gmTask?.isAreaAttack;
+  const isRetry = !!gmTask?.isRetry;
+  const isLuckyShot = !!gmTask?.isLuckyShot;
+  const isInitiative = gmTask?.taskType === 'initiative';
+
   const [stat, setStat] = useState<StatName>(preset?.stat ?? 'speed');
   const [label, setLabel] = useState<string>(preset?.label ?? 'Custom Task Roll');
   const [baseDifficulty, setBaseDifficulty] = useState<number>(preset?.baseDifficulty ?? 3);
@@ -59,6 +71,8 @@ export function DiceRollerModal({
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
   const [effortForDamage, setEffortForDamage] = useState<number>(0);
+  const [effortForEffect, setEffortForEffect] = useState<number>(0);
+  const [freeEffortLevels, setFreeEffortLevels] = useState<number>(0);
   const [extraSituational, setExtraSituational] = useState<number>(preset?.situationalSteps ?? 0);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
@@ -72,6 +86,7 @@ export function DiceRollerModal({
     specialLabel?: string;
     bonusDamage: number;
     totalDamage?: number;
+    initiativeTotal?: number;
     gmIntrusion: boolean;
     refundPool: boolean;
     poolSpent: number;
@@ -94,6 +109,8 @@ export function DiceRollerModal({
     setAssetSteps(preset.assetSteps ?? 0);
     setEffortLevels(preset.effortLevels ?? 0);
     setEffortForDamage(0);
+    setEffortForEffect(0);
+    setFreeEffortLevels(0);
     setExtraSituational(preset.situationalSteps ?? 0);
     setAbilityCost(preset.abilityCost ?? 0);
     setIsAttack(preset.isAttack ?? false);
@@ -129,7 +146,8 @@ export function DiceRollerModal({
         skillSteps,
         assetSteps,
         effortLevels,
-        effortForDamageOrOther: effortForDamage,
+        effortForDamageOrOther: effortForDamage + effortForEffect,
+        freeEffortLevels,
         situationalSteps: combinedSituational,
         majorWounds,
         abilityCost,
@@ -141,6 +159,8 @@ export function DiceRollerModal({
       assetSteps,
       effortLevels,
       effortForDamage,
+      effortForEffect,
+      freeEffortLevels,
       combinedSituational,
       majorWounds,
       abilityCost,
@@ -148,17 +168,25 @@ export function DiceRollerModal({
     ]
   );
 
-  const totalEffort = effortLevels + effortForDamage;
-  const overMaxEffort = totalEffort > character.maxEffort;
+  const totalEffort = calc.totalEffortLevels;
+  const paidEffort = calc.paidEffortLevels;
+  const overMaxEffort = paidEffort > character.maxEffort;
+  const overHardEffortCap = effortLevels + effortForDamage + effortForEffect > 6;
+  const retryNeedsEffort = isRetry && totalEffort < 1;
+  const luckyShotNeedsXp = isLuckyShot && !lastRoll && character.advancement.xpCurrent < 1;
   const overPool = calc.poolCostAfterEdge > statBlock.currentPool;
+  const rollDisabled = retryNeedsEffort || luckyShotNeedsXp;
 
   const executeRoll = (isXpReroll = false) => {
+    if (!isXpReroll && rollDisabled) return;
+
     const d20 = rollD20();
     const outcome = evaluateD20Outcome(d20, calc, isAttack);
 
     let updatedChar = character;
     let poolSpent = 0;
     let didRefund = false;
+    let xpSpentLuckyShot = false;
 
     if (isXpReroll) {
       if (character.advancement.xpCurrent < 1) return;
@@ -169,23 +197,39 @@ export function DiceRollerModal({
           xpCurrent: updatedChar.advancement.xpCurrent - 1,
         },
       };
-      // Keep prior spend context if any
+      // Keep prior spend context if any; only refund on Nat 20
       poolSpent = lastRoll?.poolSpent ?? 0;
-    } else if (autoSpendPool && calc.poolCostAfterEdge > 0 && statBlock.currentPool >= calc.poolCostAfterEdge) {
-      poolSpent = calc.poolCostAfterEdge;
-      updatedChar = {
-        ...updatedChar,
-        stats: {
-          ...updatedChar.stats,
-          [stat]: {
-            ...updatedChar.stats[stat],
-            currentPool: Math.max(0, updatedChar.stats[stat].currentPool - poolSpent),
+    } else {
+      if (isLuckyShot && character.advancement.xpCurrent >= 1) {
+        xpSpentLuckyShot = true;
+        updatedChar = {
+          ...updatedChar,
+          advancement: {
+            ...updatedChar.advancement,
+            xpCurrent: updatedChar.advancement.xpCurrent - 1,
           },
-        },
-      };
+        };
+      }
+      if (
+        autoSpendPool &&
+        calc.poolCostAfterEdge > 0 &&
+        updatedChar.stats[stat].currentPool >= calc.poolCostAfterEdge
+      ) {
+        poolSpent = calc.poolCostAfterEdge;
+        updatedChar = {
+          ...updatedChar,
+          stats: {
+            ...updatedChar.stats,
+            [stat]: {
+              ...updatedChar.stats[stat],
+              currentPool: Math.max(0, updatedChar.stats[stat].currentPool - poolSpent),
+            },
+          },
+        };
+      }
     }
 
-    // Nat 20 automatically refunds pool spent on this task if opted
+    // Nat 20 automatically refunds pool spent on this task
     if (outcome.refundPool && poolSpent > 0) {
       didRefund = true;
       updatedChar = {
@@ -207,9 +251,16 @@ export function DiceRollerModal({
       onUpdateCharacter(updatedChar);
     }
 
+    const dmgPerEffort = isAreaAttack ? 2 : 3;
     const totalDamage = isAttack
-      ? weaponBaseDamage + effortForDamage * 3 + outcome.bonusDamage
+      ? weaponBaseDamage + effortForDamage * dmgPerEffort + outcome.bonusDamage
       : undefined;
+
+    const initiativeTotal = isInitiative
+      ? d20 + 3 * Math.max(0, calc.netSteps)
+      : undefined;
+
+    const resolvedAt = new Date().toISOString();
 
     setLastRoll({
       d20,
@@ -217,6 +268,7 @@ export function DiceRollerModal({
       specialLabel: outcome.specialLabel,
       bonusDamage: outcome.bonusDamage,
       totalDamage,
+      initiativeTotal,
       gmIntrusion: outcome.gmIntrusion,
       refundPool: outcome.refundPool,
       poolSpent,
@@ -230,31 +282,62 @@ export function DiceRollerModal({
       isXpReroll,
     });
 
+    if (gmTask && onResolveTask) {
+      const submission: GmTaskSubmission = {
+        skillSteps,
+        assetSteps,
+        effortToEase: effortLevels,
+        effortToDamage: effortForDamage,
+        effortToEffect: effortForEffect,
+        freeEffortLevels,
+        paidEffortLevels: paidEffort,
+        poolCostNet: poolSpent,
+        poolRefunded: didRefund,
+        d20,
+        initiativeTotal,
+        effectiveDifficulty: calc.finalDifficulty,
+        targetNumber: calc.targetNumber,
+        succeeded: outcome.succeeded,
+        specialLabel: outcome.specialLabel,
+        totalDamage,
+        xpReroll: isXpReroll,
+        xpSpentLuckyShot,
+        resolvedAt,
+      };
+      onResolveTask(gmTask.id, submission);
+    }
+
     const outcomeText = calc.autoSuccess
       ? 'Auto-Success (Diff 0)'
       : calc.impossible && d20 !== 1
-        ? `Impossible (Diff ${calc.finalDifficulty}, TN ${calc.targetNumber})`
+        ? `Impossible${hideTarget ? '' : ` (Diff ${calc.finalDifficulty}, TN ${calc.targetNumber})`}`
         : outcome.succeeded
-          ? `SUCCESS (d20: ${d20} vs TN ${calc.targetNumber})`
-          : `FAIL (d20: ${d20} vs TN ${calc.targetNumber})`;
+          ? `SUCCESS (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
+          : `FAIL (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
 
     onLogRoll({
       id: makeId('roll'),
-      timestamp: new Date().toISOString(),
+      timestamp: resolvedAt,
+      entryType: 'roll',
+      taskId: gmTask?.id,
       characterId: character.id,
       characterName: character.name,
       kind: isAttack ? 'attack' : preset?.kind ?? 'task',
+      taskType: gmTask?.taskType,
       label: isXpReroll ? `${label} (XP Reroll)` : label,
       stat,
       d20,
       baseDifficulty,
       finalDifficulty: calc.finalDifficulty,
       targetNumber: calc.targetNumber,
+      revealTarget: gmTask ? gmTask.revealTarget : true,
       netSteps: calc.netSteps,
       succeeded: outcome.succeeded,
       special: outcome.specialLabel,
       bonusDamage: outcome.bonusDamage > 0 ? outcome.bonusDamage : undefined,
       totalDamage,
+      initiativeTotal,
+      isAreaAttack,
       poolSpent: isXpReroll ? 0 : poolSpent,
       poolRefunded: didRefund,
       xpReroll: isXpReroll,
@@ -298,6 +381,38 @@ export function DiceRollerModal({
         </div>
 
         <div className="p-4 space-y-4">
+          {/* GM Task Context Banner */}
+          {gmTask && (
+            <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-600/50 space-y-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                  GM Task · {GM_TASK_TYPE_META[gmTask.taskType].short}
+                </span>
+                {isAreaAttack && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-950/60 text-orange-300 border border-orange-700/60">
+                    Area Attack (+2 dmg/Effort)
+                  </span>
+                )}
+                {isRetry && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/60 text-red-300 border border-red-700/60">
+                    Retry (1+ Effort req.)
+                  </span>
+                )}
+                {isLuckyShot && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950/60 text-violet-300 border border-violet-700/60">
+                    Lucky Shot (1 XP, +4 hinder)
+                  </span>
+                )}
+                {isInitiative && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-700/60">
+                    Initiative (d20 + 3×ease)
+                  </span>
+                )}
+              </div>
+              <p className="text-zinc-200">{gmTask.description}</p>
+            </div>
+          )}
+
           {/* Stat & Attack Mode */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -327,20 +442,28 @@ export function DiceRollerModal({
             </div>
 
             <div>
-              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Base Difficulty (0–10)</p>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={10}
-                  value={baseDifficulty}
-                  onChange={(e) => setBaseDifficulty(parseInt(e.target.value, 10))}
-                  className="flex-1 accent-violet-500"
-                />
-                <span className="w-16 text-center px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-sm font-bold text-violet-300">
-                  {baseDifficulty} <span className="text-[10px] text-zinc-500">({baseDifficulty * 3})</span>
-                </span>
-              </div>
+              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">
+                {hideTarget ? 'Difficulty (Target Hidden by GM)' : 'Base Difficulty (0–10)'}
+              </p>
+              {hideTarget ? (
+                <div className="px-3 py-2 rounded-lg bg-zinc-950 border border-amber-700/40 text-xs text-amber-200">
+                  {buildDiegeticDifficultyCue(baseDifficulty)}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={0}
+                    max={10}
+                    value={baseDifficulty}
+                    onChange={(e) => setBaseDifficulty(parseInt(e.target.value, 10))}
+                    className="flex-1 accent-violet-500"
+                  />
+                  <span className="w-16 text-center px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-sm font-bold text-violet-300">
+                    {baseDifficulty} <span className="text-[10px] text-zinc-500">({baseDifficulty * 3})</span>
+                  </span>
+                </div>
+              )}
               <div className="mt-1.5 flex items-center gap-3 text-xs">
                 <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
                   <input
@@ -454,33 +577,69 @@ export function DiceRollerModal({
             </div>
           </div>
 
-          {/* Ability Cost & Extra Effort */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          {/* Ability Cost & Effort Allocation */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
             <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400">Ability Pool Cost:</span>
+              <span className="text-zinc-400">Ability Cost:</span>
               <input
                 type="number"
                 min={0}
                 value={abilityCost}
                 onChange={(e) => setAbilityCost(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                className="w-16 bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-right text-zinc-100"
+                className="w-14 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-right text-zinc-100"
               />
             </div>
             <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400">
-                Extra Effort ({isAttack ? '+3 dmg/lvl' : 'other'}):
+              <span className="text-zinc-400 text-[11px]">
+                Dmg ({isAreaAttack ? '+2' : '+3'}/lvl):
               </span>
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => setEffortForDamage(Math.max(0, effortForDamage - 1))}
-                  className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
                 >
                   −
                 </button>
-                <span className="w-6 text-center font-bold">{effortForDamage}</span>
+                <span className="w-5 text-center font-bold">{effortForDamage}</span>
                 <button
-                  onClick={() => setEffortForDamage(Math.min(character.maxEffort, effortForDamage + 1))}
-                  className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  onClick={() => setEffortForDamage(Math.min(6, effortForDamage + 1))}
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <span className="text-zinc-400 text-[11px]">Effect Effort:</span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setEffortForEffect(Math.max(0, effortForEffect - 1))}
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center font-bold">{effortForEffect}</span>
+                <button
+                  onClick={() => setEffortForEffect(Math.min(6, effortForEffect + 1))}
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <span className="text-zinc-400 text-[11px]">Free Effort:</span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setFreeEffortLevels(Math.max(0, freeEffortLevels - 1))}
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                >
+                  −
+                </button>
+                <span className="w-5 text-center font-bold text-emerald-300">{freeEffortLevels}</span>
+                <button
+                  onClick={() => setFreeEffortLevels(Math.min(6, freeEffortLevels + 1))}
+                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
                 >
                   +
                 </button>
@@ -492,7 +651,7 @@ export function DiceRollerModal({
           <div className="p-2.5 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1">
             <div className="flex items-center justify-between">
               <span className="uppercase tracking-widest text-[10px] text-zinc-500">
-                Automatic Sheet Modifiers
+                Automatic Sheet &amp; GM Modifiers
               </span>
               {(character.activeEffects?.length ?? 0) > 0 && (
                 <label className="flex items-center gap-1 text-zinc-400 cursor-pointer">
@@ -566,12 +725,22 @@ export function DiceRollerModal({
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                 Final Diff → TN
               </div>
-              <div className="text-xl font-bold text-violet-300">
-                {calc.finalDifficulty}{' '}
-                <span className="text-sm text-zinc-400">
-                  {calc.autoSuccess ? '(Auto)' : calc.impossible ? '(TN ' + calc.targetNumber + ' — Imp.)' : `(TN ${calc.targetNumber})`}
-                </span>
-              </div>
+              {hideTarget ? (
+                <div className="text-sm font-bold text-amber-300 py-1">
+                  Hidden by GM
+                </div>
+              ) : (
+                <div className="text-xl font-bold text-violet-300">
+                  {calc.finalDifficulty}{' '}
+                  <span className="text-sm text-zinc-400">
+                    {calc.autoSuccess
+                      ? '(Auto)'
+                      : calc.impossible
+                        ? '(TN ' + calc.targetNumber + ' — Imp.)'
+                        : `(TN ${calc.targetNumber})`}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
@@ -587,16 +756,32 @@ export function DiceRollerModal({
               </div>
               {totalEffort > 0 && (
                 <div className="text-[9px] text-zinc-500">
-                  Effort {totalEffort}: {getEffortCost(totalEffort)} + Ab: {abilityCost}
+                  Paid {paidEffort}: {getEffortCost(paidEffort)} + Ab: {abilityCost}
+                  {freeEffortLevels > 0 ? ` (${freeEffortLevels} free)` : ''}
                 </div>
               )}
             </div>
           </div>
 
-          {(overMaxEffort || overPool) && (
-            <div className="text-xs px-3 py-1.5 rounded bg-red-950/50 border border-red-900 text-red-300">
-              {overMaxEffort && `Total Effort (${totalEffort}) exceeds Max Effort (${character.maxEffort}). `}
-              {overPool && `Pool cost (${calc.poolCostAfterEdge}) exceeds remaining ${STAT_META[stat].label} Pool (${statBlock.currentPool}).`}
+          {(overMaxEffort || overHardEffortCap || retryNeedsEffort || luckyShotNeedsXp || overPool) && (
+            <div className="text-xs px-3 py-1.5 rounded bg-red-950/50 border border-red-900 text-red-300 space-y-0.5">
+              {overHardEffortCap && (
+                <div>Total Effort levels cannot exceed 6 per OG-CRD rules.</div>
+              )}
+              {overMaxEffort && (
+                <div>Paid Effort ({paidEffort}) exceeds Max Effort ({character.maxEffort}).</div>
+              )}
+              {retryNeedsEffort && (
+                <div>Retry rule: You must apply at least 1 level of Effort to retry this task.</div>
+              )}
+              {luckyShotNeedsXp && (
+                <div>Lucky Shot requires 1 XP (current XP: {character.advancement.xpCurrent}).</div>
+              )}
+              {overPool && (
+                <div>
+                  Pool cost ({calc.poolCostAfterEdge}) exceeds remaining {STAT_META[stat].label} Pool ({statBlock.currentPool}).
+                </div>
+              )}
             </div>
           )}
 
@@ -609,14 +794,16 @@ export function DiceRollerModal({
                 onChange={(e) => setAutoSpendPool(e.target.checked)}
                 className="accent-violet-500"
               />
-              Auto-deduct Pool cost ({calc.poolCostAfterEdge} {STAT_META[stat].label}) on roll
+              Auto-deduct Pool ({calc.poolCostAfterEdge} {STAT_META[stat].label})
+              {isLuckyShot && !lastRoll ? ' + 1 XP' : ''} on roll
             </label>
             <div className="flex gap-2">
               <button
                 onClick={() => executeRoll(false)}
-                className="px-5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-bold shadow-lg shadow-violet-900/30 transition-all active:scale-95"
+                disabled={rollDisabled}
+                className="px-5 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold shadow-lg shadow-violet-900/30 transition-all active:scale-95"
               >
-                {calc.autoSuccess ? 'Resolve (Auto-Success)' : 'Roll d20'}
+                {calc.autoSuccess && !hideTarget ? 'Resolve (Auto-Success)' : 'Roll d20'}
               </button>
             </div>
           </div>
@@ -667,9 +854,22 @@ export function DiceRollerModal({
                       )}
                     </div>
                     <div className="text-xs text-zinc-400">
-                      Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong> vs Target Number{' '}
-                      <strong className="text-zinc-200">{lastRoll.targetNumber}</strong> (Diff {lastRoll.finalDifficulty})
+                      Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
+                      {!hideTarget && (
+                        <>
+                          {' '}
+                          vs Target Number{' '}
+                          <strong className="text-zinc-200">{lastRoll.targetNumber}</strong> (Diff{' '}
+                          {lastRoll.finalDifficulty})
+                        </>
+                      )}
                     </div>
+                    {lastRoll.initiativeTotal !== undefined && (
+                      <div className="text-xs font-semibold text-sky-300 mt-0.5">
+                        Initiative Convenience Total: <strong>{lastRoll.initiativeTotal}</strong>{' '}
+                        (d20 + 3×{Math.max(0, lastRoll.netSteps)} ease)
+                      </div>
+                    )}
                     {lastRoll.specialLabel && (
                       <div className="text-xs font-semibold text-amber-300 mt-1">
                         {lastRoll.specialLabel}
