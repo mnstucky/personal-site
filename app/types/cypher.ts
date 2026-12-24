@@ -353,7 +353,6 @@ export interface CypherCharacter {
   id: string;
   name: string;
   playerName?: string;
-  campaignName?: string;
   genre: GenreId;
   superheroRank?: number;
 
