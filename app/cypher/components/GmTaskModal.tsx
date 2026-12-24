@@ -68,11 +68,7 @@ export function GmTaskModal({
   const [title, setTitle] = useState('');
   const [baseDifficulty, setBaseDifficulty] = useState(3);
   const [revealTarget, setRevealTarget] = useState(false);
-  const [abilityCost, setAbilityCost] = useState(0);
-  const [isAreaAttack, setIsAreaAttack] = useState(false);
   const [isRetry, setIsRetry] = useState(false);
-  const [isLuckyShot, setIsLuckyShot] = useState(false);
-  const [objectArmor, setObjectArmor] = useState<number>(3);
 
   // Intrusion Form State
   const [intrusionTargetId, setIntrusionTargetId] = useState<string>(
@@ -95,9 +91,6 @@ export function GmTaskModal({
   const handleTaskTypeChange = (nextType: GmTaskType) => {
     setTaskType(nextType);
     setStat(GM_TASK_TYPE_META[nextType].defaultStat);
-    if (nextType === 'object_damage') {
-      setObjectArmor(baseDifficulty);
-    }
   };
 
   const handleSubmitTask = () => {
@@ -119,11 +112,9 @@ export function GmTaskModal({
         baseDifficulty,
         gmModifiers: [],
         revealTarget,
-        abilityCost: abilityCost > 0 ? abilityCost : undefined,
-        isAreaAttack,
+        isAreaAttack: false,
         isRetry,
-        isLuckyShot,
-        objectArmor: taskType === 'object_damage' ? objectArmor : undefined,
+        isLuckyShot: false,
         status: 'pending',
         coopActions: [],
         createdAt: now,
@@ -325,94 +316,34 @@ export function GmTaskModal({
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10);
                   setBaseDifficulty(val);
-                  if (taskType === 'object_damage') setObjectArmor(val);
                 }}
                 className="w-full accent-amber-500"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="text-zinc-400">{diffMeta.description}</span>
-                <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={revealTarget}
-                    onChange={(e) => setRevealTarget(e.target.checked)}
-                    className="accent-amber-500"
-                  />
-                  Reveal exact Difficulty &amp; TN
-                </label>
-              </div>
-            </div>
-
-            {/* Flags & Optional Costs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-zinc-950/50 border border-zinc-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isAreaAttack}
-                  onChange={(e) => setIsAreaAttack(e.target.checked)}
-                  className="accent-amber-500"
-                />
-                <span>
-                  <strong className="text-zinc-200">Area Attack</strong>
-                  <span className="block text-[10px] text-zinc-500">
-                    Effort dmg is +2/lvl (instead of +3)
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-zinc-950/50 border border-zinc-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isRetry}
-                  onChange={(e) => setIsRetry(e.target.checked)}
-                  className="accent-amber-500"
-                />
-                <span>
-                  <strong className="text-zinc-200">Retry (non-dynamic)</strong>
-                  <span className="block text-[10px] text-zinc-500">
-                    Requires at least 1 level of Effort
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-center gap-2 p-2 rounded-lg bg-zinc-950/50 border border-zinc-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isLuckyShot}
-                  onChange={(e) => setIsLuckyShot(e.target.checked)}
-                  className="accent-amber-500"
-                />
-                <span>
-                  <strong className="text-zinc-200">Lucky Shot</strong>
-                  <span className="block text-[10px] text-zinc-500">
-                    Unseen foe: 1 XP &amp; +4 hinder
-                  </span>
-                </span>
-              </label>
-              <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-zinc-950/50 border border-zinc-800">
-                <span className="text-zinc-300">
-                  {taskType === 'object_damage' ? 'Object Armor:' : 'Ability Cost:'}
-                </span>
-                {taskType === 'object_damage' ? (
-                  <input
-                    type="number"
-                    min={0}
-                    max={10}
-                    value={objectArmor}
-                    onChange={(e) =>
-                      setObjectArmor(Math.max(0, parseInt(e.target.value || '0', 10)))
-                    }
-                    className="w-16 bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-right text-xs"
-                  />
-                ) : (
-                  <input
-                    type="number"
-                    min={0}
-                    value={abilityCost}
-                    onChange={(e) =>
-                      setAbilityCost(Math.max(0, parseInt(e.target.value || '0', 10)))
-                    }
-                    className="w-16 bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-right text-xs"
-                  />
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    className="flex items-center gap-1.5 text-zinc-300 cursor-pointer"
+                    title="Non-dynamic retry requires at least 1 level of Effort"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isRetry}
+                      onChange={(e) => setIsRetry(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    Retry (1+ Effort)
+                  </label>
+                  <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revealTarget}
+                      onChange={(e) => setRevealTarget(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    Reveal exact Difficulty &amp; TN
+                  </label>
+                </div>
               </div>
             </div>
 
