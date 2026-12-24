@@ -29,9 +29,9 @@ export async function GET(
 
     return NextResponse.json(toCharacter(doc.id, doc.data()!));
   } catch (error) {
-    console.error('Error fetching character:', error);
+    console.error(describeFirestoreError(error, 'fetch character'), error);
     return NextResponse.json(
-      { error: describeFirestoreError(error, 'fetch character') },
+      { error: 'Failed to load character.' },
       { status: 500 }
     );
   }
@@ -59,9 +59,9 @@ export async function DELETE(
     await ref.delete();
     return new NextResponse(null, { status: 204 });
   } catch (error) {
-    console.error('Error deleting character:', error);
+    console.error(describeFirestoreError(error, 'delete character'), error);
     return NextResponse.json(
-      { error: describeFirestoreError(error, 'delete character') },
+      { error: 'Failed to delete character.' },
       { status: 500 }
     );
   }
@@ -157,9 +157,9 @@ export async function PUT(
 
     return NextResponse.json(toCharacter(updated.id, updated.data()!));
   } catch (error) {
-    console.error('Error updating character:', error);
+    console.error(describeFirestoreError(error, 'update character'), error);
     return NextResponse.json(
-      { error: describeFirestoreError(error, 'update character') },
+      { error: 'Failed to update character.' },
       { status: 500 }
     );
   }

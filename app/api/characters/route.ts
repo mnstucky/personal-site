@@ -18,9 +18,9 @@ export async function GET() {
     const characters = snapshot.docs.map((doc) => toCharacter(doc.id, doc.data()));
     return NextResponse.json(characters);
   } catch (error) {
-    console.error('Error fetching characters:', error);
+    console.error(describeFirestoreError(error, 'fetch characters'), error);
     return NextResponse.json(
-      { error: describeFirestoreError(error, 'fetch characters') },
+      { error: 'Failed to load characters.' },
       { status: 500 }
     );
   }
@@ -103,9 +103,9 @@ export async function POST(request: Request) {
     const ref = await db.collection(CHARACTERS_COLLECTION).add(docData);
     return NextResponse.json({ id: ref.id, ...docData }, { status: 201 });
   } catch (error) {
-    console.error('Error creating character:', error);
+    console.error(describeFirestoreError(error, 'create character'), error);
     return NextResponse.json(
-      { error: describeFirestoreError(error, 'create character') },
+      { error: 'Failed to create character.' },
       { status: 500 }
     );
   }
