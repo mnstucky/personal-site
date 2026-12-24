@@ -18,9 +18,11 @@ import {
   buildGmTaskPreset,
   createDefaultCypherCharacter,
   formatCharacterSentence,
+  formatDefenseConsequence,
   isCharacterDead,
   isNpcDefeated,
   makeId,
+  taskTypeToRollKind,
 } from '../lib/cypherRules';
 import { CharacterSheetView } from './components/CharacterSheetView';
 import { CharacterSheetEditor } from './components/CharacterSheetEditor';
@@ -323,6 +325,12 @@ export default function CypherDashboard() {
         const label = t.title ?? GM_TASK_TYPE_META[t.taskType].label;
         const summaryPrefix =
           t.description && t.description !== label ? `${t.description} ` : '';
+        const consequence = formatDefenseConsequence(t);
+        const extraTags: string[] = [];
+        if (t.isAreaAttack) extraTags.push('Area');
+        if (t.defenseAutoHit) extraTags.push('Auto-hit');
+        if (consequence) extraTags.push(`On fail: ${consequence}`);
+        const extraText = extraTags.length > 0 ? ` · ${extraTags.join(' · ')}` : '';
         return {
           id: makeId('log'),
           timestamp: t.createdAt,
@@ -330,14 +338,15 @@ export default function CypherDashboard() {
           taskId: t.id,
           characterId: t.assignedPcId,
           characterName: t.assignedPcName,
-          kind: 'task',
+          kind: taskTypeToRollKind(t.taskType),
           taskType: t.taskType,
           stat: t.stat,
           label,
           description: t.description,
           revealTarget: t.revealTarget,
           baseDifficulty: t.baseDifficulty,
-          summary: `${summaryPrefix}(${cue}${modText})`,
+          isAreaAttack: t.isAreaAttack,
+          summary: `${summaryPrefix}(${cue}${modText}${extraText})`,
         };
       });
       void persistLogEntries(logEntries);
@@ -922,6 +931,8 @@ export default function CypherDashboard() {
           ) : expandedNpc ? (
             <NpcSheetView
               target={expandedNpc}
+              characters={characters}
+              onAssignTasks={handleAssignTasks}
               onUpdate={handleUpdateNpc}
               onDelete={handleDeleteNpc}
               onClose={() => setExpandedNpcId(null)}
