@@ -186,6 +186,7 @@ export function CharacterSheetView({
 
   const handleRallyWound = (severity: WoundSeverity) => {
     const spec = RALLY_SPECS[severity];
+    if (!spec) return;
     const slot = character.wounds[severity];
     if (slot.current <= 0) return;
     if (character.stats.might.currentPool < spec.mightCost) {
@@ -960,8 +961,9 @@ export function CharacterSheetView({
               const spec = TREATMENT_SPECS[sev];
               const rally = RALLY_SPECS[sev];
               const hasWound = slot.current > 0;
-              const canAffordRally = character.stats.might.currentPool >= rally.mightCost;
-              const rallyRestricted = rally.genreRestricted && character.genre !== 'superheroes';
+              const canAffordRally = rally
+                ? character.stats.might.currentPool >= rally.mightCost
+                : false;
               const pipActive =
                 sev === 'minor'
                   ? 'bg-amber-400 border-amber-300'
@@ -994,18 +996,16 @@ export function CharacterSheetView({
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      onClick={() => handleRallyWound(sev)}
-                      disabled={!hasWound || !canAffordRally}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                        rallyRestricted
-                          ? 'bg-zinc-900 border border-amber-800/50 text-amber-300/80 hover:bg-amber-950/60'
-                          : 'bg-zinc-800 hover:bg-orange-700/60 text-orange-300'
-                      }`}
-                      title={`Rally: ${rally.note} (${rally.time})`}
-                    >
-                      Rally {rally.mightCost}M{rallyRestricted ? '*' : ''}
-                    </button>
+                    {rally && (
+                      <button
+                        onClick={() => handleRallyWound(sev)}
+                        disabled={!hasWound || !canAffordRally}
+                        className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-orange-700/60 text-[10px] font-medium text-orange-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={`Rally: ${rally.note} (${rally.time})`}
+                      >
+                        Rally {rally.mightCost}M
+                      </button>
+                    )}
                     <button
                       onClick={() => handleTreatRoll(sev)}
                       disabled={!hasWound}
@@ -1018,12 +1018,6 @@ export function CharacterSheetView({
                 </div>
               );
             })}
-
-            {character.wounds.major.current > 0 && character.genre !== 'superheroes' && (
-              <div className="text-[9px] text-amber-400/70">
-                * Rallying a Major wound (10 Might) is genre-restricted (e.g., Superheroes).
-              </div>
-            )}
 
             {character.wounds.minor.current > 0 && (
               <div className="pt-1 flex items-center justify-between text-[10px] text-zinc-400 border-t border-zinc-800/80">

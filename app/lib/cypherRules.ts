@@ -403,27 +403,18 @@ export function applyPoolDamageOverflow(
   };
 }
 
-export const RALLY_SPECS: Record<
-  WoundSeverity,
-  { mightCost: number; time: string; genreRestricted: boolean; note: string }
+export const RALLY_SPECS: Partial<
+  Record<WoundSeverity, { mightCost: number; time: string; note: string }>
 > = {
   minor: {
     mightCost: 2,
     time: 'One action',
-    genreRestricted: false,
     note: 'Spend 2 Might (Edge does not apply)',
   },
   moderate: {
     mightCost: 5,
     time: 'One action',
-    genreRestricted: false,
     note: 'Spend 5 Might (Edge does not apply)',
-  },
-  major: {
-    mightCost: 10,
-    time: 'One action',
-    genreRestricted: true,
-    note: 'Spend 10 Might (Edge does not apply; genre-restricted, e.g., Superheroes)',
   },
 };
 
