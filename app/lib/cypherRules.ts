@@ -57,7 +57,6 @@ export function createDefaultCypherCharacter(overrides?: Partial<CypherCharacter
     id: overrides?.id ?? '0',
     name: '',
     playerName: '',
-    campaignName: '',
     genre: 'fantasy',
     sentence: {
       descriptor: { id: makeId('desc'), name: '' },
