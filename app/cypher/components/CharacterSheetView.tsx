@@ -242,10 +242,7 @@ export function CharacterSheetView({
       baseDifficulty: spec.difficulty,
       skillSteps: matchingSkill ? getSkillSteps(matchingSkill.level) : 0,
       treatmentSeverity: severity,
-      situationalNotes: [
-        spec.note,
-        `Time — Realistic: ${spec.times.realistic} · Standard: ${spec.times.standard} · Heroic: ${spec.times.heroic}`,
-      ],
+      situationalNotes: [spec.note, `Time: ${spec.time}`],
     });
   };
 
@@ -1092,7 +1089,7 @@ export function CharacterSheetView({
                       onClick={() => handleTreatRoll(sev)}
                       disabled={!hasWound}
                       className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] font-medium text-violet-300 disabled:opacity-40 disabled:cursor-not-allowed"
-                      title={`Treat: Diff ${spec.difficulty} Intellect · Realistic: ${spec.times.realistic} / Standard: ${spec.times.standard} / Heroic: ${spec.times.heroic}`}
+                      title={`Treat: Diff ${spec.difficulty} Intellect · ${spec.time}`}
                     >
                       Treat D{spec.difficulty}
                     </button>

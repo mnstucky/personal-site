@@ -423,26 +423,22 @@ export const TREATMENT_SPECS: Record<
   {
     difficulty: number;
     time: string;
-    times: { realistic: string; standard: string; heroic: string };
     note: string;
   }
 > = {
   minor: {
     difficulty: 0,
     time: '1 minute',
-    times: { realistic: '10 min', standard: '1 min', heroic: 'Last action' },
     note: 'Routine Intellect task (healing skill relevant)',
   },
   moderate: {
     difficulty: 3,
     time: '10 minutes',
-    times: { realistic: '1 hour', standard: '10 min', heroic: '1 min' },
     note: 'Intellect task (healing skill relevant)',
   },
   major: {
     difficulty: 6,
     time: '1 hour',
-    times: { realistic: '1 week', standard: '1 hour', heroic: '10 min' },
     note: 'Intellect task (healing skill relevant)',
   },
 };
