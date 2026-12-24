@@ -644,6 +644,7 @@ export interface NpcTarget {
   maxHealth: number;
   currentHealth: number;
   armor: number;
+  revealTarget?: boolean;
   guarding?: boolean;
   notes?: string;
   createdAt: string;

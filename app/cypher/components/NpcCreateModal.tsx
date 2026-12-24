@@ -13,6 +13,7 @@ export function NpcCreateModal({ onClose, onCreate }: NpcCreateModalProps) {
   const [name, setName] = useState('');
   const [level, setLevel] = useState(3);
   const [kind, setKind] = useState<NpcTargetKind>('npc');
+  const [revealTarget, setRevealTarget] = useState(false);
 
   const diffMeta = getDifficultyMeta(level);
 
@@ -22,6 +23,7 @@ export function NpcCreateModal({ onClose, onCreate }: NpcCreateModalProps) {
       name: name.trim() || (kind === 'object' ? `Object (Lvl ${level})` : `NPC (Lvl ${level})`),
       level,
       kind,
+      revealTarget,
     });
     onCreate(target);
   };
@@ -128,6 +130,16 @@ export function NpcCreateModal({ onClose, onCreate }: NpcCreateModalProps) {
               </span>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={revealTarget}
+              onChange={(e) => setRevealTarget(e.target.checked)}
+              className="accent-rose-500"
+            />
+            Show target number to PCs
+          </label>
 
           <div className="flex justify-end gap-2 pt-1">
             <button

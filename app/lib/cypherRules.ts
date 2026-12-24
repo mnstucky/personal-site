@@ -1495,6 +1495,7 @@ export function createNpcTarget(params: {
   name: string;
   level: number;
   kind?: NpcTargetKind;
+  revealTarget?: boolean;
 }): NpcTarget {
   const kind: NpcTargetKind = params.kind ?? 'npc';
   const level = Math.max(0, Math.min(10, Math.round(params.level)));
@@ -1509,6 +1510,7 @@ export function createNpcTarget(params: {
     maxHealth,
     currentHealth: maxHealth,
     armor,
+    revealTarget: !!params.revealTarget,
     guarding: false,
     notes: '',
     createdAt: now,

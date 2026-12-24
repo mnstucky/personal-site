@@ -161,6 +161,15 @@ export function NpcSheetView({ target, onUpdate, onDelete, onClose }: NpcSheetVi
               onChange={(e) => handleLevelChange(parseInt(e.target.value, 10))}
               className="w-full accent-rose-500 cursor-pointer"
             />
+            <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer pt-0.5">
+              <input
+                type="checkbox"
+                checked={!!target.revealTarget}
+                onChange={(e) => patch({ revealTarget: e.target.checked })}
+                className="accent-rose-500"
+              />
+              Show target number to PCs
+            </label>
             <div className="flex gap-1 pt-1">
               <button
                 type="button"
