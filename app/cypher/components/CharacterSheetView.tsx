@@ -10,6 +10,7 @@ import {
   DiceRollLogEntry,
   DiceRollPreset,
   GmTask,
+  RecoveryDuration,
   RecoveryRollSlot,
   StatName,
   WoundSeverity,
