@@ -41,9 +41,11 @@ export default function CypherDashboard() {
   const [rollerPreset, setRollerPreset] = useState<DiceRollPreset | null>(null);
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
   const [tasks, setTasks] = useState<GmTask[]>([]);
+  const [isLoadingCharacters, setIsLoadingCharacters] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetchCharacters = useCallback(async () => {
+    setIsLoadingCharacters(true);
     try {
       const res = await fetch('/api/characters');
       const data = await res.json();
@@ -63,6 +65,8 @@ export default function CypherDashboard() {
     } catch (err) {
       console.error('Failed to fetch characters:', err);
       setError('Failed to load characters.');
+    } finally {
+      setIsLoadingCharacters(false);
     }
   }, []);
 
@@ -408,7 +412,15 @@ export default function CypherDashboard() {
       <header className="sticky top-0 z-30 h-11 bg-zinc-950/95 backdrop-blur border-b border-zinc-800 px-2 flex items-center gap-2">
         {/* Character Name Quick Switcher */}
         <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto scrollbar-hide">
-          {activeCharacters.length === 0 ? (
+          {isLoadingCharacters && activeCharacters.length === 0 ? (
+            <span className="flex items-center gap-1.5 text-[11px] text-zinc-400 px-1 whitespace-nowrap">
+              <span
+                className="h-3 w-3 rounded-full border-2 border-zinc-600 border-t-violet-400 animate-spin"
+                aria-hidden="true"
+              />
+              Loading characters...
+            </span>
+          ) : activeCharacters.length === 0 ? (
             <span className="text-[11px] text-zinc-600 px-1 whitespace-nowrap">
               No active characters
             </span>
@@ -637,6 +649,18 @@ export default function CypherDashboard() {
                   )
                 )}
               </div>
+            </div>
+          ) : isLoadingCharacters ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-col items-center justify-center gap-2.5 h-48 rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-400"
+            >
+              <span
+                className="h-5 w-5 rounded-full border-2 border-zinc-700 border-t-violet-400 animate-spin"
+                aria-hidden="true"
+              />
+              <span>Loading characters...</span>
             </div>
           ) : (
             <div className="flex items-center justify-center h-48 rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-500">
