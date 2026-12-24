@@ -706,7 +706,6 @@ export default function CypherDashboard() {
                     }`}
                   >
                     <span className="font-medium truncate max-w-[120px]">{npc.name}</span>
-                    <span className="text-[10px] opacity-75">L{npc.level}</span>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
