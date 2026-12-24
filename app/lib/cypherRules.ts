@@ -757,6 +757,22 @@ export interface EvaluatedD20Outcome {
   majorEffect: boolean;
 }
 
+export const COMBAT_MINOR_EFFECT_EXAMPLES: string[] = [
+  'Knock foe back',
+  'Trip or stumble them',
+  'Hinder their next turn',
+  'Disarm a minor item',
+  'Brief tactical condition',
+];
+
+export const COMBAT_MAJOR_EFFECT_EXAMPLES: string[] = [
+  'Stun the target',
+  'Knock prone for a round',
+  'Break a shield or weapon',
+  'Bypass armor',
+  'Extra significant consequence',
+];
+
 export function evaluateD20Outcome(
   roll: number,
   result: TaskRollResult,
@@ -777,10 +793,21 @@ export function evaluateD20Outcome(
   const succeeded = result.autoSuccess || (!result.impossible && roll >= result.targetNumber);
 
   if (roll === 20) {
+    if (result.impossible) {
+      return {
+        succeeded: false,
+        specialLabel: 'Natural 20 — Target Impossible (Pool Refunded)',
+        bonusDamage: 0,
+        gmIntrusion: false,
+        refundPool: true,
+        minorEffect: false,
+        majorEffect: false,
+      };
+    }
     return {
-      succeeded: result.impossible ? false : true,
+      succeeded: true,
       specialLabel: isAttack
-        ? 'Natural 20 — Major Effect / +4 Damage & Pool Refund'
+        ? 'Natural 20 — Choose +4 Damage or Major Effect & Pool Refund'
         : 'Natural 20 — Major Effect & Pool Refund',
       bonusDamage: isAttack ? 4 : 0,
       gmIntrusion: false,
@@ -791,10 +818,20 @@ export function evaluateD20Outcome(
   }
 
   if (roll === 19) {
+    if (!succeeded) {
+      return {
+        succeeded: false,
+        bonusDamage: 0,
+        gmIntrusion: false,
+        refundPool: false,
+        minorEffect: false,
+        majorEffect: false,
+      };
+    }
     return {
-      succeeded: result.impossible ? false : succeeded,
+      succeeded: true,
       specialLabel: isAttack
-        ? 'Natural 19 — Minor Effect / +3 Damage'
+        ? 'Natural 19 — Choose +3 Damage or Minor Effect'
         : 'Natural 19 — Minor Effect',
       bonusDamage: isAttack ? 3 : 0,
       gmIntrusion: false,
@@ -807,8 +844,8 @@ export function evaluateD20Outcome(
   if (roll === 18) {
     return {
       succeeded,
-      specialLabel: isAttack ? 'Natural 18 — +2 Extra Damage' : undefined,
-      bonusDamage: isAttack ? 2 : 0,
+      specialLabel: isAttack && succeeded ? 'Natural 18 — +2 Extra Damage' : undefined,
+      bonusDamage: isAttack && succeeded ? 2 : 0,
       gmIntrusion: false,
       refundPool: false,
       minorEffect: false,
@@ -819,8 +856,8 @@ export function evaluateD20Outcome(
   if (roll === 17) {
     return {
       succeeded,
-      specialLabel: isAttack ? 'Natural 17 — +1 Extra Damage' : undefined,
-      bonusDamage: isAttack ? 1 : 0,
+      specialLabel: isAttack && succeeded ? 'Natural 17 — +1 Extra Damage' : undefined,
+      bonusDamage: isAttack && succeeded ? 1 : 0,
       gmIntrusion: false,
       refundPool: false,
       minorEffect: false,
