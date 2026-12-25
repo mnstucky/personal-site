@@ -625,16 +625,13 @@ export function getWeaponAttackModifiers(
     }
   }
 
-  const isRangedOrLight =
-    getWeaponAttackMode(weapon) === 'ranged' ||
-    weapon.weight === 'light' ||
-    weapon.weight === 'unarmed';
+  const isRanged = getWeaponAttackMode(weapon) === 'ranged';
 
   return {
     steps,
     notes,
     skillSteps,
-    stat: isRangedOrLight ? 'speed' : 'might',
+    stat: isRanged ? 'speed' : 'might',
     proficient,
     totalBaseDamage: getWeaponBaseDamage(weapon.weight) + bonusDmg,
   };
