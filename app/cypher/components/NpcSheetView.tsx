@@ -350,10 +350,6 @@ export function NpcSheetView({
                 />
                 <span className="text-[11px] text-zinc-300">
                   <strong>Guarding</strong>
-                  <span className="block text-[10px] text-zinc-500">
-                    Attacks are hindered 1 step (unless unaware/ambushed). Getting past or acting
-                    against what they guard requires a hindered Speed task.
-                  </span>
                 </span>
               </label>
             )}
