@@ -94,9 +94,8 @@ export function DiceRollerModal({
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
   const [effortForDamage, setEffortForDamage] = useState<number>(0);
-  const [effortForEffect, setEffortForEffect] = useState<number>(0);
-  const [freeEffortLevels, setFreeEffortLevels] = useState<number>(0);
-  const [extraSituational, setExtraSituational] = useState<number>(preset?.situationalSteps ?? 0);
+  const presetSituational = preset?.situationalSteps ?? 0;
+  const [extraSituational, setExtraSituational] = useState<number>(0);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
   const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
@@ -153,6 +152,7 @@ export function DiceRollerModal({
       : 0;
 
   const guardingEase = isDefenseRoll && isGuarding ? 1 : 0;
+  const targetGuardingPenalty = isAttack && selectedTarget?.guarding ? -1 : 0;
 
   const activeEffectsSteps = applyActiveEffects
     ? (character.activeEffects ?? []).reduce(
@@ -162,7 +162,12 @@ export function DiceRollerModal({
     : 0;
 
   const combinedSituational =
-    extraSituational + autoArmorSpeedPenalty + guardingEase + activeEffectsSteps;
+    presetSituational +
+    extraSituational +
+    autoArmorSpeedPenalty +
+    guardingEase +
+    targetGuardingPenalty +
+    activeEffectsSteps;
 
   const statBlock = character.stats[stat];
 
@@ -171,8 +176,8 @@ export function DiceRollerModal({
     skillSteps,
     assetSteps,
     effortLevels,
-    effortForDamageOrOther: effortForDamage + effortForEffect,
-    freeEffortLevels,
+    effortForDamageOrOther: effortForDamage,
+    freeEffortLevels: 0,
     situationalSteps: combinedSituational,
     majorWounds,
     abilityCost,
@@ -182,7 +187,7 @@ export function DiceRollerModal({
   const totalEffort = calc.totalEffortLevels;
   const paidEffort = calc.paidEffortLevels;
   const overMaxEffort = paidEffort > character.maxEffort;
-  const overHardEffortCap = effortLevels + effortForDamage + effortForEffect > 6;
+  const overHardEffortCap = effortLevels + effortForDamage > 6;
   const retryNeedsEffort = isRetry && totalEffort < 1;
   const luckyShotNeedsXp = isLuckyShot && !lastRoll && character.advancement.xpCurrent < 1;
   const overPool = calc.poolCostAfterEdge > statBlock.currentPool;
@@ -442,8 +447,8 @@ export function DiceRollerModal({
         assetSteps,
         effortToEase: effortLevels,
         effortToDamage: effortForDamage,
-        effortToEffect: effortForEffect,
-        freeEffortLevels,
+        effortToEffect: 0,
+        freeEffortLevels: 0,
         paidEffortLevels: paidEffort,
         poolCostNet: poolSpent,
         poolRefunded: didRefund,
@@ -797,13 +802,6 @@ export function DiceRollerModal({
                       </span>
                     </div>
                   )}
-                  {selectedTarget?.guarding && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                        Guarding (attacks hindered 1 step)
-                      </span>
-                    </div>
-                  )}
                 </>
               )}
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
@@ -931,90 +929,66 @@ export function DiceRollerModal({
           </div>
 
           {/* Ability Cost & Effort Allocation */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400">Ability Cost:</span>
-              <input
-                type="number"
-                min={0}
-                value={abilityCost}
-                onChange={(e) => setAbilityCost(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                className="w-14 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-right text-zinc-100"
-              />
-            </div>
-            <div className="flex flex-col justify-center gap-1 p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-400 text-[11px]">
-                  Dmg ({isAreaAttack ? '+2' : '+3'}/lvl):
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
-                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
-                  >
-                    −
-                  </button>
-                  <span className="w-5 text-center font-bold">{effortForDamage}</span>
-                  <button
-                    type="button"
-                    onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
-                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-              {isAttack && !gmTask && (
-                <label
-                  className="flex items-center gap-1.5 cursor-pointer text-[10px] text-zinc-400"
-                  title="Area attacks add +2 damage per Effort instead of +3"
-                >
-                  <input
-                    type="checkbox"
-                    checked={isAreaAttack}
-                    onChange={(e) => setIsAreaAttack(e.target.checked)}
-                    className="accent-orange-500"
-                  />
-                  Area (+2/lvl)
-                </label>
-              )}
-            </div>
-            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400 text-[11px]">Effect Effort:</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
+                Ability Cost
+              </label>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setEffortForEffect((prev) => Math.max(0, prev - 1))}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  onClick={() => setAbilityCost((prev) => Math.max(0, prev - 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   −
                 </button>
-                <span className="w-5 text-center font-bold">{effortForEffect}</span>
+                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                  {abilityCost}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setEffortForEffect((prev) => Math.min(6, prev + 1))}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  onClick={() => setAbilityCost((prev) => prev + 1)}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   +
                 </button>
               </div>
             </div>
-            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400 text-[11px]">Free Effort:</span>
+            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-[10px] uppercase tracking-wider text-zinc-500 block">
+                  Dmg ({isAreaAttack ? '+2' : '+3'}/lvl)
+                </label>
+                {isAttack && !gmTask && (
+                  <label
+                    className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400"
+                    title="Area attacks add +2 damage per Effort instead of +3"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isAreaAttack}
+                      onChange={(e) => setIsAreaAttack(e.target.checked)}
+                      className="accent-orange-500"
+                    />
+                    Area (+2/lvl)
+                  </label>
+                )}
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setFreeEffortLevels((prev) => Math.max(0, prev - 1))}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   −
                 </button>
-                <span className="w-5 text-center font-bold text-emerald-300">{freeEffortLevels}</span>
+                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                  {effortForDamage}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setFreeEffortLevels((prev) => Math.min(6, prev + 1))}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   +
                 </button>
@@ -1056,6 +1030,11 @@ export function DiceRollerModal({
                   Guarding: +1 ease
                 </span>
               )}
+              {targetGuardingPenalty < 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
+                  Target guarding: -1 hindered
+                </span>
+              )}
               {defenseNotes.map((note, idx) => (
                 <span
                   key={`${idx}-${note}`}
@@ -1079,6 +1058,7 @@ export function DiceRollerModal({
               {majorWounds === 0 &&
                 autoArmorSpeedPenalty === 0 &&
                 guardingEase === 0 &&
+                targetGuardingPenalty === 0 &&
                 defenseNotes.length === 0 &&
                 activeEffectsSteps === 0 && (
                   <span className="text-zinc-600 italic">None</span>
@@ -1144,7 +1124,6 @@ export function DiceRollerModal({
               {totalEffort > 0 && (
                 <div className="text-[9px] text-zinc-500">
                   Paid {paidEffort}: {getEffortCost(paidEffort)} + Ab: {abilityCost}
-                  {freeEffortLevels > 0 ? ` (${freeEffortLevels} free)` : ''}
                 </div>
               )}
             </div>
