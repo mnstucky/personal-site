@@ -117,21 +117,30 @@ export function CypherTopBar({
               const defeated = isNpcDefeated(npc);
               const isSelected = expandedNpcId === npc.id;
               const isObject = npc.kind === 'object';
+              const healthRatio =
+                npc.maxHealth > 0 ? npc.currentHealth / npc.maxHealth : 1;
+              const chipClasses = isSelected
+                ? isObject
+                  ? 'bg-amber-950/60 border-amber-400 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
+                  : healthRatio < 0.15
+                    ? 'bg-red-950/60 border-red-400 text-red-100 shadow-[0_0_12px_rgba(239,68,68,0.2)]'
+                    : healthRatio < 0.5
+                      ? 'bg-yellow-950/60 border-yellow-400 text-yellow-100 shadow-[0_0_12px_rgba(234,179,8,0.2)]'
+                      : 'bg-emerald-950/60 border-emerald-400 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                : defeated
+                  ? 'bg-zinc-950/60 border-zinc-800 text-zinc-500 line-through'
+                  : isObject
+                    ? 'bg-amber-950/20 border-amber-900/60 text-amber-200 hover:border-amber-700'
+                    : healthRatio < 0.15
+                      ? 'bg-red-950/25 border-red-900/70 text-red-200 hover:border-red-700'
+                      : healthRatio < 0.5
+                        ? 'bg-yellow-950/25 border-yellow-900/70 text-yellow-200 hover:border-yellow-700'
+                        : 'bg-emerald-950/20 border-emerald-900/60 text-emerald-200 hover:border-emerald-700';
               return (
                 <div
                   key={npc.id}
                   onClick={() => onSelectNpc(npc.id)}
-                  className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-colors text-xs ${
-                    isSelected
-                      ? isObject
-                        ? 'bg-amber-950/60 border-amber-400 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
-                        : 'bg-rose-950/60 border-rose-400 text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.2)]'
-                      : defeated
-                        ? 'bg-zinc-950/60 border-zinc-800 text-zinc-500 line-through'
-                        : isObject
-                          ? 'bg-amber-950/20 border-amber-900/60 text-amber-200 hover:border-amber-700'
-                          : 'bg-rose-950/20 border-rose-900/60 text-rose-200 hover:border-rose-700'
-                  }`}
+                  className={`flex-shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md border cursor-pointer transition-colors text-xs ${chipClasses}`}
                 >
                   <span className="font-medium truncate max-w-[120px]">{npc.name}</span>
                   <button
