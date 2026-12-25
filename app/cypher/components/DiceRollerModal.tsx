@@ -800,13 +800,6 @@ export function DiceRollerModal({
                       </span>
                     </div>
                   )}
-                  {selectedTarget?.guarding && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                        Guarding (attacks hindered 1 step)
-                      </span>
-                    </div>
-                  )}
                 </>
               )}
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
