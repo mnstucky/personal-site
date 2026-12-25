@@ -232,7 +232,7 @@ export function NpcSheetView({
                   }
                   className="text-[10px] text-zinc-500 hover:text-zinc-300"
                 >
-                  Reset 3×Lvl
+                  Reset
                 </button>
               )}
             </div>
@@ -301,22 +301,6 @@ export function NpcSheetView({
                     +5
                   </button>
                 </div>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => patch({ currentHealth: 0 })}
-                    className="flex-1 py-1 rounded border border-zinc-800 text-[10px] text-zinc-400 hover:text-red-300 hover:border-red-900"
-                  >
-                    Defeat (0)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => patch({ currentHealth: target.maxHealth })}
-                    className="flex-1 py-1 rounded border border-zinc-800 text-[10px] text-zinc-400 hover:text-emerald-300 hover:border-emerald-900"
-                  >
-                    Full Health
-                  </button>
-                </div>
               </>
             )}
           </div>
@@ -356,10 +340,6 @@ export function NpcSheetView({
                 +
               </button>
             </div>
-            <p className="text-[10px] text-zinc-500">
-              Subtracted from physical damage (min 0). Mental &amp; some unusual attacks ignore
-              Armor.
-            </p>
             {target.kind === 'npc' && (
               <label className="flex items-start gap-2 pt-1.5 border-t border-zinc-800 cursor-pointer">
                 <input
@@ -370,9 +350,6 @@ export function NpcSheetView({
                 />
                 <span className="text-[11px] text-zinc-300">
                   <strong>Guarding</strong>
-                  <span className="block text-[10px] text-zinc-500">
-                    PCs must succeed on a hindered Speed task, or their action fails.
-                  </span>
                 </span>
               </label>
             )}
@@ -420,10 +397,6 @@ export function NpcSheetView({
               <div className="text-red-300 font-semibold mt-0.5">Major Wound</div>
             </div>
           </div>
-          <p className="text-[10px] text-zinc-500">
-            Reference only for converting older Cypher stat blocks. Special attacks (poison,
-            psychic blasts) may drain stat Pools directly before overflowing into wounds.
-          </p>
         </div>
       </div>
 
