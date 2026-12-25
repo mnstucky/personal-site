@@ -94,7 +94,8 @@ export function DiceRollerModal({
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
   const [effortForDamage, setEffortForDamage] = useState<number>(0);
-  const [extraSituational, setExtraSituational] = useState<number>(preset?.situationalSteps ?? 0);
+  const presetSituational = preset?.situationalSteps ?? 0;
+  const [extraSituational, setExtraSituational] = useState<number>(0);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
   const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
@@ -161,6 +162,7 @@ export function DiceRollerModal({
     : 0;
 
   const combinedSituational =
+    presetSituational +
     extraSituational +
     autoArmorSpeedPenalty +
     guardingEase +
