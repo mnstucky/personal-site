@@ -927,64 +927,70 @@ export function DiceRollerModal({
           </div>
 
           {/* Ability Cost & Effort Allocation */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <div className="flex items-center justify-between p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <span className="text-zinc-400">Ability Cost:</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
+                Ability Cost
+              </label>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setAbilityCost((prev) => Math.max(0, prev - 1))}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   −
                 </button>
-                <span className="w-5 text-center font-bold">{abilityCost}</span>
+                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                  {abilityCost}
+                </span>
                 <button
                   type="button"
                   onClick={() => setAbilityCost((prev) => prev + 1)}
-                  className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
                 >
                   +
                 </button>
               </div>
             </div>
-            <div className="flex flex-col justify-center gap-1 p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <div className="flex items-center justify-between">
-                <span className="text-zinc-400 text-[11px]">
-                  Dmg ({isAreaAttack ? '+2' : '+3'}/lvl):
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
-                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
-                  >
-                    −
-                  </button>
-                  <span className="w-5 text-center font-bold">{effortForDamage}</span>
-                  <button
-                    type="button"
-                    onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
-                    className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:bg-zinc-800"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-              {isAttack && !gmTask && (
-                <label
-                  className="flex items-center gap-1.5 cursor-pointer text-[10px] text-zinc-400"
-                  title="Area attacks add +2 damage per Effort instead of +3"
-                >
-                  <input
-                    type="checkbox"
-                    checked={isAreaAttack}
-                    onChange={(e) => setIsAreaAttack(e.target.checked)}
-                    className="accent-orange-500"
-                  />
-                  Area (+2/lvl)
+            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="text-[10px] uppercase tracking-wider text-zinc-500 block">
+                  Dmg ({isAreaAttack ? '+2' : '+3'}/lvl)
                 </label>
-              )}
+                {isAttack && !gmTask && (
+                  <label
+                    className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400"
+                    title="Area attacks add +2 damage per Effort instead of +3"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isAreaAttack}
+                      onChange={(e) => setIsAreaAttack(e.target.checked)}
+                      className="accent-orange-500"
+                    />
+                    Area (+2/lvl)
+                  </label>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                >
+                  −
+                </button>
+                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                  {effortForDamage}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                >
+                  +
+                </button>
+              </div>
             </div>
           </div>
 
