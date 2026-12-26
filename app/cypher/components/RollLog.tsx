@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, useTransition } from 'react';
+import { useId, useState } from 'react';
 import { DiceRollLogEntry, GmTask } from '../../types/cypher';
 import { COOP_ACTION_LABELS, GM_TASK_TYPE_META } from '../../lib/cypherRules';
 
@@ -340,7 +340,7 @@ export function RollLog({
   const isSidebar = variant === 'sidebar';
   const downloadDateId = useId();
   const [noteText, setNoteText] = useState('');
-  const [isSavingNote, startNoteTransition] = useTransition();
+  const [isSavingNote, setIsSavingNote] = useState(false);
   const [showDownloadPanel, setShowDownloadPanel] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateKey);
 
@@ -374,13 +374,16 @@ export function RollLog({
     URL.revokeObjectURL(url);
   };
 
-  const submitNote = (isPrivate: boolean) => {
+  const submitNote = async (isPrivate: boolean) => {
     const trimmed = noteText.trim();
     if (!trimmed || !onAddNote || isSavingNote) return;
-    startNoteTransition(async () => {
+    setNoteText('');
+    setIsSavingNote(true);
+    try {
       await onAddNote(trimmed, isPrivate);
-      setNoteText('');
-    });
+    } finally {
+      setIsSavingNote(false);
+    }
   };
 
   const downloadPanel = showDownloadPanel && (

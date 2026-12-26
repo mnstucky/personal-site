@@ -9,6 +9,7 @@ import {
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
 import { mergeLogEntries } from '../../lib/realtimeMerge';
+import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
 import { DiceRollLogEntry } from '../../types/cypher';
 import { makeId } from '../../lib/cypherRules';
 import { GAME_LOG_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
@@ -68,6 +69,23 @@ export function useGameLog({ onError }: UseGameLogOptions) {
 
   const handleEffectServerEntries = useEffectEvent(applyServerEntries);
 
+  const handleTabSyncEntries = useEffectEvent((entries: DiceRollLogEntry[]) => {
+    for (const entry of entries) {
+      pendingEntriesRef.current.delete(entry.id);
+    }
+    lastServerEntriesRef.current = mergeLogEntries(
+      lastServerEntriesRef.current,
+      entries
+    );
+    setRollLog(
+      getVisibleEntries(
+        lastServerEntriesRef.current,
+        pendingEntriesRef.current.values()
+      )
+    );
+    setIsLoadingLog(false);
+  });
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -125,10 +143,16 @@ export function useGameLog({ onError }: UseGameLogOptions) {
       );
     });
 
+    const unsubscribeTabSync = subscribeTabSync((message) => {
+      if (cancelled || message.type !== 'game_log:upsert') return;
+      handleTabSyncEntries(message.entries);
+    });
+
     return () => {
       cancelled = true;
       controller.abort();
       unsubscribeSnapshot?.();
+      unsubscribeTabSync();
     };
   }, []);
 
@@ -196,6 +220,7 @@ export function useGameLog({ onError }: UseGameLogOptions) {
           pendingEntriesRef.current.values()
         )
       );
+      broadcastTabSync({ type: 'game_log:upsert', entries: savedList });
       onError(null);
     } catch (err) {
       console.error('Failed to save game log entry:', err);

@@ -661,6 +661,7 @@ export interface NpcTarget {
   armor: number;
   revealTarget?: boolean;
   guarding?: boolean;
+  hidden?: boolean;
   notes?: string;
   createdAt: string;
   updatedAt: string;

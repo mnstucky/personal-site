@@ -40,6 +40,7 @@ export async function POST(request: Request) {
       armor: typeof body.armor === 'number' ? body.armor : 0,
       revealTarget: body.revealTarget ?? false,
       guarding: body.guarding ?? false,
+      hidden: body.hidden ?? false,
       notes: body.notes ?? '',
       createdAt: body.createdAt || now,
       updatedAt: now,

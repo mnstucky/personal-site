@@ -10,6 +10,7 @@ import {
 import {
   connectFirestoreEmulator,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -21,6 +22,7 @@ let realtimeStatus: RealtimeStatus = 'connecting';
 const statusListeners = new Set<() => void>();
 
 let dbPromise: Promise<Firestore | null> | null = null;
+let clientDb: Firestore | null = null;
 let firestoreEmulatorConnected = false;
 let authEmulatorConnected = false;
 
@@ -107,14 +109,22 @@ function getClientApp(): FirebaseApp {
 }
 
 function getClientFirestore(app: FirebaseApp): Firestore {
-  const db = getFirestore(app);
+  if (!clientDb) {
+    try {
+      clientDb = initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true,
+      });
+    } catch {
+      clientDb = getFirestore(app);
+    }
+  }
   const { firestoreEmulatorHost } = getClientConfig();
   if (firestoreEmulatorHost && !firestoreEmulatorConnected) {
     const { host, port } = parseHostPort(firestoreEmulatorHost, 8080);
-    connectFirestoreEmulator(db, host, port);
+    connectFirestoreEmulator(clientDb, host, port);
     firestoreEmulatorConnected = true;
   }
-  return db;
+  return clientDb;
 }
 
 function getClientAuth(app: FirebaseApp): Auth {
