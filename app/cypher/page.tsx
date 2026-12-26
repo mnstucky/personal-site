@@ -39,6 +39,7 @@ export default function CypherDashboard() {
   const [createMode, setCreateMode] = useState<'wizard' | 'blank'>('wizard');
   const [showHidden, setShowHidden] = useState(false);
   const [showRollSidebar, setShowRollSidebar] = useState(true);
+  const [mobileView, setMobileView] = useState<'sheet' | 'log'>('sheet');
   const [showGmModal, setShowGmModal] = useState(false);
   const [rollerSession, setRollerSession] = useState<RollerSession | null>(null);
   const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export default function CypherDashboard() {
     setEditingId(null);
     activateCharacters([pc.id]);
     setExpandedId(pc.id);
+    setMobileView('sheet');
     handleOpenRoller(buildGmTaskPreset(task, pc));
   };
 
@@ -128,6 +130,7 @@ export default function CypherDashboard() {
     setEditingId(null);
     setCreateMode('wizard');
     setIsCreating(true);
+    setMobileView('sheet');
   };
 
   const handleCreateCharacter = async (char: CypherCharacter) => {
@@ -212,14 +215,16 @@ export default function CypherDashboard() {
   const handleSelectCharacter = (id: string) => {
     setIsCreating(false);
     setExpandedNpcId(null);
-    setExpandedId((prev) => (prev === id ? null : id));
+    setExpandedId((prev) => (prev === id && mobileView !== 'log' ? null : id));
+    setMobileView('sheet');
   };
 
   const handleSelectNpc = (id: string) => {
     setIsCreating(false);
     setExpandedId(null);
     setEditingId(null);
-    setExpandedNpcId((prev) => (prev === id ? null : id));
+    setExpandedNpcId((prev) => (prev === id && mobileView !== 'log' ? null : id));
+    setMobileView('sheet');
   };
 
   const handleOpenCustomRoller = () => {
@@ -257,6 +262,11 @@ export default function CypherDashboard() {
         pendingCountByPc={pendingCountByPc}
         pendingTasksCount={pendingTasks.length}
         showHidden={showHidden}
+        mobileView={mobileView}
+        gameLogCount={rollLog.length}
+        onToggleMobileView={() =>
+          setMobileView((prev) => (prev === 'sheet' ? 'log' : 'sheet'))
+        }
         onSelectCharacter={handleSelectCharacter}
         onToggleActive={handleToggleActive}
         onSelectNpc={handleSelectNpc}
@@ -271,7 +281,11 @@ export default function CypherDashboard() {
       {/* Main Content + Desktop Collapsible Activity Sidebar */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Character Sheet Area */}
-        <main className="flex-1 min-w-0 p-2 pb-8 lg:pb-4">
+        <main
+          className={`flex-1 min-w-0 p-2 lg:pb-4 ${
+            mobileView === 'log' ? 'pb-2' : 'pb-8'
+          }`}
+        >
           {error && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-xs text-red-300">
               <span>{error}</span>
@@ -285,6 +299,8 @@ export default function CypherDashboard() {
               </button>
             </div>
           )}
+
+          <div className={mobileView === 'log' ? 'hidden lg:block' : ''}>
 
           {expandedChar || isCreating ? (
             <div className="w-full bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden shadow-2xl">
@@ -424,9 +440,16 @@ export default function CypherDashboard() {
               Select a character or target from the top bar, or click New / + NPC.
             </div>
           )}
+          </div>
 
-          {/* Mobile / Tablet Inline Game Log */}
-          <div className="lg:hidden">
+          {/* Mobile / Tablet Game Log View */}
+          <div
+            className={
+              mobileView === 'log'
+                ? 'lg:hidden h-[calc(100vh-3.75rem)]'
+                : 'hidden'
+            }
+          >
             <RollLog
               entries={rollLog}
               pendingTasks={pendingTasks}
@@ -436,6 +459,7 @@ export default function CypherDashboard() {
               onSelectTask={handleSelectTaskFromLog}
               onCancelTask={cancelTask}
               variant="inline"
+              fullHeight={true}
             />
           </div>
         </main>
