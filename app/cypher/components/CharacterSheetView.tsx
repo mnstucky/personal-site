@@ -888,7 +888,7 @@ export function CharacterSheetView({
           {/* Defense Split Quick-Roll Strip */}
           <div>
             <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
-              Defense Rolls (Split Block / Dodge)
+              Defense Rolls
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {DEFENSE_KINDS.map((kind) => {
