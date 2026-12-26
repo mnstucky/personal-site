@@ -49,6 +49,10 @@ import {
   collectCharacterConversionNotes,
   formatActionTimingLabel,
 } from '../../lib/cypherCatalog';
+import {
+  canAbilityBeRolled,
+  extractEnablerRollModifier,
+} from '../../lib/enablerModifiers';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 
 interface CharacterSheetViewProps {
@@ -1199,6 +1203,8 @@ export function CharacterSheetView({
               const effectiveCost = a.cost
                 ? getEffectivePoolCost(a.cost.amount, 0, character.stats[a.cost.stat].edge)
                 : 0;
+              const rollable = canAbilityBeRolled(a);
+              const enablerMod = extractEnablerRollModifier(a);
               return (
                 <div
                   key={a.id}
@@ -1255,21 +1261,39 @@ export function CharacterSheetView({
                           {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
                         </span>
                       )}
-                      <button
-                        onClick={() =>
-                          onOpenRoller({
-                            label: a.name,
-                            kind: 'task',
-                            stat: a.cost?.stat ?? 'intellect',
-                            baseDifficulty: 3,
-                            abilityCost: a.cost?.amount ?? 0,
-                            abilityId: a.id,
-                          })
-                        }
-                        className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
-                      >
-                        Use / Roll
-                      </button>
+                      {enablerMod && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
+                            enablerMod.isAutomatic
+                              ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
+                              : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
+                          }`}
+                          title={
+                            enablerMod.isAutomatic
+                              ? `Auto-applied in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
+                              : `Optional modifier in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
+                          }
+                        >
+                          {enablerMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {enablerMod.bonusLabel}
+                        </span>
+                      )}
+                      {rollable && (
+                        <button
+                          onClick={() =>
+                            onOpenRoller({
+                              label: a.name,
+                              kind: 'task',
+                              stat: a.cost?.stat ?? 'intellect',
+                              baseDifficulty: 3,
+                              abilityCost: a.cost?.amount ?? 0,
+                              abilityId: a.id,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
+                        >
+                          Use / Roll
+                        </button>
+                      )}
                     </div>
                   </div>
                   {a.selectedChoice && (
