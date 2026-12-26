@@ -1,6 +1,7 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import {
   CoopAction,
   DiceRollLogEntry,
@@ -15,96 +16,164 @@ import {
   makeId,
   taskTypeToRollKind,
 } from '../../lib/cypherRules';
+import { GM_TASKS_COLLECTION } from '../../lib/cypherCollections';
+import {
+  getRealtimeFirestore,
+  markRealtimeSnapshotFallback,
+  markRealtimeSnapshotLive,
+} from '../../lib/firebaseClient';
+import { mergeGmTasks } from '../../lib/realtimeMerge';
 
-const TASKS_STORAGE_KEY = 'cypher-gm-tasks-v1';
-const EMPTY_TASKS: GmTask[] = [];
-
-const listeners = new Set<() => void>();
-let cachedRaw: string | null = null;
-let cachedTasks: GmTask[] = EMPTY_TASKS;
-
-function emitStoreChange() {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function getTasksSnapshot(): GmTask[] {
-  if (typeof window === 'undefined') return EMPTY_TASKS;
-  try {
-    const raw = window.localStorage.getItem(TASKS_STORAGE_KEY);
-    if (raw === cachedRaw) return cachedTasks;
-    cachedRaw = raw;
-    if (!raw) {
-      cachedTasks = EMPTY_TASKS;
-      return cachedTasks;
-    }
-    const parsed = JSON.parse(raw);
-    cachedTasks = Array.isArray(parsed) ? (parsed as GmTask[]) : EMPTY_TASKS;
-    return cachedTasks;
-  } catch {
-    return cachedTasks;
-  }
-}
-
-function getServerTasksSnapshot(): GmTask[] {
-  return EMPTY_TASKS;
-}
-
-function subscribeTasks(listener: () => void): () => void {
-  listeners.add(listener);
-  if (typeof window === 'undefined') {
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === TASKS_STORAGE_KEY) {
-      listener();
-    }
-  };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-function updateStoredTasks(updater: (prev: GmTask[]) => GmTask[]) {
-  const current = getTasksSnapshot();
-  const next = updater(current).slice(0, 60);
-  cachedTasks = next;
-  try {
-    const serialized = JSON.stringify(next);
-    cachedRaw = serialized;
-    window.localStorage.setItem(TASKS_STORAGE_KEY, serialized);
-  } catch {
-    // Ignore quota / storage errors while keeping in-memory state updated
-  }
-  emitStoreChange();
-}
+const MAX_TASKS_LIMIT = 60;
 
 interface UseGmTasksOptions {
   onPersistLogEntries: (entries: DiceRollLogEntry[]) => Promise<void>;
   onLogRoll: (entry: DiceRollLogEntry) => void;
   onActivateCharacters: (ids: string[]) => void;
+  onError?: (message: string | null) => void;
 }
 
 export function useGmTasks({
   onPersistLogEntries,
   onLogRoll,
   onActivateCharacters,
+  onError,
 }: UseGmTasksOptions) {
-  const tasks = useSyncExternalStore(
-    subscribeTasks,
-    getTasksSnapshot,
-    getServerTasksSnapshot
-  );
+  const [tasks, setTasks] = useState<GmTask[]>([]);
+
+  const tasksRef = useRef<GmTask[]>([]);
+  const hasReceivedSnapshotRef = useRef(false);
+  const lastServerTasksRef = useRef<GmTask[]>([]);
+  const pendingByIdRef = useRef<Map<string, GmTask>>(new Map());
+  const mutationVersionRef = useRef<Map<string, number>>(new Map());
+  const onErrorRef = useRef(onError);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  const commitMergedTasks = () => {
+    const merged = mergeGmTasks(
+      lastServerTasksRef.current,
+      pendingByIdRef.current,
+      MAX_TASKS_LIMIT
+    );
+    tasksRef.current = merged;
+    setTasks(merged);
+  };
+
+  const applyServerTasks = useEffectEvent((serverTasks: GmTask[], fromSnapshot: boolean) => {
+    if (fromSnapshot) {
+      hasReceivedSnapshotRef.current = true;
+      markRealtimeSnapshotLive();
+    } else if (hasReceivedSnapshotRef.current) {
+      return;
+    }
+
+    lastServerTasksRef.current = serverTasks;
+    commitMergedTasks();
+  });
+
+  const recordPendingTask = (task: GmTask): number => {
+    const nextVersion = (mutationVersionRef.current.get(task.id) ?? 0) + 1;
+    mutationVersionRef.current.set(task.id, nextVersion);
+    pendingByIdRef.current.set(task.id, task);
+    commitMergedTasks();
+    return nextVersion;
+  };
+
+  const settlePendingTask = (
+    taskId: string,
+    version: number,
+    confirmed?: GmTask
+  ) => {
+    if (confirmed) {
+      lastServerTasksRef.current = mergeGmTasks(
+        lastServerTasksRef.current,
+        new Map([[confirmed.id, confirmed]]),
+        MAX_TASKS_LIMIT
+      );
+    }
+    if (mutationVersionRef.current.get(taskId) === version) {
+      pendingByIdRef.current.delete(taskId);
+    }
+    commitMergedTasks();
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    let unsubscribeSnapshot: (() => void) | null = null;
+    hasReceivedSnapshotRef.current = false;
+
+    (async () => {
+      try {
+        const res = await fetch('/api/gm-tasks', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (!res.ok || !Array.isArray(data)) {
+          console.warn(
+            'Failed to load GM tasks:',
+            typeof data?.error === 'string' ? data.error : res.statusText
+          );
+          return;
+        }
+        applyServerTasks(data as GmTask[], false);
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+        console.warn('Failed to fetch GM tasks:', err);
+      }
+    })();
+
+    void getRealtimeFirestore().then((db) => {
+      if (cancelled || !db) return;
+      const tasksQuery = query(
+        collection(db, GM_TASKS_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(MAX_TASKS_LIMIT)
+      );
+      unsubscribeSnapshot = onSnapshot(
+        tasksQuery,
+        (snapshot) => {
+          if (cancelled) return;
+          const serverTasks: GmTask[] = snapshot.docs.map((doc) => ({
+            ...(doc.data() as Omit<GmTask, 'id'>),
+            id: doc.id,
+          }));
+          applyServerTasks(serverTasks, true);
+        },
+        (err) => {
+          if (cancelled) return;
+          console.warn('Realtime GM tasks listener error:', err);
+          markRealtimeSnapshotFallback();
+        }
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      unsubscribeSnapshot?.();
+    };
+  }, []);
 
   const assignTasks = (newTasks: GmTask[]) => {
     if (newTasks.length === 0) return;
-    updateStoredTasks((prev) => [...newTasks, ...prev]);
+
+    const versions = newTasks.map((task) => ({
+      task,
+      version: recordPendingTask(task),
+    }));
+
     onActivateCharacters(newTasks.map((t) => t.assignedPcId));
+
     const logEntries: DiceRollLogEntry[] = newTasks.map((t) => {
       const cue = t.revealTarget
         ? `Diff ${t.baseDifficulty} (TN ${t.baseDifficulty * 3})`
@@ -141,68 +210,128 @@ export function useGmTasks({
       };
     });
     void onPersistLogEntries(logEntries);
+
+    void (async () => {
+      try {
+        const res = await fetch('/api/gm-tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tasks: newTasks }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            typeof data?.error === 'string' ? data.error : 'Failed to save GM task.'
+          );
+        }
+        const savedList = Array.isArray(data) ? (data as GmTask[]) : newTasks;
+        const savedById = new Map(savedList.map((task) => [task.id, task]));
+        for (const { task, version } of versions) {
+          settlePendingTask(task.id, version, savedById.get(task.id));
+        }
+        onErrorRef.current?.(null);
+      } catch (err) {
+        console.error('Failed to assign GM tasks:', err);
+        for (const { task, version } of versions) {
+          settlePendingTask(task.id, version);
+        }
+        onErrorRef.current?.(
+          err instanceof Error ? err.message : 'Failed to save GM task.'
+        );
+      }
+    })();
+  };
+
+  const patchTask = (
+    taskId: string,
+    optimistic: GmTask,
+    payload:
+      | { action: 'resolve'; submission: GmTaskSubmission }
+      | { action: 'cancel' }
+      | { action: 'add_coop'; coopAction: CoopAction }
+  ) => {
+    const version = recordPendingTask(optimistic);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/gm-tasks/${taskId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            typeof data?.error === 'string' ? data.error : 'Failed to update GM task.'
+          );
+        }
+        settlePendingTask(taskId, version, data as GmTask);
+        onErrorRef.current?.(null);
+      } catch (err) {
+        console.error('Failed to update GM task:', err);
+        settlePendingTask(taskId, version);
+        onErrorRef.current?.(
+          err instanceof Error ? err.message : 'Failed to update GM task.'
+        );
+      }
+    })();
   };
 
   const resolveTask = (taskId: string, submission: GmTaskSubmission) => {
-    updateStoredTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              status: 'resolved',
-              submission,
-              resolvedAt: submission.resolvedAt,
-            }
-          : t
-      )
-    );
+    const target = tasksRef.current.find((t) => t.id === taskId);
+    if (!target) return;
+    const optimistic: GmTask = {
+      ...target,
+      status: 'resolved',
+      submission,
+      resolvedAt: submission.resolvedAt,
+    };
+    patchTask(taskId, optimistic, { action: 'resolve', submission });
   };
 
   const cancelTask = (taskId: string) => {
-    const target = getTasksSnapshot().find((t) => t.id === taskId);
-    updateStoredTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: 'cancelled' } : t))
-    );
-    if (target) {
-      onLogRoll({
-        id: makeId('log'),
-        timestamp: new Date().toISOString(),
-        entryType: 'task_cancelled',
-        taskId: target.id,
-        characterId: target.assignedPcId,
-        characterName: target.assignedPcName,
-        kind: 'task',
-        label: target.title ?? GM_TASK_TYPE_META[target.taskType].label,
-        summary: 'GM task cancelled.',
-      });
-    }
+    const target = tasksRef.current.find((t) => t.id === taskId);
+    if (!target) return;
+    const optimistic: GmTask = { ...target, status: 'cancelled' };
+    patchTask(taskId, optimistic, { action: 'cancel' });
+
+    onLogRoll({
+      id: makeId('log'),
+      timestamp: new Date().toISOString(),
+      entryType: 'task_cancelled',
+      taskId: target.id,
+      characterId: target.assignedPcId,
+      characterName: target.assignedPcName,
+      kind: 'task',
+      label: target.title ?? GM_TASK_TYPE_META[target.taskType].label,
+      summary: 'GM task cancelled.',
+    });
   };
 
   const addCoopAction = (taskId: string, action: CoopAction) => {
-    const target = getTasksSnapshot().find((t) => t.id === taskId);
-    updateStoredTasks((prev) =>
-      prev.map((t) =>
-        t.id === taskId ? { ...t, coopActions: [...t.coopActions, action] } : t
-      )
-    );
-    if (target) {
-      const detail =
-        action.kind === 'help'
-          ? `Helping ${target.assignedPcName} (+${action.helperTrained ? 2 : action.assetGrant ?? 1} asset${action.helperTrained ? ', trained' : ''})`
-          : `${COOP_ACTION_LABELS[action.kind].label} on ${target.assignedPcName}'s task`;
-      onLogRoll({
-        id: makeId('log'),
-        timestamp: action.timestamp,
-        entryType: 'coop_action',
-        taskId,
-        characterId: action.actorPcId,
-        characterName: action.actorName,
-        kind: 'task',
-        coopKind: action.kind,
-        label: COOP_ACTION_LABELS[action.kind].label,
-        summary: detail,
-      });
-    }
+    const target = tasksRef.current.find((t) => t.id === taskId);
+    if (!target) return;
+    const optimistic: GmTask = {
+      ...target,
+      coopActions: [...target.coopActions, action],
+    };
+    patchTask(taskId, optimistic, { action: 'add_coop', coopAction: action });
+
+    const detail =
+      action.kind === 'help'
+        ? `Helping ${target.assignedPcName} (+${action.helperTrained ? 2 : action.assetGrant ?? 1} asset${action.helperTrained ? ', trained' : ''})`
+        : `${COOP_ACTION_LABELS[action.kind].label} on ${target.assignedPcName}'s task`;
+    onLogRoll({
+      id: makeId('log'),
+      timestamp: action.timestamp,
+      entryType: 'coop_action',
+      taskId,
+      characterId: action.actorPcId,
+      characterName: action.actorName,
+      kind: 'task',
+      coopKind: action.kind,
+      label: COOP_ACTION_LABELS[action.kind].label,
+      summary: detail,
+    });
   };
 
   const pendingTasks = tasks.filter((t) => t.status === 'pending');

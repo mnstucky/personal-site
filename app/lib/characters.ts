@@ -1,6 +1,7 @@
-import type { DocumentData } from 'firebase-admin/firestore';
 import { normalizeCharacterRecord } from '@/app/lib/cypherRules';
 import type { CypherCharacter, LegacyCharacterRow } from '@/app/types/cypher';
+
+type FirestoreRecord = Record<string, unknown>;
 
 export type CypherCharacterDoc = Omit<CypherCharacter, 'id'>;
 
@@ -30,7 +31,7 @@ export function toCharacterDocument(
   };
 }
 
-export function toCypherCharacter(id: string, data: DocumentData): CypherCharacter {
+export function toCypherCharacter(id: string, data: FirestoreRecord): CypherCharacter {
   if (is2026Payload(data)) {
     return normalizeCharacterRecord({
       id,
@@ -61,7 +62,7 @@ export function toCypherCharacter(id: string, data: DocumentData): CypherCharact
   }
 
   return normalizeCharacterRecord({
-    ...(data as LegacyCharacterRow),
+    ...(data as unknown as LegacyCharacterRow),
     id,
   });
 }

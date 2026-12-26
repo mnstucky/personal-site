@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { toCypherCharacter } from '../../lib/characters';
+import { CHARACTERS_COLLECTION } from '../../lib/cypherCollections';
 import { CypherCharacter } from '../../types/cypher';
 import { useSyncedEntityList } from './useSyncedEntityList';
 
@@ -10,6 +12,44 @@ interface UseCharactersOptions {
 
 export function useCharacters({ onError }: UseCharactersOptions) {
   const [activeIds, setActiveIds] = useState<Set<string>>(() => new Set());
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const hasInitializedActiveRef = useRef(false);
+
+  const syncActiveCharacters = (data: CypherCharacter[]) => {
+    const incomingIds = new Set(data.map((c) => c.id));
+
+    if (!hasInitializedActiveRef.current) {
+      hasInitializedActiveRef.current = true;
+      seenIdsRef.current = new Set(incomingIds);
+      setActiveIds(new Set(incomingIds));
+      return;
+    }
+
+    const newlyAdded: string[] = [];
+    for (const id of incomingIds) {
+      if (!seenIdsRef.current.has(id)) {
+        seenIdsRef.current.add(id);
+        newlyAdded.push(id);
+      }
+    }
+
+    const removed: string[] = [];
+    for (const id of seenIdsRef.current) {
+      if (!incomingIds.has(id)) {
+        seenIdsRef.current.delete(id);
+        removed.push(id);
+      }
+    }
+
+    if (newlyAdded.length === 0 && removed.length === 0) return;
+
+    setActiveIds((prev) => {
+      const next = new Set(prev);
+      for (const id of newlyAdded) next.add(id);
+      for (const id of removed) next.delete(id);
+      return next;
+    });
+  };
 
   const {
     items: characters,
@@ -19,17 +59,17 @@ export function useCharacters({ onError }: UseCharactersOptions) {
     deleteItem: deleteCharacter,
   } = useSyncedEntityList<CypherCharacter>({
     endpoint: '/api/characters',
+    collectionName: CHARACTERS_COLLECTION,
     singularLabel: 'character',
     pluralLabel: 'characters',
     onError,
     clearErrorOnLoad: true,
     confirmDeleteMessage: 'Are you sure you want to delete this character?',
-    onLoaded: (data) => {
-      setActiveIds((prev) =>
-        prev.size === 0 && data.length > 0 ? new Set(data.map((c) => c.id)) : prev
-      );
-    },
+    mapDocument: toCypherCharacter,
+    onLoaded: syncActiveCharacters,
+    onSynced: syncActiveCharacters,
     onCreated: (newChar) => {
+      seenIdsRef.current.add(newChar.id);
       setActiveIds((prev) => {
         const next = new Set(prev);
         next.add(newChar.id);
@@ -37,6 +77,7 @@ export function useCharacters({ onError }: UseCharactersOptions) {
       });
     },
     onDeleted: (id) => {
+      seenIdsRef.current.delete(id);
       setActiveIds((prev) => {
         const next = new Set(prev);
         next.delete(id);

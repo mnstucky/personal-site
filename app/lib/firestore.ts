@@ -1,15 +1,17 @@
 import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-
-export const CHARACTERS_COLLECTION = 'characters';
-export const NPCS_COLLECTION = 'npcs';
-export const GAME_LOG_COLLECTION = 'game_log';
+export {
+  CHARACTERS_COLLECTION,
+  GAME_LOG_COLLECTION,
+  GM_TASKS_COLLECTION,
+  NPCS_COLLECTION,
+} from '@/app/lib/cypherCollections';
 
 declare global {
   var __firestoreDb: Firestore | undefined;
 }
 
-function getFirebaseApp() {
+export function getFirebaseApp() {
   if (getApps().length > 0) {
     return getApp();
   }
@@ -60,6 +62,35 @@ export function getDb(): Firestore {
     globalThis.__firestoreDb = db;
   }
   return globalThis.__firestoreDb;
+}
+
+export function getServiceAccountSigningCredentials(): {
+  clientEmail: string;
+  privateKey: string;
+} {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY) as {
+      client_email?: string;
+      private_key?: string;
+    };
+    if (serviceAccount.client_email && serviceAccount.private_key) {
+      return {
+        clientEmail: serviceAccount.client_email,
+        privateKey: serviceAccount.private_key,
+      };
+    }
+  }
+
+  if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY,
+    };
+  }
+
+  throw new Error(
+    'Firebase credentials are missing. Check FIREBASE_SERVICE_ACCOUNT_KEY (or FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY).'
+  );
 }
 
 export function describeFirestoreError(error: unknown, action: string): string {

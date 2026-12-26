@@ -1,28 +1,50 @@
 'use client';
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { EntitySyncQueue } from '../../lib/entitySyncQueue';
+import {
+  getRealtimeFirestore,
+  markRealtimeSnapshotFallback,
+  markRealtimeSnapshotLive,
+} from '../../lib/firebaseClient';
+import { mergeEntitySnapshot, upsertById } from '../../lib/realtimeMerge';
 
 interface UseSyncedEntityListOptions<T extends { id: string }> {
   endpoint: string;
+  collectionName: string;
   singularLabel: string;
   pluralLabel: string;
   onError: (message: string | null) => void;
   clearErrorOnLoad?: boolean;
   confirmDeleteMessage?: string;
+  mapDocument?: (id: string, data: Record<string, unknown>) => T;
+  sortFn?: (a: T, b: T) => number;
   onLoaded?: (items: T[]) => void;
+  onSynced?: (items: T[]) => void;
   onCreated?: (item: T) => void;
   onDeleted?: (id: string) => void;
 }
 
+function defaultMapDocument<T extends { id: string }>(
+  id: string,
+  data: Record<string, unknown>
+): T {
+  return { ...(data as Omit<T, 'id'>), id } as T;
+}
+
 export function useSyncedEntityList<T extends { id: string }>({
   endpoint,
+  collectionName,
   singularLabel,
   pluralLabel,
   onError,
   clearErrorOnLoad = false,
   confirmDeleteMessage,
+  mapDocument,
+  sortFn,
   onLoaded,
+  onSynced,
   onCreated,
   onDeleted,
 }: UseSyncedEntityListOptions<T>) {
@@ -30,12 +52,19 @@ export function useSyncedEntityList<T extends { id: string }>({
   const [isLoading, setIsLoading] = useState(true);
 
   const isMountedRef = useRef(true);
+  const hasReceivedSnapshotRef = useRef(false);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
   const onErrorRef = useRef(onError);
+  const sortFnRef = useRef(sortFn);
   const syncQueueRef = useRef<EntitySyncQueue<T> | null>(null);
 
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
+
+  useEffect(() => {
+    sortFnRef.current = sortFn;
+  }, [sortFn]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -67,7 +96,7 @@ export function useSyncedEntityList<T extends { id: string }>({
         onConfirmed: (saved) => {
           if (!isMountedRef.current) return;
           onErrorRef.current(null);
-          setItems((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+          setItems((prev) => upsertById(prev, saved, sortFnRef.current));
         },
         onError: (id, err, lastConfirmed) => {
           console.error(`Failed to update ${singularLabel}:`, err);
@@ -84,26 +113,83 @@ export function useSyncedEntityList<T extends { id: string }>({
     return syncQueueRef.current;
   };
 
+  const mapDoc = useEffectEvent((id: string, data: Record<string, unknown>): T => {
+    return mapDocument ? mapDocument(id, data) : defaultMapDocument<T>(id, data);
+  });
+
+  const applySort = useEffectEvent((list: T[]): T[] => {
+    if (!sortFn) return list;
+    return [...list].sort(sortFn);
+  });
+
   const onFetchLoaded = useEffectEvent((data: T[]) => {
+    // Ignore slower initial HTTP fetch if a live Firestore snapshot already arrived.
+    if (hasReceivedSnapshotRef.current) return;
     if (clearErrorOnLoad) {
       onError(null);
     }
-    getSyncQueue().seedMany(data);
+    const queue = getSyncQueue();
+    queue.seedMany(data);
     setItems((prev) => {
-      if (prev.length === 0) return data;
-      const fetchedIds = new Set(data.map((item) => item.id));
-      return [...data, ...prev.filter((item) => !fetchedIds.has(item.id))];
+      const merged = mergeEntitySnapshot(prev, data, {
+        isPending: (id) => queue.hasPending(id),
+        isDeleting: (id) => deletingIdsRef.current.has(id),
+        sort: sortFn,
+      });
+      return merged;
     });
-    onLoaded?.(data);
+    onLoaded?.(applySort(data));
+  });
+
+  const onSnapshotLoaded = useEffectEvent((data: T[]) => {
+    const isFirstSnapshot = !hasReceivedSnapshotRef.current;
+    hasReceivedSnapshotRef.current = true;
+    markRealtimeSnapshotLive();
+
+    if (clearErrorOnLoad && isFirstSnapshot) {
+      onError(null);
+    }
+
+    const queue = getSyncQueue();
+    const snapshotIds = new Set<string>();
+    for (const item of data) {
+      snapshotIds.add(item.id);
+      if (!queue.hasPending(item.id) && !deletingIdsRef.current.has(item.id)) {
+        queue.seed(item);
+      }
+    }
+
+    setItems((prev) => {
+      for (const existing of prev) {
+        if (!snapshotIds.has(existing.id) && !queue.hasPending(existing.id)) {
+          queue.cancel(existing.id);
+        }
+      }
+      return mergeEntitySnapshot(prev, data, {
+        isPending: (id) => queue.hasPending(id),
+        isDeleting: (id) => deletingIdsRef.current.has(id),
+        sort: sortFn,
+      });
+    });
+
+    setIsLoading(false);
+    if (onSynced) {
+      onSynced(applySort(data));
+    } else if (isFirstSnapshot) {
+      onLoaded?.(applySort(data));
+    }
   });
 
   const onFetchError = useEffectEvent((message: string) => {
+    if (hasReceivedSnapshotRef.current) return;
     onError(message);
   });
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
+    let unsubscribeSnapshot: (() => void) | null = null;
+    hasReceivedSnapshotRef.current = false;
 
     (async () => {
       try {
@@ -131,11 +217,31 @@ export function useSyncedEntityList<T extends { id: string }>({
       }
     })();
 
+    void getRealtimeFirestore().then((db) => {
+      if (cancelled || !db) return;
+      unsubscribeSnapshot = onSnapshot(
+        collection(db, collectionName),
+        (snapshot) => {
+          if (cancelled) return;
+          const items = snapshot.docs.map((doc) =>
+            mapDoc(doc.id, doc.data() as Record<string, unknown>)
+          );
+          onSnapshotLoaded(items);
+        },
+        (err) => {
+          if (cancelled) return;
+          console.warn(`Realtime ${pluralLabel} listener error:`, err);
+          markRealtimeSnapshotFallback();
+        }
+      );
+    });
+
     return () => {
       cancelled = true;
       controller.abort();
+      unsubscribeSnapshot?.();
     };
-  }, [endpoint, pluralLabel]);
+  }, [endpoint, collectionName, pluralLabel]);
 
   const createItem = async (item: T): Promise<T | null> => {
     try {
@@ -156,7 +262,7 @@ export function useSyncedEntityList<T extends { id: string }>({
       onError(null);
       const created = data as T;
       getSyncQueue().seed(created);
-      setItems((prev) => [...prev, created]);
+      setItems((prev) => upsertById(prev, created, sortFnRef.current));
       onCreated?.(created);
       return created;
     } catch (err) {
@@ -176,6 +282,7 @@ export function useSyncedEntityList<T extends { id: string }>({
 
   const deleteItem = async (id: string): Promise<boolean> => {
     if (confirmDeleteMessage && !confirm(confirmDeleteMessage)) return false;
+    deletingIdsRef.current.add(id);
     getSyncQueue().cancel(id);
     try {
       const res = await fetch(`${endpoint}/${id}`, { method: 'DELETE' });
@@ -196,6 +303,8 @@ export function useSyncedEntityList<T extends { id: string }>({
       console.error(`Failed to delete ${singularLabel}:`, err);
       onError(`Failed to delete ${singularLabel}.`);
       return false;
+    } finally {
+      deletingIdsRef.current.delete(id);
     }
   };
 
