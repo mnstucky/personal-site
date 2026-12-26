@@ -275,7 +275,7 @@ function buildOgCrdCatalog(jsSource) {
       slug: slugify(t.name),
       name: cleanText(t.name),
       genres: Array.isArray(t.genres) ? t.genres.map(cleanText).filter(Boolean) : [],
-      summary: cleanText(t.summarybrief || t.summary),
+      summary: cleanText(t.summary || t.summarybrief),
       backgrounds: Array.isArray(t.backgrounds) ? t.backgrounds.map(cleanText).filter(Boolean) : [],
       progressionMode: 'auto_scale',
       basePools: {

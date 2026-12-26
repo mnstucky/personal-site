@@ -607,7 +607,7 @@ export function CharacterCreationWizard({
             </div>
 
             {selectedType && (
-              <div className="p-2.5 rounded border border-zinc-700 bg-zinc-900/70 space-y-2">
+              <div className="p-3 rounded border border-zinc-700 bg-zinc-900/70 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-zinc-100">
                     Selected: {selectedType.name}
@@ -617,8 +617,16 @@ export function CharacterCreationWizard({
                     {selectedType.proficiencies
                       .map((p) => PROFICIENCY_LABELS[p])
                       .join(', ')}
+                    {selectedType.customWeapons?.length
+                      ? `, ${selectedType.customWeapons.join(', ')}`
+                      : ''}
                   </div>
                 </div>
+                {selectedType.summary && (
+                  <p className="text-[11px] leading-relaxed text-zinc-300">
+                    {selectedType.summary}
+                  </p>
+                )}
                 {selectedType.conversionNotes && (
                   <div className="text-[10px] text-amber-300 bg-amber-950/30 border border-amber-900/60 rounded px-2 py-1.5 space-y-0.5">
                     {selectedType.conversionNotes.map((n, i) => (
@@ -628,26 +636,32 @@ export function CharacterCreationWizard({
                 )}
 
                 {selectedType.progressionMode === 'auto_scale' ? (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="text-[10px] uppercase tracking-wider text-zinc-400">
                       Starting Abilities (Auto-Granted)
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {selectedType.startingAbilities.map((abName) => {
                         const ab = findAbilityByName(abName, 'crd_2026', crdPack, csrdPack);
                         return (
-                          <span
+                          <div
                             key={abName}
-                            title={ab?.summary}
-                            className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-[11px] text-zinc-200"
+                            className="p-2 rounded bg-zinc-950 border border-zinc-700 space-y-0.5"
                           >
-                            {abName}
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                              <span className="font-bold text-zinc-100">{abName}</span>
+                              {ab && (
+                                <span className="text-[9px] text-zinc-400">
+                                  {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
+                                </span>
+                              )}
+                            </div>
                             {ab && (
-                              <span className="text-zinc-500 ml-1">
-                                ({formatActionTimingLabel(ab.actionType)})
-                              </span>
+                              <p className="text-[10px] leading-relaxed text-zinc-400">
+                                {ab.summary}
+                              </p>
                             )}
-                          </span>
+                          </div>
                         );
                       })}
                     </div>
@@ -675,13 +689,18 @@ export function CharacterCreationWizard({
                         ))}
                       </select>
                     </div>
+                    {selectedFlavor?.summary && (
+                      <p className="text-[10px] leading-relaxed text-amber-200/80">
+                        {selectedFlavor.summary}
+                      </p>
+                    )}
 
                     <div className="text-[10px] text-zinc-300">
                       Pick {selectedType.pickCountTier1 ?? 4} Tier 1 abilities (
                       {chosenTypeTier1Abilities.length}/{selectedType.pickCountTier1 ?? 4}{' '}
                       selected):
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {(selectedType.tierAbilities?.[1] ?? []).map((abName) => {
                         const checked = chosenTypeTier1Abilities.includes(abName);
                         const ab = findAbilityByName(abName, 'csrd_2015', crdPack, csrdPack);
@@ -689,17 +708,28 @@ export function CharacterCreationWizard({
                           <button
                             key={`type_${abName}`}
                             type="button"
-                            title={ab?.summary}
                             onClick={() =>
                               toggleTypeAbility(abName, selectedType.pickCountTier1 ?? 4)
                             }
-                            className={`px-2 py-1 rounded border text-[11px] transition-colors ${
+                            className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
                               checked
-                                ? 'bg-violet-600 border-violet-500 text-white font-bold'
+                                ? 'bg-violet-600/30 border-violet-500 text-zinc-100'
                                 : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
                             }`}
                           >
-                            {abName}
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                              <span className="font-bold">{abName}</span>
+                              {ab && (
+                                <span className="text-[9px] text-zinc-400">
+                                  {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
+                                </span>
+                              )}
+                            </div>
+                            {ab && (
+                              <p className="text-[10px] leading-relaxed text-zinc-400">
+                                {ab.summary}
+                              </p>
+                            )}
                           </button>
                         );
                       })}
@@ -710,21 +740,41 @@ export function CharacterCreationWizard({
                           <button
                             key={`flavor_${abName}`}
                             type="button"
-                            title={ab?.summary}
                             onClick={() =>
                               toggleTypeAbility(abName, selectedType.pickCountTier1 ?? 4)
                             }
-                            className={`px-2 py-1 rounded border text-[11px] transition-colors ${
+                            className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
                               checked
-                                ? 'bg-amber-600 border-amber-500 text-white font-bold'
+                                ? 'bg-amber-600/30 border-amber-500 text-amber-100'
                                 : 'bg-amber-950/30 border-amber-800/70 text-amber-200 hover:border-amber-600'
                             }`}
                           >
-                            {abName} <span className="opacity-70">(Flavor)</span>
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                              <span className="font-bold">
+                                {abName} <span className="opacity-70">(Flavor)</span>
+                              </span>
+                              {ab && (
+                                <span className="text-[9px] text-amber-300/80">
+                                  {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
+                                </span>
+                              )}
+                            </div>
+                            {ab && (
+                              <p className="text-[10px] leading-relaxed text-amber-100/75">
+                                {ab.summary}
+                              </p>
+                            )}
                           </button>
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {selectedType.equipment.length > 0 && (
+                  <div className="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800">
+                    <strong className="text-zinc-300">Starting Equipment:</strong>{' '}
+                    {selectedType.equipment.join(', ')}
                   </div>
                 )}
               </div>
@@ -864,6 +914,21 @@ export function CharacterCreationWizard({
                           {selectedDescriptor.inabilities.join(' ')}
                         </div>
                       )}
+                    {selectedDescriptor.traits && selectedDescriptor.traits.length > 0 && (
+                      <div className="text-zinc-300 space-y-0.5">
+                        {selectedDescriptor.traits.map((tr, i) => (
+                          <div key={i}>
+                            <strong className="text-zinc-200">{tr.label}:</strong> {tr.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {selectedDescriptor.equipment && selectedDescriptor.equipment.length > 0 && (
+                      <div className="text-zinc-400">
+                        <strong className="text-zinc-300">Additional Equipment:</strong>{' '}
+                        {selectedDescriptor.equipment.join(' ')}
+                      </div>
+                    )}
                     {selectedDescriptor.conversionNotes && (
                       <div className="text-amber-300 bg-amber-950/30 border border-amber-900/60 rounded px-2 py-1.5 space-y-0.5">
                         {selectedDescriptor.conversionNotes.map((n, i) => (
@@ -1028,36 +1093,74 @@ export function CharacterCreationWizard({
                       ))}
                     </select>
                     {secondaryDescriptor && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {secondaryDescriptor.poolBonus.kind === 'choice' &&
-                          secondaryDescriptor.poolBonus.stats?.map((st) => (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] leading-relaxed text-zinc-300">
+                          {secondaryDescriptor.description}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {secondaryDescriptor.poolBonus.kind === 'choice' &&
+                            secondaryDescriptor.poolBonus.stats?.map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setSecondaryDescPoolChoice(st)}
+                                className={`px-2 py-0.5 rounded border capitalize text-[10px] ${
+                                  secondaryDescPoolChoice === st
+                                    ? 'bg-sky-600 border-sky-500 text-white font-bold'
+                                    : 'bg-zinc-950 border-zinc-700 text-zinc-300'
+                                }`}
+                              >
+                                +2 {st}
+                              </button>
+                            ))}
+                          {secondaryDescriptor.skillChoices?.map((sk) => (
                             <button
-                              key={st}
+                              key={sk}
                               type="button"
-                              onClick={() => setSecondaryDescPoolChoice(st)}
-                              className={`px-2 py-0.5 rounded border capitalize text-[10px] ${
-                                secondaryDescPoolChoice === st
-                                  ? 'bg-sky-600 border-sky-500 text-white font-bold'
+                              onClick={() => setSecondaryDescSkillChoice(sk)}
+                              className={`px-2 py-0.5 rounded border text-[10px] ${
+                                secondaryDescSkillChoice === sk
+                                  ? 'bg-violet-600 border-violet-500 text-white font-bold'
                                   : 'bg-zinc-950 border-zinc-700 text-zinc-300'
                               }`}
                             >
-                              +2 {st}
+                              {sk}
                             </button>
                           ))}
-                        {secondaryDescriptor.skillChoices?.map((sk) => (
-                          <button
-                            key={sk}
-                            type="button"
-                            onClick={() => setSecondaryDescSkillChoice(sk)}
-                            className={`px-2 py-0.5 rounded border text-[10px] ${
-                              secondaryDescSkillChoice === sk
-                                ? 'bg-violet-600 border-violet-500 text-white font-bold'
-                                : 'bg-zinc-950 border-zinc-700 text-zinc-300'
-                            }`}
-                          >
-                            {sk}
-                          </button>
-                        ))}
+                        </div>
+                        {secondaryDescriptor.sourcePack === 'csrd_2015' && (
+                          <div className="space-y-1 text-[10px]">
+                            {secondaryDescriptor.skills && secondaryDescriptor.skills.length > 0 && (
+                              <div className="text-emerald-300">
+                                <strong>Skills:</strong> {secondaryDescriptor.skills.join(' ')}
+                              </div>
+                            )}
+                            {secondaryDescriptor.inabilities &&
+                              secondaryDescriptor.inabilities.length > 0 && (
+                                <div className="text-rose-300">
+                                  <strong>Inabilities:</strong>{' '}
+                                  {secondaryDescriptor.inabilities.join(' ')}
+                                </div>
+                              )}
+                            {secondaryDescriptor.traits && secondaryDescriptor.traits.length > 0 && (
+                              <div className="text-zinc-300 space-y-0.5">
+                                {secondaryDescriptor.traits.map((tr, i) => (
+                                  <div key={i}>
+                                    <strong className="text-zinc-200">{tr.label}:</strong>{' '}
+                                    {tr.text}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {secondaryDescriptor.equipment &&
+                              secondaryDescriptor.equipment.length > 0 && (
+                                <div className="text-zinc-400">
+                                  <strong className="text-zinc-300">Additional Equipment:</strong>{' '}
+                                  {secondaryDescriptor.equipment.join(' ')}
+                                </div>
+                              )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1121,11 +1224,21 @@ export function CharacterCreationWizard({
             </div>
 
             {selectedFocus && (
-              <div className="p-2.5 rounded border border-zinc-700 bg-zinc-900/70 space-y-2.5">
+              <div className="p-3 rounded border border-zinc-700 bg-zinc-900/70 space-y-2.5">
                 <div>
                   <div className="font-bold text-zinc-100">{selectedFocus.name}</div>
-                  <p className="text-[11px] text-zinc-400">{selectedFocus.summary}</p>
+                  <p className="text-[11px] leading-relaxed text-zinc-300 mt-0.5">
+                    {selectedFocus.summary}
+                  </p>
                 </div>
+
+                {selectedFocus.conversionNotes && selectedFocus.conversionNotes.length > 0 && (
+                  <div className="text-[10px] text-amber-300 bg-amber-950/30 border border-amber-900/60 rounded px-2 py-1.5 space-y-0.5">
+                    {selectedFocus.conversionNotes.map((n, i) => (
+                      <div key={i}>• {n}</div>
+                    ))}
+                  </div>
+                )}
 
                 {selectedFocus.progressionMode === 'tree_choice' ? (
                   <div className="space-y-1.5">
@@ -1148,7 +1261,7 @@ export function CharacterCreationWizard({
                                   : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
                                 <span className="font-bold">{opt.name}</span>
                                 {ab && (
                                   <span className="text-[9px] text-zinc-400">
@@ -1157,7 +1270,7 @@ export function CharacterCreationWizard({
                                 )}
                               </div>
                               {ab && (
-                                <p className="text-[10px] text-zinc-400 line-clamp-2">
+                                <p className="text-[10px] leading-relaxed text-zinc-400">
                                   {ab.summary}
                                 </p>
                               )}
@@ -1168,26 +1281,44 @@ export function CharacterCreationWizard({
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
                       Legacy Linear Tier 1 Abilities (Auto-Granted):
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {(selectedFocus.tiers.find((t) => t.tier === 1)?.abilities ?? []).map(
                         (opt) => {
                           const ab = findAbilityByName(opt.name, 'csrd_2015', crdPack, csrdPack);
                           return (
-                            <span
+                            <div
                               key={opt.name}
-                              title={ab?.summary}
-                              className="px-2 py-1 rounded bg-amber-950/30 border border-amber-800/70 text-[11px] text-amber-200"
+                              className="p-2 rounded bg-amber-950/30 border border-amber-800/70 space-y-0.5"
                             >
-                              {opt.name}
-                            </span>
+                              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                <span className="font-bold text-amber-200">{opt.name}</span>
+                                {ab && (
+                                  <span className="text-[9px] text-amber-300/80">
+                                    {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
+                                  </span>
+                                )}
+                              </div>
+                              {ab && (
+                                <p className="text-[10px] leading-relaxed text-amber-100/75">
+                                  {ab.summary}
+                                </p>
+                              )}
+                            </div>
                           );
                         }
                       )}
                     </div>
+                  </div>
+                )}
+
+                {selectedFocus.equipment.length > 0 && (
+                  <div className="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800">
+                    <strong className="text-zinc-300">Additional Equipment:</strong>{' '}
+                    {selectedFocus.equipment.join(', ')}
                   </div>
                 )}
 
