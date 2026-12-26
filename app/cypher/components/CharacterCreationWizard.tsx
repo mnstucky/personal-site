@@ -371,6 +371,11 @@ export function CharacterCreationWizard({
     onCreate(previewCharacter);
   };
 
+  const findSkillByName = (skillName: string) => {
+    const target = skillName.trim().toLowerCase();
+    return crdPack?.skills.find((s) => s.name.trim().toLowerCase() === target);
+  };
+
   if (isLoadingCrd) {
     return (
       <div className="p-6 text-center text-xs text-zinc-400">
@@ -877,25 +882,50 @@ export function CharacterCreationWizard({
 
                 {selectedDescriptor.skillChoices &&
                   selectedDescriptor.skillChoices.length > 0 && (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="text-[10px] uppercase text-zinc-400">
                         Pick 1 Trained Skill:
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedDescriptor.skillChoices.map((sk) => (
-                          <button
-                            key={sk}
-                            type="button"
-                            onClick={() => setDescriptorSkillChoice(sk)}
-                            className={`px-2 py-1 rounded border text-[11px] ${
-                              descriptorSkillChoice === sk
-                                ? 'bg-violet-600 border-violet-500 text-white font-bold'
-                                : 'bg-zinc-950 border-zinc-700 text-zinc-300'
-                            }`}
-                          >
-                            {sk}
-                          </button>
-                        ))}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {selectedDescriptor.skillChoices.map((sk) => {
+                          const info = findSkillByName(sk);
+                          const selected = descriptorSkillChoice === sk;
+                          return (
+                            <button
+                              key={sk}
+                              type="button"
+                              onClick={() => setDescriptorSkillChoice(sk)}
+                              className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
+                                selected
+                                  ? 'bg-violet-600/30 border-violet-500 text-zinc-100'
+                                  : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                <span className="font-bold">{sk}</span>
+                                <span className="flex items-center gap-1">
+                                  {info?.combat && (
+                                    <span className="text-[9px] px-1 py-0.5 rounded bg-rose-950/50 border border-rose-900 text-rose-300">
+                                      Combat
+                                    </span>
+                                  )}
+                                  {info?.tierRestricted && (
+                                    <span className="text-[9px] px-1 py-0.5 rounded bg-amber-950/50 border border-amber-900 text-amber-300">
+                                      Tier-restr.
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                              <p className="text-[10px] leading-relaxed text-zinc-400">
+                                {info
+                                  ? info.description
+                                  : sk.toLowerCase() === 'similar'
+                                    ? 'Choose another similar skill with your GM.'
+                                    : 'No catalog description available.'}
+                              </p>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -1056,22 +1086,35 @@ export function CharacterCreationWizard({
                 )}
 
                 {selectedSpecies.skillChoice && selectedSpecies.skillChoice.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] text-zinc-400">Pick skill:</span>
-                    {selectedSpecies.skillChoice.map((sk) => (
-                      <button
-                        key={sk}
-                        type="button"
-                        onClick={() => setSpeciesSkillChoice(sk)}
-                        className={`px-2 py-0.5 rounded border text-[11px] ${
-                          speciesSkillChoice === sk
-                            ? 'bg-violet-600 border-violet-500 text-white'
-                            : 'bg-zinc-950 border-zinc-700 text-zinc-300'
-                        }`}
-                      >
-                        {sk}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] uppercase text-zinc-400">
+                      Pick 1 Species Skill:
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {selectedSpecies.skillChoice.map((sk) => {
+                        const info = findSkillByName(sk);
+                        const selected = speciesSkillChoice === sk;
+                        return (
+                          <button
+                            key={sk}
+                            type="button"
+                            onClick={() => setSpeciesSkillChoice(sk)}
+                            className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
+                              selected
+                                ? 'bg-violet-600/30 border-violet-500 text-zinc-100'
+                                : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                            }`}
+                          >
+                            <div className="font-bold text-[11px]">{sk}</div>
+                            {info && (
+                              <p className="text-[10px] leading-relaxed text-zinc-400">
+                                {info.description}
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -1100,41 +1143,81 @@ export function CharacterCreationWizard({
                       ))}
                     </select>
                     {secondaryDescriptor && (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         <p className="text-[11px] leading-relaxed text-zinc-300">
                           {secondaryDescriptor.description}
                         </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {secondaryDescriptor.poolBonus.kind === 'choice' &&
-                            secondaryDescriptor.poolBonus.stats?.map((st) => (
-                              <button
-                                key={st}
-                                type="button"
-                                onClick={() => setSecondaryDescPoolChoice(st)}
-                                className={`px-2 py-0.5 rounded border capitalize text-[10px] ${
-                                  secondaryDescPoolChoice === st
-                                    ? 'bg-sky-600 border-sky-500 text-white font-bold'
-                                    : 'bg-zinc-950 border-zinc-700 text-zinc-300'
-                                }`}
-                              >
-                                +2 {st}
-                              </button>
-                            ))}
-                          {secondaryDescriptor.skillChoices?.map((sk) => (
-                            <button
-                              key={sk}
-                              type="button"
-                              onClick={() => setSecondaryDescSkillChoice(sk)}
-                              className={`px-2 py-0.5 rounded border text-[10px] ${
-                                secondaryDescSkillChoice === sk
-                                  ? 'bg-violet-600 border-violet-500 text-white font-bold'
-                                  : 'bg-zinc-950 border-zinc-700 text-zinc-300'
-                              }`}
-                            >
-                              {sk}
-                            </button>
-                          ))}
-                        </div>
+                        {secondaryDescriptor.poolBonus.kind === 'choice' &&
+                          secondaryDescriptor.poolBonus.stats && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[10px] uppercase text-zinc-400">
+                                Pick +{secondaryDescriptor.poolBonus.amount ?? 2} Pool:
+                              </span>
+                              {secondaryDescriptor.poolBonus.stats.map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={() => setSecondaryDescPoolChoice(st)}
+                                  className={`px-2 py-0.5 rounded border capitalize text-[10px] ${
+                                    secondaryDescPoolChoice === st
+                                      ? 'bg-sky-600 border-sky-500 text-white font-bold'
+                                      : 'bg-zinc-950 border-zinc-700 text-zinc-300'
+                                  }`}
+                                >
+                                  +2 {st}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        {secondaryDescriptor.skillChoices &&
+                          secondaryDescriptor.skillChoices.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="text-[10px] uppercase text-zinc-400">
+                                Pick 1 Trained Skill:
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {secondaryDescriptor.skillChoices.map((sk) => {
+                                  const info = findSkillByName(sk);
+                                  const selected = secondaryDescSkillChoice === sk;
+                                  return (
+                                    <button
+                                      key={sk}
+                                      type="button"
+                                      onClick={() => setSecondaryDescSkillChoice(sk)}
+                                      className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
+                                        selected
+                                          ? 'bg-violet-600/30 border-violet-500 text-zinc-100'
+                                          : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                        <span className="font-bold">{sk}</span>
+                                        <span className="flex items-center gap-1">
+                                          {info?.combat && (
+                                            <span className="text-[9px] px-1 py-0.5 rounded bg-rose-950/50 border border-rose-900 text-rose-300">
+                                              Combat
+                                            </span>
+                                          )}
+                                          {info?.tierRestricted && (
+                                            <span className="text-[9px] px-1 py-0.5 rounded bg-amber-950/50 border border-amber-900 text-amber-300">
+                                              Tier-restr.
+                                            </span>
+                                          )}
+                                        </span>
+                                      </div>
+                                      <p className="text-[10px] leading-relaxed text-zinc-400">
+                                        {info
+                                          ? info.description
+                                          : sk.toLowerCase() === 'similar'
+                                            ? 'Choose another similar skill with your GM.'
+                                            : 'No catalog description available.'}
+                                      </p>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         {secondaryDescriptor.sourcePack === 'csrd_2015' && (
                           <div className="space-y-1 text-[10px]">
                             {secondaryDescriptor.skills && secondaryDescriptor.skills.length > 0 && (
