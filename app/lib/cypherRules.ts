@@ -222,7 +222,9 @@ export function formatCharacterSentence(char: CypherCharacter): string {
   if (char.sentence.customSentence?.trim()) {
     return char.sentence.customSentence.trim();
   }
-  const desc = char.sentence.descriptor?.name?.trim() || '___';
+  const primaryDesc = char.sentence.descriptor?.name?.trim() || '___';
+  const secondaryDesc = char.sentence.secondaryDescriptor?.name?.trim();
+  const desc = secondaryDesc ? `${primaryDesc}, ${secondaryDesc}` : primaryDesc;
   const species = char.sentence.species?.name?.trim();
   const type = char.sentence.type?.name?.trim() || '___';
   const focus = char.sentence.focus?.name?.trim() || '___';

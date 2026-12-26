@@ -32,6 +32,16 @@ import {
   setWeaponAttackMode,
 } from '../../lib/cypherRules';
 
+import {
+  applyDescriptorToCharacter,
+  catalogAbilityToCharacterAbility,
+  catalogSkillToSkillEntry,
+} from '../../lib/cypherCatalog';
+import {
+  CatalogPickerModal,
+  type CatalogPickerKind,
+} from './CatalogPickerModal';
+
 interface CharacterSheetEditorProps {
   character?: CypherCharacter;
   onSave: (char: CypherCharacter) => void;
@@ -72,6 +82,7 @@ export function CharacterSheetEditor({
   const [form, setForm] = useState<CypherCharacter>(
     () => character ?? createDefaultCypherCharacter()
   );
+  const [pickerKind, setPickerKind] = useState<CatalogPickerKind | null>(null);
 
   const updateStat = (stat: StatName, field: 'currentPool' | 'maxPool' | 'edge', value: number) => {
     setForm((prev) => ({
@@ -244,70 +255,110 @@ export function CharacterSheetEditor({
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
           <Field label="Descriptor">
-            <input
-              value={form.sentence.descriptor.name}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  sentence: {
-                    ...prev.sentence,
-                    descriptor: { ...prev.sentence.descriptor, name: e.target.value },
-                  },
-                }))
-              }
-              className={inputCls}
-              placeholder="e.g. Clever"
-            />
+            <div className="flex gap-1">
+              <input
+                value={form.sentence.descriptor.name}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    sentence: {
+                      ...prev.sentence,
+                      descriptor: { ...prev.sentence.descriptor, name: e.target.value },
+                    },
+                  }))
+                }
+                className={inputCls}
+                placeholder="e.g. Clever"
+              />
+              <button
+                type="button"
+                onClick={() => setPickerKind('descriptor')}
+                className="px-1.5 py-1 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-violet-300 hover:bg-zinc-800 shrink-0"
+                title="Browse SRD Descriptors"
+              >
+                SRD
+              </button>
+            </div>
           </Field>
           <Field label="Species (Optional)">
-            <input
-              value={form.sentence.species?.name ?? ''}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  sentence: {
-                    ...prev.sentence,
-                    species: e.target.value
-                      ? { id: prev.sentence.species?.id ?? makeId('sp'), name: e.target.value }
-                      : undefined,
-                  },
-                }))
-              }
-              className={inputCls}
-              placeholder="Optional"
-            />
+            <div className="flex gap-1">
+              <input
+                value={form.sentence.species?.name ?? ''}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    sentence: {
+                      ...prev.sentence,
+                      species: e.target.value
+                        ? { id: prev.sentence.species?.id ?? makeId('sp'), name: e.target.value }
+                        : undefined,
+                    },
+                  }))
+                }
+                className={inputCls}
+                placeholder="Optional"
+              />
+              <button
+                type="button"
+                onClick={() => setPickerKind('species')}
+                className="px-1.5 py-1 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-violet-300 hover:bg-zinc-800 shrink-0"
+                title="Browse 2026 SRD Species"
+              >
+                SRD
+              </button>
+            </div>
           </Field>
           <Field label="Type">
-            <input
-              value={form.sentence.type.name}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  sentence: {
-                    ...prev.sentence,
-                    type: { ...prev.sentence.type, name: e.target.value },
-                  },
-                }))
-              }
-              className={inputCls}
-              placeholder="e.g. Explorer"
-            />
+            <div className="flex gap-1">
+              <input
+                value={form.sentence.type.name}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    sentence: {
+                      ...prev.sentence,
+                      type: { ...prev.sentence.type, name: e.target.value },
+                    },
+                  }))
+                }
+                className={inputCls}
+                placeholder="e.g. Explorer"
+              />
+              <button
+                type="button"
+                onClick={() => setPickerKind('type')}
+                className="px-1.5 py-1 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-violet-300 hover:bg-zinc-800 shrink-0"
+                title="Browse SRD Types"
+              >
+                SRD
+              </button>
+            </div>
           </Field>
           <Field label="Focus">
-            <input
-              value={form.sentence.focus.name}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  sentence: {
-                    ...prev.sentence,
-                    focus: { ...prev.sentence.focus, name: e.target.value },
-                  },
-                }))
-              }
-              className={inputCls}
-              placeholder="e.g. Bears a Halo of Fire"
-            />
+            <div className="flex gap-1">
+              <input
+                value={form.sentence.focus.name}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    sentence: {
+                      ...prev.sentence,
+                      focus: { ...prev.sentence.focus, name: e.target.value },
+                    },
+                  }))
+                }
+                className={inputCls}
+                placeholder="e.g. Bears a Halo of Fire"
+              />
+              <button
+                type="button"
+                onClick={() => setPickerKind('focus')}
+                className="px-1.5 py-1 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-violet-300 hover:bg-zinc-800 shrink-0"
+                title="Browse SRD Foci"
+              >
+                SRD
+              </button>
+            </div>
           </Field>
         </div>
       </section>
@@ -582,28 +633,37 @@ export function CharacterSheetEditor({
         <section className="space-y-2 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">
           <div className="flex justify-between items-center">
             <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">Skills</h3>
-            <button
-              type="button"
-              onClick={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  skills: [
-                    ...prev.skills,
-                    {
-                      id: makeId('sk'),
-                      name: '',
-                      level: 'trained',
-                      isTierRestricted: false,
-                      isCombatSkill: false,
-                      defaultStat: 'intellect',
-                    },
-                  ],
-                }))
-              }
-              className="text-[10px] text-violet-400 hover:text-violet-300"
-            >
-              + Add Skill
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerKind('skill')}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    skills: [
+                      ...prev.skills,
+                      {
+                        id: makeId('sk'),
+                        name: '',
+                        level: 'trained',
+                        isTierRestricted: false,
+                        isCombatSkill: false,
+                        defaultStat: 'intellect',
+                      },
+                    ],
+                  }))
+                }
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                + Add Skill
+              </button>
+            </div>
           </div>
           <div className="space-y-2">
             {form.skills.map((s, i) => (
@@ -766,28 +826,37 @@ export function CharacterSheetEditor({
             <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
               Special Abilities
             </h3>
-            <button
-              type="button"
-              onClick={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  abilities: [
-                    ...prev.abilities,
-                    {
-                      id: makeId('ab'),
-                      name: '',
-                      actionType: 'action',
-                      cost: { stat: 'intellect', amount: 0 },
-                      duration: 'instant',
-                      description: '',
-                    },
-                  ],
-                }))
-              }
-              className="text-[10px] text-violet-400 hover:text-violet-300"
-            >
-              + Add Ability
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerKind('ability')}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    abilities: [
+                      ...prev.abilities,
+                      {
+                        id: makeId('ab'),
+                        name: '',
+                        actionType: 'action',
+                        cost: { stat: 'intellect', amount: 0 },
+                        duration: 'instant',
+                        description: '',
+                      },
+                    ],
+                  }))
+                }
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                + Add Ability
+              </button>
+            </div>
           </div>
           <div className="space-y-2">
             {form.abilities.map((a, i) => (
@@ -1581,6 +1650,96 @@ export function CharacterSheetEditor({
             Create Character
           </button>
         </div>
+      )}
+
+      {pickerKind && (
+        <CatalogPickerModal
+          kind={pickerKind}
+          onClose={() => setPickerKind(null)}
+          onSelectDescriptor={(desc, applyModifiers) => {
+            if (applyModifiers) {
+              setForm((prev) => applyDescriptorToCharacter(prev, desc));
+            } else {
+              setForm((prev) => ({
+                ...prev,
+                sentence: {
+                  ...prev.sentence,
+                  descriptor: {
+                    id: desc.id,
+                    name: desc.name,
+                    summary: desc.description,
+                    sourcePack: desc.sourcePack,
+                    ...(desc.conversionNotes ? { conversionNotes: desc.conversionNotes } : {}),
+                    ...(desc.rawSourceText ? { rawSourceText: desc.rawSourceText } : {}),
+                  },
+                },
+              }));
+            }
+          }}
+          onSelectSpecies={(sp) => {
+            setForm((prev) => ({
+              ...prev,
+              sentence: {
+                ...prev.sentence,
+                species: {
+                  id: sp.id,
+                  name: sp.name,
+                  summary: sp.summary,
+                  sourcePack: sp.sourcePack,
+                },
+              },
+            }));
+          }}
+          onSelectType={(tp, applyProficiencies) => {
+            setForm((prev) => ({
+              ...prev,
+              proficiencies: applyProficiencies
+                ? [...new Set([...prev.proficiencies, ...tp.proficiencies])]
+                : prev.proficiencies,
+              sentence: {
+                ...prev.sentence,
+                type: {
+                  id: tp.id,
+                  name: tp.name,
+                  summary: tp.summary,
+                  sourcePack: tp.sourcePack,
+                  ...(tp.conversionNotes ? { conversionNotes: tp.conversionNotes } : {}),
+                },
+              },
+            }));
+          }}
+          onSelectFocus={(fc) => {
+            setForm((prev) => ({
+              ...prev,
+              sentence: {
+                ...prev.sentence,
+                focus: {
+                  id: fc.id,
+                  name: fc.name,
+                  summary: fc.summary,
+                  sourcePack: fc.sourcePack,
+                  chosenNodeIds: prev.sentence.focus.chosenNodeIds ?? [],
+                  ...(fc.conversionNotes ? { conversionNotes: fc.conversionNotes } : {}),
+                },
+              },
+            }));
+          }}
+          onSelectSkill={(sk) => {
+            setForm((prev) => ({
+              ...prev,
+              skills: [...prev.skills, catalogSkillToSkillEntry(sk)],
+            }));
+          }}
+          onSelectAbility={(ab) => {
+            setForm((prev) => ({
+              ...prev,
+              abilities: [
+                ...prev.abilities,
+                catalogAbilityToCharacterAbility(ab, { grantedBy: 'manual' }),
+              ],
+            }));
+          }}
+        />
       )}
     </form>
   );

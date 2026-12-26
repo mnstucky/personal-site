@@ -1,0 +1,210 @@
+import type { ProficiencyCategory, StatName, Tier } from './cypher';
+
+export type CatalogSourcePack = 'crd_2026' | 'csrd_2015';
+
+export type CatalogActionTiming =
+  | 'first_action'
+  | 'action'
+  | 'last_action'
+  | 'enabler'
+  | 'part_of_action'
+  | 'reaction'
+  | 'extended'
+  | 'passive';
+
+export interface CatalogSkill {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  description: string;
+  combat: boolean;
+  tierRestricted: boolean;
+  sidebar?: string;
+  ref: string[];
+}
+
+export interface CatalogDescriptorPoolBonus {
+  /** 'might' | 'speed' | 'intellect' | 'choice' | 'custom' | 'none' */
+  kind: 'single' | 'choice' | 'modifiers' | 'none';
+  /** For OG-CRD single or choice bonuses (always +2) */
+  amount?: number;
+  /** Eligible stats for 'single' or 'choice' */
+  stats?: StatName[];
+  /** Explicit per-stat deltas for OG-CSRD (e.g. Clumsy: { speed: -2, might: 2 }) */
+  modifiers?: Partial<Record<StatName, number>>;
+  /** Free points to divide among pools (e.g. Hideous: 4) */
+  bonusChoicePoints?: number;
+}
+
+export interface CatalogDescriptorTrait {
+  label: string;
+  text: string;
+}
+
+export interface CatalogDescriptor {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  description: string;
+  poolBonus: CatalogDescriptorPoolBonus;
+  /** OG-CRD: pick 1 of these skill names */
+  skillChoices?: string[];
+  /** OG-CSRD: granted skill statements */
+  skills?: string[];
+  /** OG-CSRD: inabilities */
+  inabilities?: string[];
+  /** OG-CSRD: non-skill traits / quirks */
+  traits?: CatalogDescriptorTrait[];
+  /** OG-CSRD: starting gear strings */
+  equipment?: string[];
+  /** OG-CSRD: armor bonus converted to +Block ease */
+  armorBonus?: number;
+  /** OG-CSRD: recovery roll bonus */
+  recoveryBonus?: number;
+  rawSourceText?: string;
+  conversionNotes?: string[];
+  ref: string[];
+}
+
+export interface CatalogSpecies {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  genres: string[];
+  summary: string;
+  skill?: string;
+  skillQualifier?: string;
+  skillChoice?: string[];
+  resistance?: string;
+  damage?: string;
+  noGmiDefense?: string;
+  extraMinorWounds?: number;
+  benefits: string[];
+  ref: string[];
+}
+
+export interface CatalogType {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  genres: string[];
+  summary: string;
+  backgrounds?: string[];
+  progressionMode: 'auto_scale' | 'pick_per_tier';
+  /**
+   * OG-CRD: bonuses added on top of 2026 core character (8/8/8 + 6 flex).
+   * OG-CSRD: starting base pools (e.g. Warrior 10/10/8) + 6 flex.
+   */
+  basePools: {
+    might: number;
+    speed: number;
+    intellect: number;
+  };
+  bonusPoolPoints: number;
+  edge: {
+    might: number;
+    speed: number;
+    intellect: number;
+    /** e.g. OG-CSRD Warrior chooses 1 in Might OR Speed */
+    choiceBetween?: StatName[];
+    /** e.g. OG-CRD types give +1 Edge to one stat of choice */
+    choiceAmount?: number;
+  };
+  woundsBonus: {
+    minor: number;
+    moderate: number;
+  };
+  proficiencies: ProficiencyCategory[];
+  customWeapons?: string[];
+  cypherLimit: number;
+  superheroRank?: number;
+  powerShifts?: number;
+  /** OG-CRD starting abilities granted immediately */
+  startingAbilities: string[];
+  /** OG-CSRD pick-N abilities at Tier 1 */
+  pickCountTier1?: number;
+  /** OG-CSRD ability names grouped by tier (1–6) */
+  tierAbilities?: Partial<Record<Tier, string[]>>;
+  equipment: string[];
+  conversionNotes?: string[];
+  rawSourceText?: string;
+  ref: string[];
+}
+
+export interface CatalogFlavor {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  summary: string;
+  tiers: Partial<Record<Tier, string[]>>;
+  ref: string[];
+}
+
+export interface CatalogFocusAbilityOption {
+  name: string;
+  /** OG-CRD prerequisites within the Focus */
+  req?: string[];
+  /** Optional alternative ability names (e.g. OG-CSRD "A or B") */
+  alternatives?: string[];
+}
+
+export interface CatalogFocusTier {
+  tier: Tier;
+  abilities: CatalogFocusAbilityOption[];
+}
+
+export interface CatalogFocus {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  genres: Array<{ name: string; theme?: string }>;
+  summary: string;
+  progressionMode: 'tree_choice' | 'linear_grant';
+  equipment: string[];
+  tiers: CatalogFocusTier[];
+  conversionNotes?: string[];
+  ref: string[];
+}
+
+export interface CatalogAbility {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  cost?: number;
+  costPool?: StatName;
+  isVariableCost?: boolean;
+  actionType: CatalogActionTiming;
+  actionText?: string;
+  genreRestricted?: boolean;
+  note?: string;
+  effects: string[];
+  summary: string;
+  rawSourceText?: string;
+  conversionNotes?: string[];
+  ref: string[];
+}
+
+export interface CypherCatalogPack {
+  schemaVersion: 'cypher-catalog-v1';
+  sourcePack: CatalogSourcePack;
+  label: string;
+  sourceUrl: string;
+  version: string;
+  updated: string;
+  license: string;
+  attribution: string;
+  skills: CatalogSkill[];
+  descriptors: CatalogDescriptor[];
+  species: CatalogSpecies[];
+  types: CatalogType[];
+  flavors: CatalogFlavor[];
+  foci: CatalogFocus[];
+  abilities: CatalogAbility[];
+}
