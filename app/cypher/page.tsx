@@ -56,7 +56,14 @@ export default function CypherDashboard() {
     activateCharacters,
   } = useCharacters({ onError: setError });
 
-  const { npcs, createNpc, updateNpc, deleteNpc } = useNpcs({ onError: setError });
+  const {
+    npcs,
+    activeIds: activeNpcIds,
+    createNpc,
+    updateNpc,
+    deleteNpc,
+    toggleActive: toggleNpcActive,
+  } = useNpcs({ onError: setError });
 
   const { rollLog, isLoadingLog, persistLogEntries, logRoll, addNote, clearLog } =
     useGameLog({ onError: setError });
@@ -89,6 +96,11 @@ export default function CypherDashboard() {
     if (created) {
       setShowNpcModal(false);
     }
+  };
+
+  const handleToggleNpcActive = (id: string) => {
+    toggleNpcActive(id);
+    setExpandedNpcId((prev) => (prev === id ? null : prev));
   };
 
   const handleDeleteNpc = async (id: string) => {
@@ -218,6 +230,8 @@ export default function CypherDashboard() {
 
   const activeCharacters = characters.filter((c) => activeIds.has(c.id));
   const hiddenCharacters = characters.filter((c) => !activeIds.has(c.id));
+  const activeNpcs = npcs.filter((n) => activeNpcIds.has(n.id));
+  const hiddenNpcs = npcs.filter((n) => !activeNpcIds.has(n.id));
   const expandedChar = characters.find((c) => c.id === expandedId) ?? null;
   const expandedNpc = npcs.find((n) => n.id === expandedNpcId) ?? null;
   const expandedCharPendingTasks = expandedChar
@@ -231,7 +245,8 @@ export default function CypherDashboard() {
       <CypherTopBar
         activeCharacters={activeCharacters}
         hiddenCharacters={hiddenCharacters}
-        npcs={npcs}
+        activeNpcs={activeNpcs}
+        hiddenNpcs={hiddenNpcs}
         isLoadingCharacters={isLoadingCharacters}
         expandedId={expandedId}
         expandedNpcId={expandedNpcId}
@@ -242,7 +257,7 @@ export default function CypherDashboard() {
         onSelectCharacter={handleSelectCharacter}
         onToggleActive={handleToggleActive}
         onSelectNpc={handleSelectNpc}
-        onDeleteNpc={handleDeleteNpc}
+        onToggleNpcActive={handleToggleNpcActive}
         onToggleShowHidden={() => setShowHidden((prev) => !prev)}
         onCreateNew={handleCreateNew}
         onOpenNpcModal={() => setShowNpcModal(true)}

@@ -12,7 +12,8 @@ import {
 interface CypherTopBarProps {
   activeCharacters: CypherCharacter[];
   hiddenCharacters: CypherCharacter[];
-  npcs: NpcTarget[];
+  activeNpcs: NpcTarget[];
+  hiddenNpcs: NpcTarget[];
   isLoadingCharacters: boolean;
   expandedId: string | null;
   expandedNpcId: string | null;
@@ -23,7 +24,7 @@ interface CypherTopBarProps {
   onSelectCharacter: (id: string) => void;
   onToggleActive: (id: string) => void;
   onSelectNpc: (id: string) => void;
-  onDeleteNpc: (id: string) => void;
+  onToggleNpcActive: (id: string) => void;
   onToggleShowHidden: () => void;
   onCreateNew: () => void;
   onOpenNpcModal: () => void;
@@ -34,7 +35,8 @@ interface CypherTopBarProps {
 export function CypherTopBar({
   activeCharacters,
   hiddenCharacters,
-  npcs,
+  activeNpcs,
+  hiddenNpcs,
   isLoadingCharacters,
   expandedId,
   expandedNpcId,
@@ -45,7 +47,7 @@ export function CypherTopBar({
   onSelectCharacter,
   onToggleActive,
   onSelectNpc,
-  onDeleteNpc,
+  onToggleNpcActive,
   onToggleShowHidden,
   onCreateNew,
   onOpenNpcModal,
@@ -70,7 +72,7 @@ export function CypherTopBar({
             />
             Loading characters...
           </span>
-        ) : activeCharacters.length === 0 && npcs.length === 0 ? (
+        ) : activeCharacters.length === 0 && activeNpcs.length === 0 ? (
           <span className="text-[11px] text-zinc-600 px-1 whitespace-nowrap">
             No active characters
           </span>
@@ -122,10 +124,10 @@ export function CypherTopBar({
         )}
 
         {/* NPC / Object Target Pills */}
-        {npcs.length > 0 && (
+        {activeNpcs.length > 0 && (
           <>
             <div className="h-5 w-px bg-zinc-800 mx-1 shrink-0" aria-hidden="true" />
-            {npcs.map((npc) => {
+            {activeNpcs.map((npc) => {
               const defeated = isNpcDefeated(npc);
               const isSelected = expandedNpcId === npc.id;
               const isObject = npc.kind === 'object';
@@ -159,11 +161,11 @@ export function CypherTopBar({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDeleteNpc(npc.id);
+                      onToggleNpcActive(npc.id);
                     }}
                     className="text-zinc-600 hover:text-red-400 transition-colors leading-none"
-                    title={`Remove ${npc.name}`}
-                    aria-label={`Remove ${npc.name}`}
+                    title={`Hide ${npc.name}`}
+                    aria-label={`Hide ${npc.name}`}
                   >
                     ×
                   </button>
@@ -219,7 +221,9 @@ export function CypherTopBar({
               : 'border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
           }`}
         >
-          {showHidden ? 'Close Hidden' : `Hidden (${hiddenCharacters.length})`}
+          {showHidden
+            ? 'Close Hidden'
+            : `Hidden (${hiddenCharacters.length + hiddenNpcs.length})`}
         </button>
         <button
           type="button"
@@ -259,32 +263,59 @@ export function CypherTopBar({
           </button>
         )}
 
-        {/* Hidden Characters Drawer */}
+        {/* Hidden Characters & NPCs Drawer */}
         {showHidden && (
-          <div className="absolute top-full right-0 mt-1.5 z-40 w-64 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-3 overflow-y-auto max-h-[70vh]">
-            <h2 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
-              Hidden Characters
-            </h2>
-            {hiddenCharacters.length === 0 && (
-              <p className="text-xs text-zinc-600">No hidden characters.</p>
-            )}
-            <div className="space-y-1">
-              {hiddenCharacters.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex justify-between items-center p-1.5 rounded hover:bg-zinc-800 group"
-                >
-                  <span className="text-xs truncate">{c.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => onToggleActive(c.id)}
-                    className="text-xs text-violet-400 opacity-0 group-hover:opacity-100 transition-opacity"
+          <div className="absolute top-full right-0 mt-1.5 z-40 w-64 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-3 overflow-y-auto max-h-[70vh] space-y-3">
+            <div>
+              <h2 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
+                Hidden Characters
+              </h2>
+              {hiddenCharacters.length === 0 && (
+                <p className="text-xs text-zinc-600">No hidden characters.</p>
+              )}
+              <div className="space-y-1">
+                {hiddenCharacters.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex justify-between items-center p-1.5 rounded hover:bg-zinc-800 group"
                   >
-                    Activate
-                  </button>
-                </div>
-              ))}
+                    <span className="text-xs truncate">{c.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleActive(c.id)}
+                      className="text-xs text-violet-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      Activate
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
+
+            {hiddenNpcs.length > 0 && (
+              <div className="pt-2 border-t border-zinc-800">
+                <h2 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
+                  Hidden NPCs
+                </h2>
+                <div className="space-y-1">
+                  {hiddenNpcs.map((npc) => (
+                    <div
+                      key={npc.id}
+                      className="flex justify-between items-center p-1.5 rounded hover:bg-zinc-800 group"
+                    >
+                      <span className="text-xs truncate">{npc.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleNpcActive(npc.id)}
+                        className="text-xs text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        Activate
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
