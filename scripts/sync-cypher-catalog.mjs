@@ -1,0 +1,907 @@
+#!/usr/bin/env node
+/**
+ * Syncs prebuilt Cypher System character creation options from the official
+ * open-licensed reference documents:
+ *   - OG-CRD (2026 edition):  https://github.com/callmepartario/og-crd
+ *   - OG-CSRD (2015–2025):    https://github.com/callmepartario/og-csrd
+ *
+ * Outputs normalized, 2026-first JSON catalogs into app/data/cypherCatalog/.
+ *
+ * Usage:
+ *   npm run sync:catalog
+ *   node scripts/sync-cypher-catalog.mjs --crd /path/to/og-crd.js --csrd /path/to/og-csrd.html
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const OG_CRD_URL = 'https://raw.githubusercontent.com/callmepartario/og-crd/main/js/og-crd.js';
+const OG_CSRD_URL = 'https://raw.githubusercontent.com/callmepartario/og-csrd/main/index.html';
+const OUT_DIR = path.resolve(process.cwd(), 'app/data/cypherCatalog');
+
+const ENTITY_MAP = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  mldr: '…',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  minus: '−',
+  times: '×',
+  dagger: '†',
+  ddagger: '‡',
+  copy: '©',
+  deg: '°',
+  frac12: '½',
+  frac14: '¼',
+  frac34: '¾',
+};
+
+function decodeEntities(str) {
+  return String(str)
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&([a-zA-Z0-9]+);/g, (m, name) => (name in ENTITY_MAP ? ENTITY_MAP[name] : m));
+}
+
+function cleanText(raw) {
+  if (raw == null) return '';
+  let s = String(raw);
+  // Fix occasional malformed upstream anchor fragment in OG-CRD like:
+  // "for a #low-power-manifest-cypherslow-power cypher</a>"
+  s = s.replace(/#[a-z0-9-]+(?=(?:low|medium|advanced)-power)/gi, '');
+  // Preserve paragraph / list breaks lightly as spaces before stripping tags
+  s = s.replace(/<br\s*\/?>/gi, ' ');
+  s = s.replace(/<\/(?:p|li|tr|div)>/gi, ' ');
+  s = s.replace(/<[^>]+>/g, '');
+  s = decodeEntities(s);
+  s = s.replace(/\s+/g, ' ').trim();
+  // Clean spaces before punctuation
+  s = s.replace(/\s+([,.;:!?])/g, '$1');
+  return s;
+}
+
+function slugify(name) {
+  return cleanText(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function cleanRef(ref) {
+  if (!ref) return [];
+  if (Array.isArray(ref)) return ref.map((r) => cleanText(r)).filter(Boolean);
+  const t = cleanText(ref);
+  return t ? [t] : [];
+}
+
+function normalizeStat(raw) {
+  const s = cleanText(raw).toLowerCase();
+  if (s.includes('might')) return 'might';
+  if (s.includes('speed')) return 'speed';
+  if (s.includes('intellect')) return 'intellect';
+  return undefined;
+}
+
+function parseAbilityActionTiming(effectsText, explicitAction) {
+  const joined = `${explicitAction ?? ''} ${effectsText}`.trim();
+  const tail = effectsText.slice(-180);
+
+  if (/\bFirst action\b/i.test(tail) || /\bFirst action\b/i.test(explicitAction ?? '')) {
+    return { actionType: 'first_action', actionText: 'First action' };
+  }
+  if (/\bLast action\b/i.test(tail) || /\bLast action\b/i.test(explicitAction ?? '')) {
+    return { actionType: 'last_action', actionText: 'Last action' };
+  }
+  if (/\bReaction\b/i.test(tail)) {
+    return { actionType: 'reaction', actionText: 'Reaction' };
+  }
+  if (/\bAction to initiate\b/i.test(tail)) {
+    return { actionType: 'action', actionText: 'Action to initiate' };
+  }
+  if (/\bAction\b/i.test(tail) && !/\bEnabler\b/i.test(tail)) {
+    return { actionType: 'action', actionText: 'Action' };
+  }
+  if (/\bAction\b/i.test(tail) && /\bEnabler\b/i.test(tail)) {
+    return { actionType: 'action', actionText: 'Action / Enabler' };
+  }
+  if (/\bEnabler\b/i.test(tail)) {
+    return { actionType: 'enabler', actionText: 'Enabler' };
+  }
+  if (/\bPart of (?:the |your )?action\b/i.test(joined)) {
+    return { actionType: 'part_of_action', actionText: 'Part of action' };
+  }
+  if (/\bAction\b/i.test(joined) && !/\bEnabler\b/i.test(joined)) {
+    return { actionType: 'action', actionText: 'Action' };
+  }
+  return { actionType: 'passive', actionText: undefined };
+}
+
+function detectLegacyConversionNotes(text, context = 'ability') {
+  const notes = [];
+  const lower = text.toLowerCase();
+
+  if (/damage track|impaired|debilitated|hale/.test(lower)) {
+    notes.push(
+      'References 2015–2025 Damage Track (Hale/Impaired/Debilitated). Under 2026 rules, track damage via Wounds (Minor / Moderate / Major); treat "move down 1 step on damage track" as 1 moderate wound (GM override available).'
+    );
+  }
+  if (/speed defense/.test(lower)) {
+    notes.push('Maps "Speed defense" to Dodge (Speed) under 2026 rules.');
+  }
+  if (/\+\d+\s+to\s+armor\b|\bpoint[s]?\s+of\s+armor\b|\bgain\s+\d+\s+armor\b|\barmor\s+bonus\b/.test(lower)) {
+    notes.push(
+      'References flat legacy Armor points. Under 2026 rules, convert Armor bonuses to Block (Might) ease or Armor proficiency (GM override available).'
+    );
+  }
+  if (/practiced in armor|trained without armor|mastery in armor/.test(lower)) {
+    notes.push('Maps legacy armor practice to 2026 "Freely use" armor proficiencies.');
+  }
+  if (/practiced with (?:all|medium|heavy|light) weapons/.test(lower)) {
+    notes.push('Maps legacy weapon practice to 2026 "Freely use" weapon proficiencies.');
+  }
+  if (/skill with attacks|skill with defense|attacking|defending/.test(lower) && context === 'ability') {
+    notes.push('Combat skill training may be tier-restricted under 2026 rules (Tier 2 Trained / Tier 4 Specialized unless bypassed by ability/GM).');
+  }
+  if (/1[–-]action|one[- ]action|ten[- ]minute|one[- ]hour|ten[- ]hour/.test(lower) && /recovery roll/.test(lower)) {
+    // Recovery rolls exist identically in 2026; only note if phrasing mentions Pool-as-health
+    if (/pool(?:s)? (?:are|is) 0/.test(lower)) {
+      notes.push('In 2026 rules, 0 Pool does not directly kill you—death occurs when Major Wounds fill.');
+    }
+  }
+  return [...new Set(notes)];
+}
+
+function parseDescriptorPoolBonusCrd(poolRaw) {
+  const s = cleanText(poolRaw);
+  const lower = s.toLowerCase();
+  const hasM = lower.includes('might');
+  const hasS = lower.includes('speed');
+  const hasI = lower.includes('intellect');
+  const stats = [];
+  if (hasM) stats.push('might');
+  if (hasS) stats.push('speed');
+  if (hasI) stats.push('intellect');
+  if (stats.length === 1) {
+    return { kind: 'single', amount: 2, stats };
+  }
+  if (stats.length > 1) {
+    return { kind: 'choice', amount: 2, stats };
+  }
+  return { kind: 'none' };
+}
+
+function extractTextBlocks(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .flatMap((entry) => (Array.isArray(entry) ? extractTextBlocks(entry) : [cleanText(entry)]))
+      .filter(Boolean);
+  }
+  const t = cleanText(raw);
+  return t ? [t] : [];
+}
+
+function buildOgCrdCatalog(jsSource) {
+  const cutoffMatch = jsSource.match(/^(?:function\s+|\$\()/m);
+  const dataPart = cutoffMatch ? jsSource.slice(0, cutoffMatch.index) : jsSource;
+
+  const ctx = { localStorage: { getItem: () => null }, window: {}, document: {} };
+  vm.createContext(ctx);
+  vm.runInContext(
+    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList };`,
+    ctx
+  );
+
+  const raw = ctx._export;
+
+  const skills = raw.skillList.map((s) => ({
+    id: `crd_skill_${slugify(s.name)}`,
+    sourcePack: 'crd_2026',
+    slug: slugify(s.name),
+    name: cleanText(s.name),
+    description: cleanText(s.description),
+    combat: Boolean(s.combat),
+    tierRestricted: Boolean(s.tierrestricted),
+    ...(s.sidebar ? { sidebar: cleanText(s.sidebar) } : {}),
+    ref: cleanRef(s.ref),
+  }));
+
+  const descriptors = raw.descriptorList.map((d) => ({
+    id: `crd_desc_${slugify(d.name)}`,
+    sourcePack: 'crd_2026',
+    slug: slugify(d.name),
+    name: cleanText(d.name),
+    description: cleanText(d.description),
+    poolBonus: parseDescriptorPoolBonusCrd(d.pool),
+    skillChoices: Array.isArray(d.skills) ? d.skills.map(cleanText).filter(Boolean) : [],
+    ref: cleanRef(d.ref),
+  }));
+
+  const species = raw.speciesList.map((sp) => {
+    const summaryParts = [
+      ...(sp.summarybrief ? [cleanText(sp.summarybrief)] : []),
+      ...extractTextBlocks(sp.summary),
+    ];
+    // Deduplicate when summarybrief is already the first sentence of summary
+    const summary =
+      summaryParts.length > 1 && summaryParts[1].startsWith(summaryParts[0].slice(0, 40))
+        ? summaryParts.slice(1).join(' ')
+        : summaryParts.join(' ');
+    return {
+      id: `crd_species_${slugify(sp.name)}`,
+      sourcePack: 'crd_2026',
+      slug: slugify(sp.name),
+      name: cleanText(sp.name),
+      genres: Array.isArray(sp.genres) ? sp.genres.map(cleanText).filter(Boolean) : [],
+      summary,
+      ...(sp.skill ? { skill: cleanText(sp.skill) } : {}),
+      ...(sp.skillqualifier ? { skillQualifier: cleanText(sp.skillqualifier) } : {}),
+      ...(Array.isArray(sp.skillchoice)
+        ? { skillChoice: sp.skillchoice.map(cleanText).filter(Boolean) }
+        : {}),
+      ...(sp.resistance ? { resistance: cleanText(sp.resistance) } : {}),
+      ...(sp.damage ? { damage: cleanText(sp.damage) } : {}),
+      ...(sp.nogmi ? { noGmiDefense: cleanText(sp.nogmi) } : {}),
+      ...(sp.woundsminor ? { extraMinorWounds: Number(sp.woundsminor) } : {}),
+      benefits: extractTextBlocks(sp.benefits),
+      ref: cleanRef(sp.ref),
+    };
+  });
+
+  const types = raw.typeList.map((t) => {
+    const proficiencies = ['light_weapon'];
+    if (t.weaponsmedium) proficiencies.push('medium_weapon');
+    if (t.weaponsheavy) proficiencies.push('heavy_weapon');
+    if (t.armorlight) proficiencies.push('light_armor');
+    if (t.armormedium) proficiencies.push('medium_armor');
+    if (t.armorheavy) proficiencies.push('heavy_armor');
+
+    const intellectBonus = Number(t.intellect ?? t.initellect ?? 0);
+    const edgeVal = Number(t.edge ?? 0);
+
+    return {
+      id: `crd_type_${slugify(t.name)}`,
+      sourcePack: 'crd_2026',
+      slug: slugify(t.name),
+      name: cleanText(t.name),
+      genres: Array.isArray(t.genres) ? t.genres.map(cleanText).filter(Boolean) : [],
+      summary: cleanText(t.summary || t.summarybrief),
+      backgrounds: Array.isArray(t.backgrounds) ? t.backgrounds.map(cleanText).filter(Boolean) : [],
+      progressionMode: 'auto_scale',
+      basePools: {
+        might: Number(t.might ?? 0),
+        speed: Number(t.speed ?? 0),
+        intellect: intellectBonus,
+      },
+      bonusPoolPoints: 6,
+      edge: {
+        might: 0,
+        speed: 0,
+        intellect: 0,
+        ...(edgeVal > 0 ? { choiceAmount: edgeVal, choiceBetween: ['might', 'speed', 'intellect'] } : {}),
+      },
+      woundsBonus: {
+        minor: Number(t.woundsminor ?? 0),
+        moderate: Number(t.woundsmoderate ?? 0),
+      },
+      proficiencies,
+      ...(Array.isArray(t.weaponscustom) && t.weaponscustom.length > 0
+        ? { customWeapons: t.weaponscustom.map(cleanText).filter(Boolean) }
+        : {}),
+      cypherLimit: 2,
+      ...(t.rank ? { superheroRank: Number(t.rank) } : {}),
+      ...(t.powershifts ? { powerShifts: Number(t.powershifts) } : {}),
+      startingAbilities: Array.isArray(t.abilities) ? t.abilities.map(cleanText).filter(Boolean) : [],
+      equipment: extractTextBlocks(t.equipment),
+      ref: cleanRef(t.ref),
+    };
+  });
+
+  const foci = raw.focusList.map((f) => {
+    const tiers = (Array.isArray(f.abilities) ? f.abilities : []).map((tierArr, idx) => ({
+      tier: idx + 1,
+      abilities: (Array.isArray(tierArr) ? tierArr : []).map((ab) => ({
+        name: cleanText(ab.name),
+        ...(Array.isArray(ab.req) && ab.req.length > 0
+          ? { req: ab.req.map(cleanText).filter(Boolean) }
+          : {}),
+      })),
+    }));
+
+    return {
+      id: `crd_focus_${slugify(f.name)}`,
+      sourcePack: 'crd_2026',
+      slug: slugify(f.name),
+      name: cleanText(f.name),
+      genres: (Array.isArray(f.genres) ? f.genres : []).map((g) => ({
+        name: cleanText(g.name),
+        ...(g.theme ? { theme: cleanText(g.theme) } : {}),
+      })),
+      summary: extractTextBlocks(f.summary).join(' '),
+      progressionMode: 'tree_choice',
+      equipment: extractTextBlocks(f.equipment),
+      tiers,
+      ref: cleanRef(f.ref),
+    };
+  });
+
+  const abilities = raw.abilityList.map((a) => {
+    const effects = extractTextBlocks(a.effects);
+    const fullText = effects.join(' ');
+    const { actionType, actionText } = parseAbilityActionTiming(fullText);
+    const costPool = normalizeStat(a.pool ?? a.stat);
+    const costNum = typeof a.cost === 'number' ? a.cost : undefined;
+
+    return {
+      id: `crd_ability_${slugify(a.name)}`,
+      sourcePack: 'crd_2026',
+      slug: slugify(a.name),
+      name: cleanText(a.name),
+      ...(costNum !== undefined ? { cost: costNum } : {}),
+      ...(costPool ? { costPool } : {}),
+      ...(a.plus ? { isVariableCost: true } : {}),
+      actionType,
+      ...(actionText ? { actionText } : {}),
+      ...(a.gr ? { genreRestricted: true } : {}),
+      ...(a.note ? { note: cleanText(a.note) } : {}),
+      effects,
+      summary: fullText,
+      ref: cleanRef(a.ref),
+    };
+  });
+
+  return {
+    schemaVersion: 'cypher-catalog-v1',
+    sourcePack: 'crd_2026',
+    label: 'OG-CRD (2026 Core)',
+    sourceUrl: 'https://callmepartario.github.io/og-crd/',
+    version: raw.version,
+    updated: raw.updated,
+    license: 'Cypher Open License (https://col.montecookgames.com)',
+    attribution:
+      "Compiled from Old Gus' Cypher Reference Document (OG-CRD), published under the Cypher Open License. Not affiliated with Monte Cook Games, LLC.",
+    skills,
+    descriptors,
+    species,
+    types,
+    flavors: [],
+    foci,
+    abilities,
+  };
+}
+
+function parseCsrdAbilitiesList(htmlChunk) {
+  const names = [];
+  for (const m of htmlChunk.matchAll(/<li[^>]*>(.*?)<\/li>/gs)) {
+    const anchorMatches = [...m[1].matchAll(/<a[^>]*href="#ability-[^"]*"[^>]*>(.*?)<\/a>/gs)];
+    if (anchorMatches.length > 0) {
+      names.push(cleanText(anchorMatches[0][1]));
+    }
+  }
+  return names;
+}
+
+function buildOgCsrdCatalog(html) {
+  // Extract version/updated if present
+  const verMatch = html.match(/version\s+([0-9.a-z]+)\s*\(([0-9-]+)\)/i);
+  const version = verMatch ? verMatch[1] : 'legacy';
+  const updated = verMatch ? verMatch[2] : '2025';
+
+  // ---- 1. Core Types (4) ----
+  const coreTypeMeta = [
+    {
+      id: 'type-warrior',
+      name: 'Warrior',
+      basePools: { might: 10, speed: 10, intellect: 8 },
+      edge: { might: 0, speed: 0, intellect: 0, choiceBetween: ['might', 'speed'], choiceAmount: 1 },
+      woundsBonus: { minor: 0, moderate: 0 },
+      proficiencies: ['light_weapon', 'medium_weapon', 'heavy_weapon'],
+      cypherLimit: 2,
+      pickCountTier1: 4,
+      equipment: [
+        'Appropriate clothing',
+        'Two weapons of your choice',
+        '1 expensive item',
+        '2 moderately priced items',
+        'Up to 4 inexpensive items',
+      ],
+    },
+    {
+      id: 'type-adept',
+      name: 'Adept',
+      basePools: { might: 7, speed: 9, intellect: 12 },
+      edge: { might: 0, speed: 0, intellect: 1 },
+      woundsBonus: { minor: 0, moderate: 0 },
+      proficiencies: ['light_weapon'],
+      cypherLimit: 3,
+      pickCountTier1: 4,
+      equipment: [
+        'Appropriate clothing',
+        '2 expensive items',
+        '2 moderately priced items',
+        'Up to 4 inexpensive items',
+      ],
+    },
+    {
+      id: 'type-explorer',
+      name: 'Explorer',
+      basePools: { might: 10, speed: 9, intellect: 9 },
+      edge: { might: 1, speed: 0, intellect: 0 },
+      woundsBonus: { minor: 0, moderate: 0 },
+      proficiencies: ['light_weapon', 'medium_weapon'],
+      cypherLimit: 2,
+      pickCountTier1: 4,
+      equipment: [
+        'Appropriate clothing',
+        '1 weapon of your choice',
+        '2 expensive items',
+        '2 moderately priced items',
+        'Up to 4 inexpensive items',
+      ],
+    },
+    {
+      id: 'type-speaker',
+      name: 'Speaker',
+      basePools: { might: 8, speed: 9, intellect: 11 },
+      edge: { might: 0, speed: 0, intellect: 1 },
+      woundsBonus: { minor: 0, moderate: 0 },
+      proficiencies: ['light_weapon'],
+      cypherLimit: 2,
+      pickCountTier1: 4,
+      equipment: [
+        'Appropriate clothing',
+        '1 light weapon of your choice',
+        '2 expensive items',
+        '2 moderately priced items',
+        'Up to 4 inexpensive items',
+      ],
+    },
+  ];
+
+  const tierWordMap = {
+    first: 1,
+    second: 2,
+    third: 3,
+    fourth: 4,
+    fifth: 5,
+    sixth: 6,
+  };
+
+  const types = coreTypeMeta.map((meta, idx) => {
+    const start = html.indexOf(`id="${meta.id}"`);
+    const nextId = idx < coreTypeMeta.length - 1 ? `id="${coreTypeMeta[idx + 1].id}"` : 'id="additional-types"';
+    const end = html.indexOf(nextId, start);
+    const chunk = html.slice(start, end);
+
+    const refMatch = chunk.match(/<p class="og-cite">.*?<\/p>/s);
+    const refText = refMatch ? cleanText(refMatch[0]).replace(/^\(|\)$/g, '') : '';
+
+    // Grab summary paragraph after cite
+    const pMatch = chunk.match(/<p class="og-cite">.*?<\/p>\s*<p>(.*?)<\/p>/s);
+    const summary = pMatch ? cleanText(pMatch[1]) : '';
+
+    // Parse tier ability lists
+    const tierAbilities = {};
+    for (const [word, num] of Object.entries(tierWordMap)) {
+      const tierHeadingRe = new RegExp(
+        `<h5[^>]*>${word}-Tier ${meta.name}[\\s\\S]*?<ul class="og-abilities-list[^>]*>([\\s\\S]*?)<\\/ul>`,
+        'i'
+      );
+      const tm = chunk.match(tierHeadingRe);
+      if (tm) {
+        tierAbilities[num] = parseCsrdAbilitiesList(tm[1]);
+      }
+    }
+
+    return {
+      id: `csrd_type_${slugify(meta.name)}`,
+      sourcePack: 'csrd_2015',
+      slug: slugify(meta.name),
+      name: meta.name,
+      genres: ['All Genres (Legacy)'],
+      summary,
+      progressionMode: 'pick_per_tier',
+      basePools: meta.basePools,
+      bonusPoolPoints: 6,
+      edge: meta.edge,
+      woundsBonus: meta.woundsBonus,
+      proficiencies: meta.proficiencies,
+      cypherLimit: meta.cypherLimit,
+      startingAbilities: [],
+      pickCountTier1: meta.pickCountTier1,
+      tierAbilities,
+      equipment: meta.equipment,
+      conversionNotes: [
+        'Legacy 2015–2025 Core Type: uses base Pools + 6 flex points + choose 4 Tier 1 abilities (and supports optional Flavors).',
+        'Default 2026 Wounds capacity (3 Minor / 3 Moderate / 3 Major) is applied; adjust via GM override if desired.',
+        'Legacy "practiced with weapons" flags are mapped to 2026 "Freely use" weapon proficiencies.',
+      ],
+      ref: cleanRef(refText),
+    };
+  });
+
+  // ---- 2. Flavors (10) ----
+  const fStart = html.indexOf('id="chapter-6-flavor"');
+  const fEnd = html.indexOf('id="additional-flavors"', fStart);
+  const fChunk = html.slice(fStart, fEnd);
+  const flavorHeaders = [
+    ...fChunk.matchAll(/<h4[^>]*id="(flavor-[^"]+)"[^>]*>(.*?)<a class="og-h-anchor"/gs),
+  ];
+  const flavors = flavorHeaders.map((hm, idx) => {
+    const start = hm.index;
+    const end = idx < flavorHeaders.length - 1 ? flavorHeaders[idx + 1].index : fChunk.length;
+    const block = fChunk.slice(start, end);
+    const name = cleanText(hm[2]);
+    const refMatch = block.match(/<p class="og-cite">.*?<\/p>/s);
+    const refText = refMatch ? cleanText(refMatch[0]).replace(/^\(|\)$/g, '') : '';
+    const pMatch = block.match(/<p class="og-cite">.*?<\/p>\s*<p>(.*?)<\/p>/s);
+    const summary = pMatch ? cleanText(pMatch[1]) : '';
+
+    const tiers = {};
+    for (const [word, num] of Object.entries(tierWordMap)) {
+      const re = new RegExp(
+        `<h5[^>]*>${word}-Tier[^<]*[\\s\\S]*?<ul class="og-abilities-list[^>]*>([\\s\\S]*?)<\\/ul>`,
+        'i'
+      );
+      const tm = block.match(re);
+      if (tm) tiers[num] = parseCsrdAbilitiesList(tm[1]);
+    }
+
+    return {
+      id: `csrd_flavor_${slugify(name)}`,
+      sourcePack: 'csrd_2015',
+      slug: slugify(name),
+      name,
+      summary,
+      tiers,
+      ref: cleanRef(refText),
+    };
+  });
+
+  // ---- 3. Descriptors (50) ----
+  const dStart = html.indexOf('id="chapter-7-descriptor"');
+  const dEnd = html.indexOf('id="customizing-descriptors"', dStart);
+  const dChunk = html.slice(dStart, dEnd);
+  const descHeaders = [
+    ...dChunk.matchAll(/<h5[^>]*id="(descriptor-[^"]+)"[^>]*>(.*?)<a class="og-h-anchor"/gs),
+  ];
+
+  const descriptors = descHeaders.map((hm, idx) => {
+    const start = hm.index;
+    const end = idx < descHeaders.length - 1 ? descHeaders[idx + 1].index : dChunk.length;
+    const block = dChunk.slice(start, end);
+    const name = cleanText(hm[2]);
+    const refMatch = block.match(/<p class="og-cite">.*?<\/p>/s);
+    const refText = refMatch ? cleanText(refMatch[0]).replace(/^\(|\)$/g, '') : '';
+    const pMatch = block.match(/<p class="og-cite">.*?<\/p>\s*<p>(.*?)<\/p>/s);
+    const description = pMatch ? cleanText(pMatch[1]) : '';
+
+    const ulMatch = block.match(/<ul class="list-unstyled og-ind">([\s\S]*?)<\/ul>/i);
+    const items = ulMatch
+      ? [...ulMatch[1].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gs)].map((m) => cleanText(m[1]))
+      : [];
+
+    const modifiers = {};
+    let bonusChoicePoints = 0;
+    const skills = [];
+    const inabilities = [];
+    const traits = [];
+    const equipment = [];
+    let armorBonus = 0;
+    let recoveryBonus = 0;
+    const rawLines = [];
+
+    for (const line of items) {
+      if (/^Initial Link/i.test(line)) continue;
+      rawLines.push(line);
+
+      const colonIdx = line.indexOf(':');
+      const label = colonIdx > 0 ? line.slice(0, colonIdx).trim() : '';
+      const text = colonIdx > 0 ? line.slice(colonIdx + 1).trim() : line;
+
+      // Stat pool modifiers (e.g. "+2 to your Intellect Pool", "−2 to your Speed Pool", "+2 to your Might Pool, and +2 to your Intellect Pool")
+      for (const pm of text.matchAll(/([+\-−]\d+)\s+to\s+(?:your\s+)?(Might|Speed|Intellect)\s+Pool/gi)) {
+        const val = parseInt(pm[1].replace('−', '-'), 10);
+        const stat = pm[2].toLowerCase();
+        modifiers[stat] = (modifiers[stat] ?? 0) + val;
+      }
+
+      const flexMatch = text.match(/(\d+)\s+additional points? to divide among your stat Pools/i);
+      if (flexMatch) {
+        bonusChoicePoints += parseInt(flexMatch[1], 10);
+      }
+
+      const armorMatch = text.match(/\+(\d+)\s+to\s+Armor\b/i);
+      if (armorMatch) {
+        armorBonus += parseInt(armorMatch[1], 10);
+      }
+
+      const recMatch = text.match(/(?:\+|add\s+)(\d+)\s+to\s+(?:the points you regain when you make a\s+)?(?:your\s+)?recovery roll/i);
+      if (recMatch) {
+        recoveryBonus += parseInt(recMatch[1], 10);
+      }
+
+      if (/^Skills?$/i.test(label)) {
+        skills.push(text);
+      } else if (/^Inabilit/i.test(label)) {
+        inabilities.push(text);
+      } else if (/^(?:Additional )?Equipment$/i.test(label)) {
+        equipment.push(text);
+      } else {
+        traits.push({ label: label || 'Trait', text });
+      }
+    }
+
+    const hasMods = Object.keys(modifiers).length > 0 || bonusChoicePoints > 0;
+    const poolBonus = hasMods
+      ? {
+          kind: 'modifiers',
+          ...(Object.keys(modifiers).length > 0 ? { modifiers } : {}),
+          ...(bonusChoicePoints > 0 ? { bonusChoicePoints } : {}),
+        }
+      : { kind: 'none' };
+
+    const rawSourceText = rawLines.join(' ');
+    const conversionNotes = detectLegacyConversionNotes(rawSourceText, 'descriptor');
+    const modCount = Object.values(modifiers).reduce((a, b) => a + Math.abs(b), 0) + bonusChoicePoints;
+    if (modCount > 2 || skills.length > 1 || inabilities.length > 0) {
+      conversionNotes.unshift(
+        'Faithful Legacy Descriptor: preserves original 2015–2025 Pool modifiers, skills, inabilities, and starting gear (2026 core descriptors grant +2 Pool and 1 of 2 skills).'
+      );
+    }
+
+    return {
+      id: `csrd_desc_${slugify(name)}`,
+      sourcePack: 'csrd_2015',
+      slug: slugify(name),
+      name,
+      description,
+      poolBonus,
+      ...(skills.length > 0 ? { skills } : {}),
+      ...(inabilities.length > 0 ? { inabilities } : {}),
+      ...(traits.length > 0 ? { traits } : {}),
+      ...(equipment.length > 0 ? { equipment } : {}),
+      ...(armorBonus > 0 ? { armorBonus } : {}),
+      ...(recoveryBonus > 0 ? { recoveryBonus } : {}),
+      rawSourceText,
+      ...(conversionNotes.length > 0 ? { conversionNotes: [...new Set(conversionNotes)] } : {}),
+      ref: cleanRef(refText),
+    };
+  });
+
+  // ---- 4. Foci (142) ----
+  const foStart = html.indexOf('id="focus-foci"');
+  const foEnd = html.indexOf('id="focus-creating-new-foci"', foStart);
+  const foChunk = html.slice(foStart, foEnd);
+  const focusHeaders = [
+    ...foChunk.matchAll(/<h5[^>]*id="(focus-[^"]+)"[^>]*>(.*?)<a class="og-h-anchor"/gs),
+  ];
+
+  const foci = focusHeaders.map((hm, idx) => {
+    const start = hm.index;
+    const end = idx < focusHeaders.length - 1 ? focusHeaders[idx + 1].index : foChunk.length;
+    const block = foChunk.slice(start, end);
+    const name = cleanText(hm[2]);
+    const refMatch = block.match(/<p class="og-cite">.*?<\/p>/s);
+    const refText = refMatch ? cleanText(refMatch[0]).replace(/^\(|\)$/g, '') : '';
+    const pMatch = block.match(/<p class="og-cite">.*?<\/p>\s*<p>(.*?)<\/p>/s);
+    const summary = pMatch ? cleanText(pMatch[1]) : '';
+
+    const ulMatch = block.match(/<ul class="og-abilities-list">([\s\S]*?)<\/ul>/i);
+    const tierMap = new Map();
+    const equipment = [];
+    if (ulMatch) {
+      for (const li of ulMatch[1].matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gs)) {
+        const inner = li[1];
+        const text = cleanText(inner);
+        const eqMatch = text.match(/^Additional Equipment:\s*(.+)$/i);
+        if (eqMatch) {
+          equipment.push(eqMatch[1]);
+          continue;
+        }
+        const tMatch = text.match(/^Tier\s+(\d):\s*/i);
+        if (!tMatch) continue;
+        const tierNum = parseInt(tMatch[1], 10);
+        const anchors = [...inner.matchAll(/<a[^>]*href="#ability-[^"]*"[^>]*>(.*?)<\/a>/gs)].map((a) =>
+          cleanText(a[1])
+        );
+        if (anchors.length === 0) continue;
+
+        if (!tierMap.has(tierNum)) tierMap.set(tierNum, []);
+        if (anchors.length > 1 && /\bor\b/i.test(text)) {
+          tierMap.get(tierNum).push({ name: anchors[0], alternatives: anchors.slice(1) });
+        } else {
+          for (const abName of anchors) {
+            tierMap.get(tierNum).push({ name: abName });
+          }
+        }
+      }
+    }
+
+    const tiers = [...tierMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([tier, abilities]) => ({ tier, abilities }));
+
+    return {
+      id: `csrd_focus_${slugify(name)}`,
+      sourcePack: 'csrd_2015',
+      slug: slugify(name),
+      name,
+      genres: [{ name: 'All Genres (Legacy)' }],
+      summary,
+      progressionMode: 'linear_grant',
+      equipment,
+      tiers,
+      conversionNotes: [
+        'Legacy linear Focus: grants its Tier 1 abilities directly (rather than the 2026 "pick 2 Tier 1 + prerequisite tree" model).',
+      ],
+      ref: cleanRef(refText),
+    };
+  });
+
+  // ---- 5. Abilities (1,507) ----
+  const aStart = html.indexOf('id="chapter-9-abilities"');
+  const aEnd = html.indexOf('id="chapter-10-equipment"', aStart);
+  const aChunk = html.slice(aStart, aEnd);
+  const abilityItems = [
+    ...aChunk.matchAll(/<li[^>]*id="(ability-[^"]+)"[^>]*>([\s\S]*?)<\/li>/gs),
+  ];
+
+  const seenSlugs = new Map();
+  const abilities = [];
+  for (const am of abilityItems) {
+    const rawHtml = am[2];
+    const fullText = cleanText(rawHtml);
+    const strongMatch = rawHtml.match(/<strong>(.*?)<\/strong>/s);
+    if (!strongMatch) continue;
+
+    const headerText = cleanText(strongMatch[1]).replace(/:\s*$/, '');
+    const parenMatch = headerText.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+    const name = (parenMatch ? parenMatch[1] : headerText).trim();
+    const costRaw = parenMatch ? parenMatch[2].trim() : '';
+
+    // Parse cost, pool, variable (+)
+    let cost;
+    let costPool;
+    let isVariableCost = false;
+    if (costRaw) {
+      const cMatch = costRaw.match(/(\d+)(\+)?\s+(Might|Speed|Intellect)/i);
+      if (cMatch) {
+        cost = parseInt(cMatch[1], 10);
+        isVariableCost = Boolean(cMatch[2]);
+        costPool = cMatch[3].toLowerCase();
+      }
+    }
+
+    // Extract ref from trailing <span class="og-ref">
+    const refMatches = [...rawHtml.matchAll(/<span class="og-ref">\(([^)]+)\)<\/span>/g)].map((r) =>
+      cleanText(r[1])
+    );
+
+    // Strip leading "<strong>...</strong>" and trailing "(page)" for clean summary
+    let bodyHtml = rawHtml.replace(strongMatch[0], '');
+    bodyHtml = bodyHtml.replace(/<span class="og-ref">.*?<\/span>\s*<\/p>\s*$/i, '</p>');
+    const bodyText = cleanText(bodyHtml);
+
+    const { actionType, actionText } = parseAbilityActionTiming(bodyText);
+    const conversionNotes = detectLegacyConversionNotes(bodyText, 'ability');
+
+    const baseSlug = slugify(name);
+    const count = (seenSlugs.get(baseSlug) ?? 0) + 1;
+    seenSlugs.set(baseSlug, count);
+    const slug = count > 1 ? `${baseSlug}-${count}` : baseSlug;
+
+    abilities.push({
+      id: `csrd_ability_${slug}`,
+      sourcePack: 'csrd_2015',
+      slug,
+      name,
+      ...(cost !== undefined ? { cost } : {}),
+      ...(costPool ? { costPool } : {}),
+      ...(isVariableCost ? { isVariableCost: true } : {}),
+      actionType,
+      ...(actionText ? { actionText } : {}),
+      effects: [bodyText],
+      summary: bodyText,
+      rawSourceText: fullText,
+      ...(conversionNotes.length > 0 ? { conversionNotes } : {}),
+      ref: refMatches,
+    });
+  }
+
+  return {
+    schemaVersion: 'cypher-catalog-v1',
+    sourcePack: 'csrd_2015',
+    label: 'OG-CSRD (2015–2025 Legacy)',
+    sourceUrl: 'https://callmepartario.github.io/og-csrd/',
+    version,
+    updated,
+    license: 'Cypher System Open License (https://csol.montecookgames.com)',
+    attribution:
+      "Compiled from Old Gus' Cypher System Reference Document (OG-CSRD), published under the Cypher System Open License. Not affiliated with Monte Cook Games, LLC.",
+    skills: [],
+    descriptors,
+    species: [],
+    types,
+    flavors,
+    foci,
+    abilities,
+  };
+}
+
+function parseArg(flag) {
+  const idx = process.argv.indexOf(flag);
+  return idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1] : null;
+}
+
+async function readOrFetch(localPath, url, label) {
+  if (localPath) {
+    console.log(`Reading ${label} from ${localPath}...`);
+    return fs.readFileSync(localPath, 'utf8');
+  }
+  console.log(`Fetching ${label} from ${url}...`);
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${label}: HTTP ${res.status}`);
+  }
+  return res.text();
+}
+
+async function main() {
+  const crdPath = parseArg('--crd');
+  const csrdPath = parseArg('--csrd');
+
+  const [crdSource, csrdSource] = await Promise.all([
+    readOrFetch(crdPath, OG_CRD_URL, 'OG-CRD (2026)'),
+    readOrFetch(csrdPath, OG_CSRD_URL, 'OG-CSRD (2015–2025)'),
+  ]);
+
+  const crdCatalog = buildOgCrdCatalog(crdSource);
+  const csrdCatalog = buildOgCsrdCatalog(csrdSource);
+
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  const crdOut = path.join(OUT_DIR, 'og-crd.json');
+  const csrdOut = path.join(OUT_DIR, 'og-csrd.json');
+
+  fs.writeFileSync(crdOut, JSON.stringify(crdCatalog));
+  fs.writeFileSync(csrdOut, JSON.stringify(csrdCatalog));
+
+  console.log('\nSynced OG-CRD (2026):', {
+    version: crdCatalog.version,
+    updated: crdCatalog.updated,
+    skills: crdCatalog.skills.length,
+    descriptors: crdCatalog.descriptors.length,
+    species: crdCatalog.species.length,
+    types: crdCatalog.types.length,
+    foci: crdCatalog.foci.length,
+    abilities: crdCatalog.abilities.length,
+    bytes: fs.statSync(crdOut).size,
+  });
+
+  console.log('Synced OG-CSRD (2015–2025):', {
+    version: csrdCatalog.version,
+    updated: csrdCatalog.updated,
+    types: csrdCatalog.types.length,
+    flavors: csrdCatalog.flavors.length,
+    descriptors: csrdCatalog.descriptors.length,
+    foci: csrdCatalog.foci.length,
+    abilities: csrdCatalog.abilities.length,
+    bytes: fs.statSync(csrdOut).size,
+  });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

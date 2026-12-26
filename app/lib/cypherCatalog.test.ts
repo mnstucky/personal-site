@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  applyDescriptorToCharacter,
+  buildCharacterFromWizard,
+  collectCharacterConversionNotes,
+  findAbilityByName,
+  formatPoolBonusSummary,
+  matchesGenre,
+  mergeCatalogEntries,
+} from './cypherCatalog';
+import { createDefaultCypherCharacter, formatCharacterSentence } from './cypherRules';
+import type { CypherCatalogPack } from '../types/cypherCatalog';
+
+const crdPack = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-crd.json'), 'utf8')
+) as CypherCatalogPack;
+
+const csrdPack = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-csrd.json'), 'utf8')
+) as CypherCatalogPack;
+
+describe('cypherCatalog data integrity', () => {
+  it('contains complete untruncated OG-CRD (2026) and OG-CSRD (2015–2025) packs', () => {
+    assert.equal(crdPack.sourcePack, 'crd_2026');
+    assert.equal(crdPack.skills.length, 58);
+    assert.equal(crdPack.descriptors.length, 33);
+    assert.equal(crdPack.species.length, 20);
+    assert.equal(crdPack.types.length, 49);
+    assert.equal(crdPack.foci.length, 42);
+    assert.ok(crdPack.abilities.length >= 638);
+
+    assert.equal(csrdPack.sourcePack, 'csrd_2015');
+    assert.equal(csrdPack.types.length, 4);
+    assert.equal(csrdPack.flavors.length, 10);
+    assert.equal(csrdPack.descriptors.length, 50);
+    assert.ok(csrdPack.foci.length >= 140);
+    assert.ok(csrdPack.abilities.length >= 1500);
+
+    // Every ability has a non-empty summary with no leftover HTML tags
+    for (const pack of [crdPack, csrdPack]) {
+      for (const ab of pack.abilities) {
+        assert.ok(ab.name.length > 0);
+        assert.ok(ab.summary.length > 0, `${ab.name} missing summary`);
+        assert.ok(!/<\/?[a-z]+[^>]*>/i.test(ab.summary), `${ab.name} has leftover HTML`);
+      }
+    }
+
+    // Verify known upstream typo fix for Ranger intellect bonus
+    const ranger = crdPack.types.find((t) => t.name === 'Ranger');
+    assert.ok(ranger);
+    assert.deepEqual(ranger.basePools, { might: 1, speed: 2, intellect: 1 });
+  });
+
+  it('matches genres cleanly across subgenres', () => {
+    assert.equal(matchesGenre(['Dungeon Fantasy'], 'fantasy'), true);
+    assert.equal(matchesGenre(['Swords & Sorcery'], 'fantasy'), true);
+    assert.equal(matchesGenre(['Space Opera'], 'space_opera'), true);
+    assert.equal(matchesGenre(['Science Fiction'], 'hard_sci_fi'), true);
+    assert.equal(matchesGenre(['Dungeon Fantasy'], 'space_opera'), false);
+    assert.equal(matchesGenre([], 'real_world'), true); // Human
+    assert.equal(matchesGenre(['All Genres (Legacy)'], 'fantasy', true), true);
+  });
+
+  it('orders 2026 entries ahead of legacy entries on name collision', () => {
+    const merged = mergeCatalogEntries(crdPack.descriptors, csrdPack.descriptors, true);
+    const clevers = merged.filter((m) => m.item.name === 'Clever');
+    assert.equal(clevers.length, 2);
+    assert.equal(clevers[0].item.sourcePack, 'crd_2026');
+    assert.equal(clevers[0].hasNewer2026Version, false);
+    assert.equal(clevers[1].item.sourcePack, 'csrd_2015');
+    assert.equal(clevers[1].hasNewer2026Version, true);
+  });
+
+  it('finds abilities respecting preferred pack and version suffixes', () => {
+    const crdBlast = findAbilityByName('Blast', 'crd_2026', crdPack, csrdPack);
+    assert.equal(crdBlast?.sourcePack, 'crd_2026');
+
+    const csrdGolem = findAbilityByName('Golem Body', 'csrd_2015', crdPack, csrdPack);
+    assert.equal(csrdGolem?.sourcePack, 'csrd_2015');
+    assert.ok(csrdGolem?.conversionNotes?.some((n) => n.includes('Dodge')));
+    assert.ok(csrdGolem?.conversionNotes?.some((n) => n.includes('Block')));
+
+    // Focus ability with -v1 suffix
+    const fury = findAbilityByName('Wounded Fury-v1', 'crd_2026', crdPack, csrdPack);
+    assert.ok(fury);
+  });
+});
+
+describe('2026 character builder & legacy conversion', () => {
+  it('builds a strict 2026 OG-CRD character with 8/8/8 core base + Type + Descriptor + Species + flex', () => {
+    const fighter = crdPack.types.find((t) => t.name === 'Fighter')!;
+    const clever = crdPack.descriptors.find((d) => d.name === 'Clever')!;
+    const human = crdPack.species.find((s) => s.name === 'Human')!;
+    const brash = crdPack.descriptors.find((d) => d.name === 'Brash')!;
+    const stone = crdPack.foci.find((f) => f.name === 'Abides in Stone')!;
+
+    const pc = buildCharacterFromWizard({
+      name: 'Bram',
+      genre: 'fantasy',
+      selectedType: fighter,
+      selectedDescriptor: clever,
+      descriptorSkillChoice: 'Deception',
+      selectedSpecies: human,
+      secondaryDescriptor: brash,
+      secondaryDescriptorSkillChoice: 'Initiative',
+      selectedFocus: stone,
+      chosenFocusTier1Abilities: ['Stone Body', 'Stoneknowing'],
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 3, speed: 2, intellect: 1 },
+      genreSkills: ['Athletics', 'Perception'],
+      includeStartingGear: true,
+      crdPack,
+      csrdPack,
+    });
+
+    // Core 8/8/8 + Fighter (3/1/0) + flex (3/2/1) + Clever (+2 Int) + Brash (+2 Spd)
+    assert.equal(pc.stats.might.maxPool, 14);
+    assert.equal(pc.stats.speed.maxPool, 13);
+    assert.equal(pc.stats.intellect.maxPool, 11);
+    assert.equal(pc.stats.might.edge, 1);
+
+    // Wounds: 3/3/3 core + Fighter (3 minor, 1 mod)
+    assert.equal(pc.wounds.minor.max, 6);
+    assert.equal(pc.wounds.moderate.max, 4);
+    assert.equal(pc.wounds.major.max, 3);
+
+    // Proficiencies include Fighter's weapons/armor
+    assert.ok(pc.proficiencies.includes('heavy_weapon'));
+    assert.ok(pc.proficiencies.includes('heavy_armor'));
+
+    // Sentence includes secondary descriptor from Human
+    assert.equal(
+      formatCharacterSentence(pc),
+      'A Clever, Brash Human Fighter who Abides in Stone'
+    );
+
+    // Type (3) + Focus (2) starting abilities
+    assert.equal(pc.abilities.length, 5);
+    assert.equal(collectCharacterConversionNotes(pc).length, 0);
+  });
+
+  it('builds a legacy OG-CSRD Core Type + Flavor + Descriptor + Focus cleanly on the 2026 sheet', () => {
+    const warrior = csrdPack.types.find((t) => t.name === 'Warrior')!;
+    const stealthFlavor = csrdPack.flavors.find((f) => f.name === 'Stealth Flavor')!;
+    const tough = csrdPack.descriptors.find((d) => d.name === 'Tough')!;
+    const clumsy = csrdPack.descriptors.find((d) => d.name === 'Clumsy')!;
+    const stone = csrdPack.foci.find((f) => f.name === 'Abides in Stone')!;
+
+    assert.equal(formatPoolBonusSummary(clumsy), '+2 Might, -2 Speed');
+    assert.equal(tough.armorBonus, 1);
+    assert.equal(tough.recoveryBonus, 1);
+
+    const pc = buildCharacterFromWizard({
+      name: 'Kael',
+      genre: 'fantasy',
+      selectedType: warrior,
+      selectedFlavor: stealthFlavor,
+      selectedDescriptor: tough,
+      selectedFocus: stone,
+      chosenFocusTier1Abilities: [], // linear grant auto-grants Golem Body & Golem Healing
+      chosenTypeTier1Abilities: ['Bash', 'Combat Prowess', 'Danger Sense', 'No Need for Weapons'],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 4, speed: 2, intellect: 0 },
+      genreSkills: ['Athletics', 'Stealth'],
+      includeStartingGear: true,
+      crdPack,
+      csrdPack,
+    });
+
+    // Legacy Warrior base 10/10/8 + flex 4/2/0
+    assert.equal(pc.stats.might.maxPool, 14);
+    assert.equal(pc.stats.speed.maxPool, 12);
+    assert.equal(pc.stats.intellect.maxPool, 8);
+    // 2026 Wounds track always applied
+    assert.equal(pc.wounds.minor.max, 3);
+    assert.equal(pc.wounds.moderate.max, 3);
+    assert.equal(pc.wounds.major.max, 3);
+    // Tough recovery bonus applied
+    assert.equal(pc.recoveries.bonus, 1);
+    // Flavor recorded & abilities granted (4 type/flavor + 2 legacy focus)
+    assert.equal(pc.sentence.flavor?.name, 'Stealth Flavor');
+    assert.equal(pc.abilities.length, 6);
+    assert.ok(pc.abilities.some((a) => a.name === 'Golem Body' && a.sourcePack === 'csrd_2015'));
+    assert.ok(pc.abilities.some((a) => a.name === 'Danger Sense' && a.grantedBy === 'flavor'));
+    // Conversion notes collected for GM transparency
+    const notes = collectCharacterConversionNotes(pc);
+    assert.ok(notes.length > 0);
+    assert.ok(pc.notes?.includes('Converted → 2026'));
+  });
+
+  it('applies a descriptor onto an existing character cleanly', () => {
+    const base = createDefaultCypherCharacter({ name: 'Test' });
+    const clumsy = csrdPack.descriptors.find((d) => d.name === 'Clumsy')!;
+    const updated = applyDescriptorToCharacter(base, clumsy, { crdPack });
+    assert.equal(updated.stats.might.maxPool, 12);
+    assert.equal(updated.stats.speed.maxPool, 8);
+    assert.equal(updated.sentence.descriptor.name, 'Clumsy');
+    assert.equal(updated.sentence.descriptor.sourcePack, 'csrd_2015');
+  });
+});

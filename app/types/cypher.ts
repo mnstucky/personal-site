@@ -128,11 +128,16 @@ export interface SkillEntry {
 // Character Sentence (Descriptor, Species, Type, Focus)
 // ============================================================================
 
+export type SourcePackId = 'crd_2026' | 'csrd_2015';
+
 export interface CharacterOptionRef {
   id: string;
   name: string;
   summary?: string;
   genre?: GenreId;
+  sourcePack?: SourcePackId;
+  conversionNotes?: string[];
+  rawSourceText?: string;
 }
 
 export interface FocusSelection extends CharacterOptionRef {
@@ -142,8 +147,10 @@ export interface FocusSelection extends CharacterOptionRef {
 export interface CharacterSentence {
   customSentence?: string;
   descriptor: CharacterOptionRef;
+  secondaryDescriptor?: CharacterOptionRef;
   species?: CharacterOptionRef;
   type: CharacterOptionRef;
+  flavor?: CharacterOptionRef;
   focus: FocusSelection;
 }
 
@@ -157,6 +164,16 @@ export type AbilityActionType =
   | 'part_of_action'
   | 'reaction'
   | 'extended';
+
+export type AbilityActionTiming =
+  | 'first_action'
+  | 'action'
+  | 'last_action'
+  | 'enabler'
+  | 'part_of_action'
+  | 'reaction'
+  | 'extended'
+  | 'passive';
 
 export interface AbilityCost {
   stat: StatName;
@@ -178,10 +195,15 @@ export interface CharacterAbility {
   name: string;
   tier?: Tier;
   actionType: AbilityActionType;
+  actionTiming?: AbilityActionTiming;
   cost?: AbilityCost;
   range?: string;
   duration?: RecoveryLinkedDuration;
   description: string;
+  sourcePack?: SourcePackId;
+  rawSourceText?: string;
+  conversionNotes?: string[];
+  grantedBy?: 'type' | 'descriptor' | 'species' | 'focus' | 'flavor' | 'manual';
   mechanics?: {
     grantsProficiency?: ProficiencyCategory[];
     addsWoundSlots?: Partial<Record<WoundSeverity, number>>;

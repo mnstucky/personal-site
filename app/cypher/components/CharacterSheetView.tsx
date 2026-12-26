@@ -45,6 +45,10 @@ import {
   rollD6,
   taskTypeToDefenseKind,
 } from '../../lib/cypherRules';
+import {
+  collectCharacterConversionNotes,
+  formatActionTimingLabel,
+} from '../../lib/cypherCatalog';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 
 interface CharacterSheetViewProps {
@@ -603,6 +607,23 @@ export function CharacterSheetView({
         </div>
       )}
       <div className="space-y-4">
+        {/* Legacy Conversion Summary (only shown when imported 2015–2025 options have notes) */}
+        {(() => {
+          const conversionNotes = collectCharacterConversionNotes(character);
+          if (conversionNotes.length === 0) return null;
+          return (
+            <details className="px-3 py-1.5 rounded-lg bg-amber-950/25 border border-amber-800/60 text-[11px] text-amber-200">
+              <summary className="cursor-pointer font-bold text-amber-300 select-none">
+                Legacy (2015–2025) → 2026 Conversion Summary ({conversionNotes.length})
+              </summary>
+              <ul className="mt-1.5 space-y-0.5 text-[10px] text-amber-200/90 list-disc list-inside">
+                {conversionNotes.map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
+            </details>
+          );
+        })()}
         {/* Status / Death Banners */}
         {dead && (
           <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
@@ -1191,9 +1212,35 @@ export function CharacterSheetView({
                           T{a.tier}
                         </span>
                       )}
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 capitalize">
-                        {a.actionType.replace(/_/g, ' ')}
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded capitalize ${
+                          a.actionTiming === 'first_action'
+                            ? 'bg-emerald-950/60 border border-emerald-800/60 text-emerald-300'
+                            : a.actionTiming === 'last_action'
+                              ? 'bg-orange-950/60 border border-orange-800/60 text-orange-300'
+                              : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {a.actionTiming
+                          ? formatActionTimingLabel(a.actionTiming)
+                          : a.actionType.replace(/_/g, ' ')}
                       </span>
+                      {a.sourcePack === 'csrd_2015' && (
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800/70 text-amber-300"
+                          title={a.rawSourceText || 'Imported from OG-CSRD (2015–2025)'}
+                        >
+                          Legacy
+                        </span>
+                      )}
+                      {a.conversionNotes && a.conversionNotes.length > 0 && (
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-700/70 text-amber-200 cursor-help"
+                          title={a.conversionNotes.join('\n')}
+                        >
+                          Converted → 2026
+                        </span>
+                      )}
                       {a.duration && a.duration !== 'instant' && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-800/50 text-sky-300">
                           {RECOVERY_LINKED_LABELS[a.duration]}
@@ -1203,7 +1250,8 @@ export function CharacterSheetView({
                     <div className="flex items-center gap-1.5">
                       {a.cost && a.cost.amount > 0 && (
                         <span className="text-[10px] bg-zinc-800 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-300">
-                          {a.cost.amount} {a.cost.stat.slice(0, 3).toUpperCase()}
+                          {a.cost.amount}
+                          {a.cost.scalable ? '+' : ''} {a.cost.stat.slice(0, 3).toUpperCase()}
                           {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
                         </span>
                       )}

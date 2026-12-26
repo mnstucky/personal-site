@@ -15,6 +15,7 @@ import {
 } from '../lib/cypherRules';
 import { CharacterSheetView } from './components/CharacterSheetView';
 import { CharacterSheetEditor } from './components/CharacterSheetEditor';
+import { CharacterCreationWizard } from './components/CharacterCreationWizard';
 import { CypherTopBar } from './components/CypherTopBar';
 import { DiceRollerModal } from './components/DiceRollerModal';
 import { GmTaskModal } from './components/GmTaskModal';
@@ -35,6 +36,7 @@ export default function CypherDashboard() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [createMode, setCreateMode] = useState<'wizard' | 'blank'>('wizard');
   const [showHidden, setShowHidden] = useState(false);
   const [showRollSidebar, setShowRollSidebar] = useState(true);
   const [showGmModal, setShowGmModal] = useState(false);
@@ -124,6 +126,7 @@ export default function CypherDashboard() {
     setExpandedId(null);
     setExpandedNpcId(null);
     setEditingId(null);
+    setCreateMode('wizard');
     setIsCreating(true);
   };
 
@@ -358,11 +361,30 @@ export default function CypherDashboard() {
 
               <div className="p-3">
                 {isCreating ? (
-                  <CharacterSheetEditor
-                    key="new"
-                    onSave={handleCreateCharacter}
-                    isNew={true}
-                  />
+                  createMode === 'wizard' ? (
+                    <CharacterCreationWizard
+                      key="wizard"
+                      onCreate={handleCreateCharacter}
+                      onSwitchToBlank={() => setCreateMode('blank')}
+                    />
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setCreateMode('wizard')}
+                          className="text-[11px] text-violet-400 hover:text-violet-300 underline underline-offset-2"
+                        >
+                          ← Switch back to guided character wizard
+                        </button>
+                      </div>
+                      <CharacterSheetEditor
+                        key="new"
+                        onSave={handleCreateCharacter}
+                        isNew={true}
+                      />
+                    </div>
+                  )
                 ) : expandedChar && editingId === expandedChar.id ? (
                   <CharacterSheetEditor
                     key={expandedChar.id}
