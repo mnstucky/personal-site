@@ -140,7 +140,10 @@ export function DiceRollerModal({
 
   const showTargetSelector = !gmTask && isAttack;
   const needsTargetStep = showTargetSelector && !targetChosen;
-  const showDifficultySlider = !gmTask && targetChosen && (!isAttack || selectedTargetId === 'custom' || !selectedTarget) && (preset?.kind === 'custom' || isAttack);
+  const showDifficultySlider =
+    !gmTask &&
+    (!isAttack || (targetChosen && (selectedTargetId === 'custom' || !selectedTarget))) &&
+    (preset?.kind === 'custom' || isAttack);
 
   const armorMods = getArmorModifiers(character);
   const majorWounds = character.wounds.major.current;
