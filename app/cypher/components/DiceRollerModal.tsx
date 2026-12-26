@@ -20,7 +20,6 @@ import {
   evaluateD20Outcome,
   formatDefenseConsequence,
   getArmorModifiers,
-  getEffortCost,
   getSkillSteps,
   isNpcDefeated,
   makeId,
@@ -292,6 +291,8 @@ export function DiceRollerModal({
 
   const effectiveAbilityCost = abilityCost + sameStatEnablerCost;
   const effectiveWeaponBaseDamage = weaponBaseDamage + enablerDamageBonus;
+  const dmgPerEffort = isAreaAttack ? 2 : 3;
+  const effortDamageBonus = effortForDamage * dmgPerEffort;
   const combinedAssets = assetSteps + enablerAssetSteps;
 
   const statBlock = character.stats[stat];
@@ -566,8 +567,7 @@ export function DiceRollerModal({
       onUpdateCharacter(updatedChar);
     }
 
-    const dmgPerEffort = isAreaAttack ? 2 : 3;
-    const effortDamagePart = effortForDamage * dmgPerEffort;
+    const effortDamagePart = effortDamageBonus;
     const totalDamage =
       isAttack && outcome.succeeded
         ? effectiveWeaponBaseDamage + effortDamagePart + outcome.bonusDamage
@@ -1000,6 +1000,11 @@ export function DiceRollerModal({
                         +{enablerDamageBonus} enabler
                       </span>
                     )}
+                    {effortDamageBonus > 0 && (
+                      <span className="text-[10px] font-bold text-amber-300">
+                        +{effortDamageBonus} effort
+                      </span>
+                    )}
                   </label>
                 )}
               </div>
@@ -1159,13 +1164,10 @@ export function DiceRollerModal({
                 </button>
               </div>
             </div>
-          </div>
-
-          {/* Ability Cost & Effort Allocation */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {/* Extra Cost & Effort Allocation */}
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
-                Ability Cost{sameStatEnablerCost > 0 ? ` (+${sameStatEnablerCost} enab.)` : ''}
+                Extra Cost{sameStatEnablerCost > 0 ? ` (+${sameStatEnablerCost} enab.)` : ''}
               </label>
               <div className="flex items-center gap-1">
                 <button
@@ -1188,13 +1190,13 @@ export function DiceRollerModal({
               </div>
             </div>
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <label className="text-[10px] uppercase tracking-wider text-zinc-500 block">
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="text-[10px] uppercase tracking-wider text-zinc-500 block whitespace-nowrap">
                   Dmg ({isAreaAttack ? '+2' : '+3'}/lvl)
                 </label>
                 {isAttack && !gmTask && (
                   <label
-                    className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400"
+                    className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400 whitespace-nowrap shrink-0"
                     title="Area attacks add +2 damage per Effort instead of +3"
                   >
                     <input
@@ -1203,7 +1205,7 @@ export function DiceRollerModal({
                       onChange={(e) => setIsAreaAttack(e.target.checked)}
                       className="accent-orange-500"
                     />
-                    Area (+2/lvl)
+                    Area
                   </label>
                 )}
               </div>
@@ -1440,11 +1442,6 @@ export function DiceRollerModal({
                   {otherStatNetCosts
                     .map((e) => `+ ${e.net} ${STAT_META[e.stat].label.slice(0, 3)}`)
                     .join(' ')}
-                </div>
-              )}
-              {(totalEffort > 0 || sameStatEnablerCost > 0) && (
-                <div className="text-[9px] text-zinc-500">
-                  Paid {paidEffort}: {getEffortCost(paidEffort)} + Ab: {effectiveAbilityCost}
                 </div>
               )}
             </div>
