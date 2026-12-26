@@ -23,6 +23,7 @@ import {
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
 import { mergeGmTasks } from '../../lib/realtimeMerge';
+import { GM_TASKS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 const MAX_TASKS_LIMIT = 60;
 
@@ -40,9 +41,11 @@ export function useGmTasks({
   onError,
 }: UseGmTasksOptions) {
   const [tasks, setTasks] = useState<GmTask[]>([]);
+  const [listenerErrored, setListenerErrored] = useState(false);
 
   const tasksRef = useRef<GmTask[]>([]);
   const hasReceivedSnapshotRef = useRef(false);
+  const isRealtimeLiveRef = useRef(false);
   const lastServerTasksRef = useRef<GmTask[]>([]);
   const pendingByIdRef = useRef<Map<string, GmTask>>(new Map());
   const mutationVersionRef = useRef<Map<string, number>>(new Map());
@@ -66,17 +69,26 @@ export function useGmTasks({
     setTasks(merged);
   };
 
-  const applyServerTasks = useEffectEvent((serverTasks: GmTask[], fromSnapshot: boolean) => {
-    if (fromSnapshot) {
+  const applyServerTasks = (
+    serverTasks: GmTask[],
+    source: 'initial' | 'snapshot' | 'poll'
+  ) => {
+    if (source === 'snapshot') {
       hasReceivedSnapshotRef.current = true;
+      isRealtimeLiveRef.current = true;
+      setListenerErrored(false);
       markRealtimeSnapshotLive();
-    } else if (hasReceivedSnapshotRef.current) {
+    } else if (source === 'initial' && hasReceivedSnapshotRef.current) {
+      return;
+    } else if (source === 'poll' && isRealtimeLiveRef.current) {
       return;
     }
 
     lastServerTasksRef.current = serverTasks;
     commitMergedTasks();
-  });
+  };
+
+  const handleEffectServerTasks = useEffectEvent(applyServerTasks);
 
   const recordPendingTask = (task: GmTask): number => {
     const nextVersion = (mutationVersionRef.current.get(task.id) ?? 0) + 1;
@@ -109,6 +121,7 @@ export function useGmTasks({
     let cancelled = false;
     let unsubscribeSnapshot: (() => void) | null = null;
     hasReceivedSnapshotRef.current = false;
+    isRealtimeLiveRef.current = false;
 
     (async () => {
       try {
@@ -125,7 +138,7 @@ export function useGmTasks({
           );
           return;
         }
-        applyServerTasks(data as GmTask[], false);
+        handleEffectServerTasks(data as GmTask[], 'initial');
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.warn('Failed to fetch GM tasks:', err);
@@ -147,11 +160,13 @@ export function useGmTasks({
             ...(doc.data() as Omit<GmTask, 'id'>),
             id: doc.id,
           }));
-          applyServerTasks(serverTasks, true);
+          handleEffectServerTasks(serverTasks, 'snapshot');
         },
         (err) => {
           if (cancelled) return;
           console.warn('Realtime GM tasks listener error:', err);
+          isRealtimeLiveRef.current = false;
+          setListenerErrored(true);
           markRealtimeSnapshotFallback();
         }
       );
@@ -163,6 +178,22 @@ export function useGmTasks({
       unsubscribeSnapshot?.();
     };
   }, []);
+
+  useBackupPolling({
+    intervalMs: GM_TASKS_POLL_INTERVAL_MS,
+    forceActive: listenerErrored,
+    onPoll: async (signal) => {
+      const res = await fetch('/api/gm-tasks', {
+        cache: 'no-store',
+        signal,
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      if (!Array.isArray(data)) return false;
+      applyServerTasks(data as GmTask[], 'poll');
+      return true;
+    },
+  });
 
   const assignTasks = (newTasks: GmTask[]) => {
     if (newTasks.length === 0) return;

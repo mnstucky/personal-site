@@ -11,6 +11,7 @@ import {
 import { mergeLogEntries } from '../../lib/realtimeMerge';
 import { DiceRollLogEntry } from '../../types/cypher';
 import { makeId } from '../../lib/cypherRules';
+import { GAME_LOG_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 interface UseGameLogOptions {
   onError: (message: string | null) => void;
@@ -19,8 +20,10 @@ interface UseGameLogOptions {
 export function useGameLog({ onError }: UseGameLogOptions) {
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
   const [isLoadingLog, setIsLoadingLog] = useState(true);
+  const [listenerErrored, setListenerErrored] = useState(false);
 
   const hasReceivedSnapshotRef = useRef(false);
+  const isRealtimeLiveRef = useRef(false);
   const lastServerEntriesRef = useRef<DiceRollLogEntry[]>([]);
   const pendingEntriesRef = useRef<Map<string, DiceRollLogEntry>>(new Map());
   const clearedIdsRef = useRef<Set<string>>(new Set());
@@ -38,31 +41,39 @@ export function useGameLog({ onError }: UseGameLogOptions) {
     onError(message);
   });
 
-  const applyServerEntries = useEffectEvent(
-    (entries: DiceRollLogEntry[], fromSnapshot: boolean) => {
-      if (fromSnapshot) {
-        hasReceivedSnapshotRef.current = true;
-        markRealtimeSnapshotLive();
-      } else if (hasReceivedSnapshotRef.current) {
-        return;
-      }
-
-      lastServerEntriesRef.current = entries;
-      if (fromSnapshot) {
-        for (const entry of entries) {
-          pendingEntriesRef.current.delete(entry.id);
-        }
-      }
-      setRollLog(getVisibleEntries(entries, pendingEntriesRef.current.values()));
-      setIsLoadingLog(false);
+  const applyServerEntries = (
+    entries: DiceRollLogEntry[],
+    source: 'initial' | 'snapshot' | 'poll'
+  ) => {
+    if (source === 'snapshot') {
+      hasReceivedSnapshotRef.current = true;
+      isRealtimeLiveRef.current = true;
+      setListenerErrored(false);
+      markRealtimeSnapshotLive();
+    } else if (source === 'initial' && hasReceivedSnapshotRef.current) {
+      return;
+    } else if (source === 'poll' && isRealtimeLiveRef.current) {
+      return;
     }
-  );
+
+    lastServerEntriesRef.current = entries;
+    if (source === 'snapshot' || source === 'poll') {
+      for (const entry of entries) {
+        pendingEntriesRef.current.delete(entry.id);
+      }
+    }
+    setRollLog(getVisibleEntries(entries, pendingEntriesRef.current.values()));
+    setIsLoadingLog(false);
+  };
+
+  const handleEffectServerEntries = useEffectEvent(applyServerEntries);
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
     let unsubscribeSnapshot: (() => void) | null = null;
     hasReceivedSnapshotRef.current = false;
+    isRealtimeLiveRef.current = false;
 
     (async () => {
       try {
@@ -78,7 +89,7 @@ export function useGameLog({ onError }: UseGameLogOptions) {
           );
           return;
         }
-        applyServerEntries(data as DiceRollLogEntry[], false);
+        handleEffectServerEntries(data as DiceRollLogEntry[], 'initial');
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.error('Failed to fetch game log:', err);
@@ -102,11 +113,13 @@ export function useGameLog({ onError }: UseGameLogOptions) {
             ...(doc.data() as Omit<DiceRollLogEntry, 'id'>),
             id: doc.id,
           }));
-          applyServerEntries(entries, true);
+          handleEffectServerEntries(entries, 'snapshot');
         },
         (err) => {
           if (cancelled) return;
           console.warn('Realtime game log listener error:', err);
+          isRealtimeLiveRef.current = false;
+          setListenerErrored(true);
           markRealtimeSnapshotFallback();
         }
       );
@@ -118,6 +131,22 @@ export function useGameLog({ onError }: UseGameLogOptions) {
       unsubscribeSnapshot?.();
     };
   }, []);
+
+  useBackupPolling({
+    intervalMs: GAME_LOG_POLL_INTERVAL_MS,
+    forceActive: listenerErrored,
+    onPoll: async (signal) => {
+      const res = await fetch('/api/game-log', {
+        cache: 'no-store',
+        signal,
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      if (!Array.isArray(data)) return false;
+      applyServerEntries(data as DiceRollLogEntry[], 'poll');
+      return true;
+    },
+  });
 
   const persistLogEntries = async (entries: DiceRollLogEntry[]) => {
     if (entries.length === 0) return;
