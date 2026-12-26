@@ -23,6 +23,15 @@ export function useGameLog({ onError }: UseGameLogOptions) {
   const hasReceivedSnapshotRef = useRef(false);
   const lastServerEntriesRef = useRef<DiceRollLogEntry[]>([]);
   const pendingEntriesRef = useRef<Map<string, DiceRollLogEntry>>(new Map());
+  const clearedIdsRef = useRef<Set<string>>(new Set());
+
+  const getVisibleEntries = (
+    serverEntries: DiceRollLogEntry[],
+    pendingEntries: Iterable<DiceRollLogEntry>
+  ) =>
+    mergeLogEntries(serverEntries, Array.from(pendingEntries)).filter(
+      (entry) => !clearedIdsRef.current.has(entry.id)
+    );
 
   const reportFetchError = useEffectEvent((message: string | null) => {
     if (hasReceivedSnapshotRef.current) return;
@@ -44,9 +53,7 @@ export function useGameLog({ onError }: UseGameLogOptions) {
           pendingEntriesRef.current.delete(entry.id);
         }
       }
-      setRollLog(
-        mergeLogEntries(entries, Array.from(pendingEntriesRef.current.values()))
-      );
+      setRollLog(getVisibleEntries(entries, pendingEntriesRef.current.values()));
       setIsLoadingLog(false);
     }
   );
@@ -118,9 +125,9 @@ export function useGameLog({ onError }: UseGameLogOptions) {
       pendingEntriesRef.current.set(entry.id, entry);
     }
     setRollLog(
-      mergeLogEntries(
+      getVisibleEntries(
         lastServerEntriesRef.current,
-        Array.from(pendingEntriesRef.current.values())
+        pendingEntriesRef.current.values()
       )
     );
     try {
@@ -135,9 +142,9 @@ export function useGameLog({ onError }: UseGameLogOptions) {
           pendingEntriesRef.current.delete(entry.id);
         }
         setRollLog(
-          mergeLogEntries(
+          getVisibleEntries(
             lastServerEntriesRef.current,
-            Array.from(pendingEntriesRef.current.values())
+            pendingEntriesRef.current.values()
           )
         );
         onError(
@@ -155,9 +162,9 @@ export function useGameLog({ onError }: UseGameLogOptions) {
       }
       lastServerEntriesRef.current = mergeLogEntries(lastServerEntriesRef.current, savedList);
       setRollLog(
-        mergeLogEntries(
+        getVisibleEntries(
           lastServerEntriesRef.current,
-          Array.from(pendingEntriesRef.current.values())
+          pendingEntriesRef.current.values()
         )
       );
       onError(null);
@@ -167,9 +174,9 @@ export function useGameLog({ onError }: UseGameLogOptions) {
         pendingEntriesRef.current.delete(entry.id);
       }
       setRollLog(
-        mergeLogEntries(
+        getVisibleEntries(
           lastServerEntriesRef.current,
-          Array.from(pendingEntriesRef.current.values())
+          pendingEntriesRef.current.values()
         )
       );
       onError('Failed to save game log entry.');
@@ -195,25 +202,22 @@ export function useGameLog({ onError }: UseGameLogOptions) {
     await persistLogEntries([entry]);
   };
 
-  const clearLog = async () => {
-    if (!confirm('Clear all game log entries? This will remove them from Firebase.')) return;
-    try {
-      const res = await fetch('/api/game-log', { method: 'DELETE' });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        onError(
-          typeof data?.error === 'string' ? data.error : 'Failed to clear game log.'
-        );
-        return;
-      }
-      onError(null);
-      pendingEntriesRef.current.clear();
-      lastServerEntriesRef.current = [];
-      setRollLog([]);
-    } catch (err) {
-      console.error('Failed to clear game log:', err);
-      onError('Failed to clear game log.');
+  const clearLog = () => {
+    if (
+      !confirm(
+        'Clear all game log entries from view? They will remain saved in Firebase.'
+      )
+    ) {
+      return;
     }
+    onError(null);
+    for (const entry of lastServerEntriesRef.current) {
+      clearedIdsRef.current.add(entry.id);
+    }
+    for (const id of pendingEntriesRef.current.keys()) {
+      clearedIdsRef.current.add(id);
+    }
+    setRollLog([]);
   };
 
   return {
