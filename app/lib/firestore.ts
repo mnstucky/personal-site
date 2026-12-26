@@ -1,5 +1,4 @@
 import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 export {
   CHARACTERS_COLLECTION,
@@ -10,7 +9,6 @@ export {
 
 declare global {
   var __firestoreDb: Firestore | undefined;
-  var __firebaseAdminAuth: Auth | undefined;
 }
 
 export function getFirebaseApp() {
@@ -66,11 +64,33 @@ export function getDb(): Firestore {
   return globalThis.__firestoreDb;
 }
 
-export function getAdminAuth(): Auth {
-  if (!globalThis.__firebaseAdminAuth) {
-    globalThis.__firebaseAdminAuth = getAuth(getFirebaseApp());
+export function getServiceAccountSigningCredentials(): {
+  clientEmail: string;
+  privateKey: string;
+} {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY) as {
+      client_email?: string;
+      private_key?: string;
+    };
+    if (serviceAccount.client_email && serviceAccount.private_key) {
+      return {
+        clientEmail: serviceAccount.client_email,
+        privateKey: serviceAccount.private_key,
+      };
+    }
   }
-  return globalThis.__firebaseAdminAuth;
+
+  if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY,
+    };
+  }
+
+  throw new Error(
+    'Firebase credentials are missing. Check FIREBASE_SERVICE_ACCOUNT_KEY (or FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY).'
+  );
 }
 
 export function describeFirestoreError(error: unknown, action: string): string {

@@ -1,7 +1,8 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { AUTH_COOKIE_NAME, getAuthConfig, verifySessionToken } from '@/app/lib/auth';
-import { describeFirestoreError, getAdminAuth } from '@/app/lib/firestore';
+import { createFirebaseCustomToken } from '@/app/lib/firebaseCustomToken';
+import { describeFirestoreError, getServiceAccountSigningCredentials } from '@/app/lib/firestore';
 
 const CYPHER_CLIENT_UID = 'cypher-player';
 
@@ -25,8 +26,15 @@ export async function GET() {
       );
     }
 
-    const customToken = await getAdminAuth().createCustomToken(CYPHER_CLIENT_UID, {
-      cypherAccess: true,
+    const useAuthEmulator = Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
+    const creds = useAuthEmulator ? null : getServiceAccountSigningCredentials();
+
+    const customToken = createFirebaseCustomToken({
+      uid: CYPHER_CLIENT_UID,
+      claims: { cypherAccess: true },
+      clientEmail: creds?.clientEmail,
+      privateKey: creds?.privateKey,
+      emulator: useAuthEmulator,
     });
 
     return NextResponse.json(
