@@ -197,6 +197,28 @@ export function findAbilityByName(
   return findIn(crdPack) ?? findIn(csrdPack) ?? findFuzzyIn(crdPack) ?? findFuzzyIn(csrdPack);
 }
 
+export function findSkillByName(
+  name: string,
+  crdPack?: CypherCatalogPack | null
+): CatalogSkill | undefined {
+  if (!crdPack) return undefined;
+  const target = name.trim().toLowerCase();
+  if (!target) return undefined;
+
+  const exact = crdPack.skills.find((s) => s.name.trim().toLowerCase() === target);
+  if (exact) return exact;
+
+  // Tolerate parenthetical/colon qualifiers like "Crafting (woodworking)" or "Attacking: Swords"
+  const baseTarget = target
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .replace(/\s*:.*$/, '')
+    .trim();
+  if (baseTarget && baseTarget !== target) {
+    return crdPack.skills.find((s) => s.name.trim().toLowerCase() === baseTarget);
+  }
+  return undefined;
+}
+
 // ============================================================================
 // Convert Catalog Items -> Runtime 2026 Sheet Entries
 // ============================================================================
