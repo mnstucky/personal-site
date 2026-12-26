@@ -1012,9 +1012,11 @@ export function CharacterCreationWizard({
             </div>
 
             {selectedSpecies && (
-              <div className="p-2.5 rounded border border-zinc-700 bg-zinc-900/70 space-y-2">
+              <div className="p-3 rounded border border-zinc-700 bg-zinc-900/70 space-y-2">
                 <div className="font-bold text-zinc-100">{selectedSpecies.name}</div>
-                <p className="text-[11px] text-zinc-400">{selectedSpecies.summary}</p>
+                <p className="text-[11px] leading-relaxed text-zinc-300">
+                  {selectedSpecies.summary}
+                </p>
                 <div className="flex flex-wrap gap-2 text-[10px]">
                   {selectedSpecies.skill && (
                     <span className="px-1.5 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-emerald-300">
@@ -1022,6 +1024,11 @@ export function CharacterCreationWizard({
                       {selectedSpecies.skillQualifier
                         ? ` (${selectedSpecies.skillQualifier})`
                         : ''}
+                    </span>
+                  )}
+                  {selectedSpecies.damage && (
+                    <span className="px-1.5 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-orange-300">
+                      Attack Training: {selectedSpecies.damage}
                     </span>
                   )}
                   {selectedSpecies.resistance && (
@@ -1322,34 +1329,57 @@ export function CharacterCreationWizard({
                   </div>
                 )}
 
-                {/* Higher-tier preview dimmed with prerequisites */}
+                {/* Higher-tier preview dimmed with prerequisites (click to expand full text) */}
                 <div className="pt-2 border-t border-zinc-800 space-y-1">
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Higher-Tier Progression Preview (Tiers 2–6)
+                    Higher-Tier Progression Preview (Tiers 2–6 — click an ability to read)
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 opacity-70">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 opacity-85">
                     {selectedFocus.tiers
                       .filter((t) => t.tier >= 2)
                       .map((t) => (
                         <div
                           key={t.tier}
-                          className="p-1.5 rounded bg-zinc-950 border border-zinc-800 text-[10px]"
+                          className="p-1.5 rounded bg-zinc-950 border border-zinc-800 text-[10px] space-y-1"
                         >
-                          <div className="font-bold text-zinc-400 mb-0.5">Tier {t.tier}</div>
-                          {t.abilities.map((a) => (
-                            <div key={a.name} className="text-zinc-500">
-                              • {a.name}
-                              {a.alternatives?.length
-                                ? ` or ${a.alternatives.join(' / ')}`
-                                : ''}
-                              {a.req?.length ? (
-                                <span className="text-zinc-600">
-                                  {' '}
-                                  (req: {a.req.join(', ')})
-                                </span>
-                              ) : null}
-                            </div>
-                          ))}
+                          <div className="font-bold text-zinc-400">Tier {t.tier}</div>
+                          {t.abilities.map((a) => {
+                            const ab = findAbilityByName(
+                              a.name,
+                              selectedFocus.sourcePack,
+                              crdPack,
+                              csrdPack
+                            );
+                            return (
+                              <details key={a.name} className="text-zinc-400">
+                                <summary className="cursor-pointer hover:text-zinc-200 select-none">
+                                  {a.name}
+                                  {a.alternatives?.length
+                                    ? ` or ${a.alternatives.join(' / ')}`
+                                    : ''}
+                                  {a.req?.length ? (
+                                    <span className="text-zinc-600">
+                                      {' '}
+                                      (req: {a.req.join(', ')})
+                                    </span>
+                                  ) : null}
+                                </summary>
+                                {ab ? (
+                                  <div className="pl-3 pt-0.5 pb-1 space-y-0.5 text-zinc-400">
+                                    <div className="text-[9px] text-sky-300/90">
+                                      {formatAbilityCost(ab)} ·{' '}
+                                      {formatActionTimingLabel(ab.actionType)}
+                                    </div>
+                                    <p className="leading-relaxed">{ab.summary}</p>
+                                  </div>
+                                ) : (
+                                  <div className="pl-3 pt-0.5 text-zinc-600 italic">
+                                    Description unavailable in catalog.
+                                  </div>
+                                )}
+                              </details>
+                            );
+                          })}
                         </div>
                       ))}
                   </div>
@@ -1546,22 +1576,50 @@ export function CharacterCreationWizard({
                       .map((p) => PROFICIENCY_LABELS[p])
                       .join(', ')}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {previewCharacter.abilities.map((ab) => (
-                      <span
-                        key={ab.id}
-                        className={`px-2 py-0.5 rounded border text-[10px] ${
-                          ab.sourcePack === 'csrd_2015'
-                            ? 'bg-amber-950/30 border-amber-800 text-amber-200'
-                            : 'bg-zinc-950 border-zinc-700 text-zinc-200'
-                        }`}
-                      >
-                        {ab.name}
-                        <span className="text-zinc-500 ml-1">
-                          ({formatActionTimingLabel(ab.actionTiming)})
-                        </span>
-                      </span>
-                    ))}
+                  {previewCharacter.skills.length > 0 && (
+                    <div className="text-[10px] text-zinc-400">
+                      <strong>Skills ({previewCharacter.skills.length}):</strong>{' '}
+                      {previewCharacter.skills
+                        .map((s) => `${s.name}${s.level === 'inability' ? ' (Inability)' : ''}`)
+                        .join(', ')}
+                    </div>
+                  )}
+                  <div className="space-y-1.5 pt-1 border-t border-zinc-800">
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold">
+                      Abilities You&apos;ll Get ({previewCharacter.abilities.length})
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {previewCharacter.abilities.map((ab) => (
+                        <div
+                          key={ab.id}
+                          className={`p-2 rounded border space-y-0.5 ${
+                            ab.sourcePack === 'csrd_2015'
+                              ? 'bg-amber-950/25 border-amber-800/70'
+                              : 'bg-zinc-950 border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                            <span className="font-bold text-zinc-100">
+                              {ab.name}
+                              {ab.grantedBy && (
+                                <span className="ml-1.5 text-[9px] font-normal uppercase text-zinc-500">
+                                  {ab.grantedBy}
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-[9px] text-zinc-400">
+                              {ab.cost && ab.cost.amount > 0
+                                ? `${ab.cost.amount}${ab.cost.scalable ? '+' : ''} ${ab.cost.stat.slice(0, 3).toUpperCase()} · `
+                                : 'Passive / 0 · '}
+                              {formatActionTimingLabel(ab.actionTiming)}
+                            </span>
+                          </div>
+                          <p className="text-[10px] leading-relaxed text-zinc-400">
+                            {ab.description}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                   {previewConversionNotes.length > 0 && (
                     <div className="text-[10px] text-amber-200 bg-amber-950/30 border border-amber-800/70 rounded p-2 space-y-0.5">
