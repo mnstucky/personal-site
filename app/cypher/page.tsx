@@ -77,7 +77,6 @@ export default function CypherDashboard() {
     assignTasks,
     resolveTask,
     cancelTask,
-    addCoopAction,
   } = useGmTasks({
     onPersistLogEntries: persistLogEntries,
     onLogRoll: logRoll,
@@ -417,8 +416,6 @@ export default function CypherDashboard() {
                       onOpenRoller={handleOpenRoller}
                       onLogRoll={logRoll}
                       pendingTasks={expandedCharPendingTasks}
-                      allCharacters={characters}
-                      onAddCoopAction={addCoopAction}
                       onCancelTask={cancelTask}
                     />
                   )
