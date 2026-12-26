@@ -11,6 +11,7 @@ interface RollLogProps {
   onClear: () => void;
   onAddNote?: (text: string, isPrivate: boolean) => void | Promise<void>;
   onSelectTask?: (task: GmTask) => void;
+  onCancelTask?: (taskId: string) => void;
   variant?: 'inline' | 'sidebar';
   onCollapse?: () => void;
 }
@@ -97,12 +98,14 @@ interface RollLogEntryRowProps {
   entry: DiceRollLogEntry;
   matchingTask?: GmTask;
   onSelectTask?: (task: GmTask) => void;
+  onCancelTask?: (taskId: string) => void;
 }
 
 function RollLogEntryRow({
   entry,
   matchingTask,
   onSelectTask,
+  onCancelTask,
 }: RollLogEntryRowProps) {
   const entryType = entry.entryType ?? 'roll';
   const isTaskPending = !!matchingTask;
@@ -178,14 +181,28 @@ function RollLogEntryRow({
             )}
             {entry.summary}
           </div>
-          {matchingTask && onSelectTask && (
-            <button
-              type="button"
-              onClick={() => onSelectTask(matchingTask)}
-              className="mt-1 px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
-            >
-              Open Sheet &amp; Roll
-            </button>
+          {matchingTask && (onSelectTask || onCancelTask) && (
+            <div className="mt-1 flex items-center gap-1.5">
+              {onSelectTask && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTask(matchingTask)}
+                  className="px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
+                >
+                  Open Sheet &amp; Roll
+                </button>
+              )}
+              {onCancelTask && (
+                <button
+                  type="button"
+                  onClick={() => onCancelTask(matchingTask.id)}
+                  className="px-2 py-0.5 rounded border border-zinc-700 text-zinc-400 hover:text-red-300 hover:border-red-800 text-[10px] font-bold transition-colors"
+                  title="Cancel GM task"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -316,6 +333,7 @@ export function RollLog({
   onClear,
   onAddNote,
   onSelectTask,
+  onCancelTask,
   variant = 'inline',
   onCollapse,
 }: RollLogProps) {
@@ -437,6 +455,7 @@ export function RollLog({
             entry={entry}
             matchingTask={entry.taskId ? pendingTaskMap.get(entry.taskId) : undefined}
             onSelectTask={onSelectTask}
+            onCancelTask={onCancelTask}
           />
         ))}
       </div>

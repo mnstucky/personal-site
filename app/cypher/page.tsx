@@ -397,6 +397,7 @@ export default function CypherDashboard() {
               onClear={clearLog}
               onAddNote={addNote}
               onSelectTask={handleSelectTaskFromLog}
+              onCancelTask={cancelTask}
               variant="inline"
             />
           </div>
@@ -413,6 +414,7 @@ export default function CypherDashboard() {
                 onClear={clearLog}
                 onAddNote={addNote}
                 onSelectTask={handleSelectTaskFromLog}
+                onCancelTask={cancelTask}
                 variant="sidebar"
                 onCollapse={() => setShowRollSidebar(false)}
               />
