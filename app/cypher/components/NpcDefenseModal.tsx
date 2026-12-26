@@ -26,64 +26,39 @@ interface NpcDefenseModalProps {
 
 type DefenseMode =
   | 'conventional'
-  | 'block'
-  | 'dodge'
   | 'might_endure'
+  | 'speed_def'
   | 'intellect_resist';
 
 const DEFENSE_MODE_META: Record<
   DefenseMode,
   {
-    label: string;
     short: string;
-    statLabel: string;
-    description: string;
     taskType: GmTaskType;
     stat: StatName;
     isConventional: boolean;
   }
 > = {
   conventional: {
-    label: 'Conventional Attack (Block or Dodge)',
     short: 'Block / Dodge',
-    statLabel: 'Might or Speed',
-    description: 'PC chooses to Block (Might, reduce wound 1 step) or Dodge (Speed, avoid hit).',
     taskType: 'defense_dodge',
     stat: 'speed',
     isConventional: true,
   },
-  block: {
-    label: 'Block Only',
-    short: 'Block',
-    statLabel: 'Might',
-    description: 'Reduce wound severity by 1 step (or direct to shield). Touch effects still apply.',
-    taskType: 'defense_block',
-    stat: 'might',
-    isConventional: false,
-  },
-  dodge: {
-    label: 'Dodge Only',
-    short: 'Dodge',
-    statLabel: 'Speed',
-    description: 'Avoid being hit completely. Hindered by area attacks and unproficient armor.',
-    taskType: 'defense_dodge',
-    stat: 'speed',
-    isConventional: false,
-  },
   might_endure: {
-    label: 'Might Defense (Physical)',
     short: 'Might Def',
-    statLabel: 'Might',
-    description: 'Unblockable/undodgeable physical effect (e.g., poison gas, venom).',
     taskType: 'defense_might',
     stat: 'might',
     isConventional: false,
   },
+  speed_def: {
+    short: 'Speed Def',
+    taskType: 'defense_dodge',
+    stat: 'speed',
+    isConventional: false,
+  },
   intellect_resist: {
-    label: 'Intellect Defense (Mental)',
     short: 'Intellect Def',
-    statLabel: 'Intellect',
-    description: 'Unblockable/undodgeable mental effect (e.g., psychic blast, mind control).',
     taskType: 'defense_intellect',
     stat: 'intellect',
     isConventional: false,
@@ -132,10 +107,11 @@ export function NpcDefenseModal({
 
   const handleModeChange = (next: DefenseMode) => {
     setDefenseMode(next);
-    if (next === 'might_endure') {
-      setPoolStat('might');
-    } else if (next === 'intellect_resist') {
-      setPoolStat('intellect');
+    if (next === 'conventional') {
+      setDamageKind('wound');
+    } else {
+      setDamageKind('pool');
+      setPoolStat(DEFENSE_MODE_META[next].stat);
     }
   };
 
@@ -301,7 +277,7 @@ export function NpcDefenseModal({
             <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold block mb-1.5">
               Attack / Threat Type
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {(Object.keys(DEFENSE_MODE_META) as DefenseMode[]).map((mode) => {
                 const meta = DEFENSE_MODE_META[mode];
                 const active = defenseMode === mode;
@@ -310,21 +286,13 @@ export function NpcDefenseModal({
                     type="button"
                     key={mode}
                     onClick={() => handleModeChange(mode)}
-                    className={`p-2 rounded-lg border text-left transition-colors ${
-                      mode === 'conventional' ? 'sm:col-span-2 lg:col-span-2' : ''
-                    } ${
+                    className={`px-2 py-2 rounded-lg border text-xs font-bold text-center transition-colors ${
                       active
                         ? 'bg-rose-950/50 border-rose-500 text-rose-100'
                         : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-bold">{meta.short}</span>
-                      <span className="text-[10px] opacity-75">{meta.statLabel}</span>
-                    </div>
-                    <p className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
-                      {meta.description}
-                    </p>
+                    {meta.short}
                   </button>
                 );
               })}
