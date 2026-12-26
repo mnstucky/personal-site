@@ -128,7 +128,7 @@ export function GmTaskModal({
   };
 
   const handleSubmitIntrusion = () => {
-    if (!intrusionTargetId || !intrusionDescription.trim()) return;
+    if (!intrusionTargetId) return;
     onTriggerIntrusion({
       targetPcId: intrusionTargetId,
       allyPcId: intrusionAwardXp && intrusionAllyId ? intrusionAllyId : undefined,
@@ -428,7 +428,7 @@ export function GmTaskModal({
 
             <textarea
               rows={3}
-              placeholder="Describe the complication or twist..."
+              placeholder="Describe the complication or twist (optional)..."
               value={intrusionDescription}
               onChange={(e) => setIntrusionDescription(e.target.value)}
               className="w-full bg-zinc-950 border border-zinc-800 focus:border-red-500 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none resize-none"
@@ -445,7 +445,7 @@ export function GmTaskModal({
               <button
                 type="button"
                 onClick={handleSubmitIntrusion}
-                disabled={!intrusionTargetId || !intrusionDescription.trim()}
+                disabled={!intrusionTargetId}
                 className="px-4 py-1.5 rounded-lg bg-red-700 hover:bg-red-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold"
               >
                 Trigger Intrusion
