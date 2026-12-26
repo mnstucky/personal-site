@@ -625,7 +625,7 @@ export function CharacterSheetView({
 
       {/* Top Grid: Stats & Wounds / Defense & Recoveries */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Column 1: Stats, Core Counters, Defense Split */}
+        {/* Column 1: Stats & Core Counters */}
         <div className="space-y-4">
           {/* Stats & Pools */}
           <div>
@@ -633,14 +633,11 @@ export function CharacterSheetView({
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Stats, Pools & Edge
               </h3>
-              <span className="text-[10px] text-zinc-500">
-                Max Effort: <strong className="text-zinc-200">{character.maxEffort}</strong>
-                {majorPenalty > 0 && (
-                  <span className="ml-2 text-red-400 font-bold">
-                    Major Wounds: −{majorPenalty} step{majorPenalty > 1 ? 's' : ''}
-                  </span>
-                )}
-              </span>
+              {majorPenalty > 0 && (
+                <span className="text-[10px] text-red-400 font-bold">
+                  Major Wounds: −{majorPenalty} step{majorPenalty > 1 ? 's' : ''}
+                </span>
+              )}
             </div>
             <div className="space-y-2.5">
               {(['might', 'speed', 'intellect'] as StatName[]).map((stat) => {
@@ -787,64 +784,9 @@ export function CharacterSheetView({
             </div>
           )}
 
-          {/* Defense Split Quick-Roll Strip */}
-          <div>
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
-              Defense Rolls (Split Block / Dodge)
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {DEFENSE_KINDS.map((kind) => {
-                const def = defenseModifiersByKind[kind];
-                const totalMod = def.skillSteps + def.situationalSteps;
-                const isHighlighted = focusedDefenseKind === kind;
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => handleDefenseRoll(kind)}
-                      className={`p-2 rounded-lg text-left transition-all border ${
-                        isHighlighted
-                          ? 'bg-amber-950/40 border-amber-400 ring-2 ring-amber-500/40 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
-                          : 'bg-zinc-950/60 border-zinc-800 hover:border-violet-500/70'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] font-bold text-zinc-200 leading-tight">
-                          {kind === 'block'
-                            ? 'Block'
-                            : kind === 'dodge'
-                              ? 'Dodge'
-                              : kind === 'might_endure'
-                                ? 'Endure'
-                                : 'Resist'}
-                        </span>
-                        {isHighlighted && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                        )}
-                      </div>
-                      <div className="text-[9px] text-zinc-500 uppercase">
-                        {def.stat}{' '}
-                        <span
-                          className={
-                            totalMod > 0
-                              ? 'text-emerald-400'
-                              : totalMod < 0
-                                ? 'text-red-400'
-                                : 'text-zinc-400'
-                          }
-                        >
-                          {totalMod > 0 ? `+${totalMod}` : totalMod === 0 ? '±0' : totalMod}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                }
-              )}
-            </div>
-          </div>
         </div>
 
-        {/* Column 2: Wounds Track & Recoveries */}
+        {/* Column 2: Wounds Track, Defense Split & Recoveries */}
         <div className="space-y-4">
           {/* Wounds Track (2026) */}
           <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2.5">
@@ -852,7 +794,6 @@ export function CharacterSheetView({
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Wounds (Overflow: Minor → Moderate → Major)
               </h3>
-              <span className="text-[9px] text-zinc-500">1–3 / 4–7 / 8+ dmg</span>
             </div>
 
             {(['minor', 'moderate', 'major'] as WoundSeverity[]).map((sev) => {
@@ -918,6 +859,61 @@ export function CharacterSheetView({
               );
             })}
 
+          </div>
+
+          {/* Defense Split Quick-Roll Strip */}
+          <div>
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
+              Defense Rolls (Split Block / Dodge)
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {DEFENSE_KINDS.map((kind) => {
+                const def = defenseModifiersByKind[kind];
+                const totalMod = def.skillSteps + def.situationalSteps;
+                const isHighlighted = focusedDefenseKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => handleDefenseRoll(kind)}
+                    className={`p-2 rounded-lg text-left transition-all border ${
+                      isHighlighted
+                        ? 'bg-amber-950/40 border-amber-400 ring-2 ring-amber-500/40 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
+                        : 'bg-zinc-950/60 border-zinc-800 hover:border-violet-500/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-zinc-200 leading-tight">
+                        {kind === 'block'
+                          ? 'Block'
+                          : kind === 'dodge'
+                            ? 'Dodge'
+                            : kind === 'might_endure'
+                              ? 'Endure'
+                              : 'Resist'}
+                      </span>
+                      {isHighlighted && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                      )}
+                    </div>
+                    <div className="text-[9px] text-zinc-500 uppercase">
+                      {def.stat}{' '}
+                      <span
+                        className={
+                          totalMod > 0
+                            ? 'text-emerald-400'
+                            : totalMod < 0
+                              ? 'text-red-400'
+                              : 'text-zinc-400'
+                        }
+                      >
+                        {totalMod > 0 ? `+${totalMod}` : totalMod === 0 ? '±0' : totalMod}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Recoveries (any order, 1d6 + Tier + bonus) */}
