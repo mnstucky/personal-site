@@ -23,6 +23,7 @@ import {
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
 import { mergeGmTasks } from '../../lib/realtimeMerge';
+import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
 import { GM_TASKS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 const MAX_TASKS_LIMIT = 60;
@@ -89,6 +90,15 @@ export function useGmTasks({
   };
 
   const handleEffectServerTasks = useEffectEvent(applyServerTasks);
+
+  const handleTabSyncTasks = useEffectEvent((incomingTasks: GmTask[]) => {
+    lastServerTasksRef.current = mergeGmTasks(
+      lastServerTasksRef.current,
+      new Map(incomingTasks.map((task) => [task.id, task])),
+      MAX_TASKS_LIMIT
+    );
+    commitMergedTasks();
+  });
 
   const recordPendingTask = (task: GmTask): number => {
     const nextVersion = (mutationVersionRef.current.get(task.id) ?? 0) + 1;
@@ -172,10 +182,16 @@ export function useGmTasks({
       );
     });
 
+    const unsubscribeTabSync = subscribeTabSync((message) => {
+      if (cancelled || message.type !== 'gm_tasks:upsert') return;
+      handleTabSyncTasks(message.tasks);
+    });
+
     return () => {
       cancelled = true;
       controller.abort();
       unsubscribeSnapshot?.();
+      unsubscribeTabSync();
     };
   }, []);
 
@@ -260,6 +276,7 @@ export function useGmTasks({
         for (const { task, version } of versions) {
           settlePendingTask(task.id, version, savedById.get(task.id));
         }
+        broadcastTabSync({ type: 'gm_tasks:upsert', tasks: savedList });
         onErrorRef.current?.(null);
       } catch (err) {
         console.error('Failed to assign GM tasks:', err);
@@ -295,7 +312,9 @@ export function useGmTasks({
             typeof data?.error === 'string' ? data.error : 'Failed to update GM task.'
           );
         }
-        settlePendingTask(taskId, version, data as GmTask);
+        const savedTask = data as GmTask;
+        settlePendingTask(taskId, version, savedTask);
+        broadcastTabSync({ type: 'gm_tasks:upsert', tasks: [savedTask] });
         onErrorRef.current?.(null);
       } catch (err) {
         console.error('Failed to update GM task:', err);

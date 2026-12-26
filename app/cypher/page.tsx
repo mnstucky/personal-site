@@ -233,7 +233,7 @@ export default function CypherDashboard() {
   const activeNpcs = npcs.filter((n) => activeNpcIds.has(n.id));
   const hiddenNpcs = npcs.filter((n) => !activeNpcIds.has(n.id));
   const expandedChar = characters.find((c) => c.id === expandedId) ?? null;
-  const expandedNpc = npcs.find((n) => n.id === expandedNpcId) ?? null;
+  const expandedNpc = activeNpcs.find((n) => n.id === expandedNpcId) ?? null;
   const expandedCharPendingTasks = expandedChar
     ? pendingTasks.filter((t) => t.assignedPcId === expandedChar.id)
     : [];
@@ -458,7 +458,7 @@ export default function CypherDashboard() {
           key={rollerSession.key}
           character={expandedChar}
           preset={rollerSession.preset}
-          targets={npcs}
+          targets={activeNpcs}
           onUpdateTarget={updateNpc}
           onClose={handleCloseRoller}
           onLogRoll={logRoll}

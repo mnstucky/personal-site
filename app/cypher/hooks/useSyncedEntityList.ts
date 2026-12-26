@@ -9,6 +9,7 @@ import {
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
 import { mergeEntitySnapshot, upsertById } from '../../lib/realtimeMerge';
+import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
 import { CHARACTERS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 interface UseSyncedEntityListOptions<T extends { id: string }> {
@@ -56,12 +57,17 @@ export function useSyncedEntityList<T extends { id: string }>({
   const [listenerErrored, setListenerErrored] = useState(false);
 
   const isMountedRef = useRef(true);
+  const itemsRef = useRef<T[]>([]);
   const hasReceivedSnapshotRef = useRef(false);
   const isRealtimeLiveRef = useRef(false);
   const deletingIdsRef = useRef<Set<string>>(new Set());
   const onErrorRef = useRef(onError);
   const sortFnRef = useRef(sortFn);
   const syncQueueRef = useRef<EntitySyncQueue<T> | null>(null);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   useEffect(() => {
     onErrorRef.current = onError;
@@ -102,6 +108,11 @@ export function useSyncedEntityList<T extends { id: string }>({
           if (!isMountedRef.current) return;
           onErrorRef.current(null);
           setItems((prev) => upsertById(prev, saved, sortFnRef.current));
+          broadcastTabSync({
+            type: 'entity:upsert',
+            collection: collectionName,
+            item: saved,
+          });
         },
         onError: (id, err, lastConfirmed) => {
           console.error(`Failed to update ${singularLabel}:`, err);
@@ -187,6 +198,29 @@ export function useSyncedEntityList<T extends { id: string }>({
 
   const handleEffectRemoteData = useEffectEvent(reconcileRemoteData);
 
+  const handleTabSyncEntity = useEffectEvent(
+    (message: { type: 'entity:upsert'; item: { id: string } } | { type: 'entity:delete'; id: string }) => {
+      const queue = getSyncQueue();
+      if (message.type === 'entity:upsert') {
+        const incoming = message.item as T;
+        if (queue.hasPending(incoming.id) || deletingIdsRef.current.has(incoming.id)) {
+          return;
+        }
+        queue.seed(incoming);
+        const next = upsertById(itemsRef.current, incoming, sortFnRef.current);
+        itemsRef.current = next;
+        setItems(next);
+        onSynced?.(next);
+      } else {
+        queue.cancel(message.id);
+        const next = itemsRef.current.filter((item) => item.id !== message.id);
+        itemsRef.current = next;
+        setItems(next);
+        onDeleted?.(message.id);
+      }
+    }
+  );
+
   const onFetchError = useEffectEvent((message: string) => {
     if (hasReceivedSnapshotRef.current) return;
     onError(message);
@@ -246,10 +280,21 @@ export function useSyncedEntityList<T extends { id: string }>({
       );
     });
 
+    const unsubscribeTabSync = subscribeTabSync((message) => {
+      if (cancelled) return;
+      if (
+        (message.type === 'entity:upsert' || message.type === 'entity:delete') &&
+        message.collection === collectionName
+      ) {
+        handleTabSyncEntity(message);
+      }
+    });
+
     return () => {
       cancelled = true;
       controller.abort();
       unsubscribeSnapshot?.();
+      unsubscribeTabSync();
     };
   }, [endpoint, collectionName, pluralLabel]);
 
@@ -290,6 +335,11 @@ export function useSyncedEntityList<T extends { id: string }>({
       getSyncQueue().seed(created);
       setItems((prev) => upsertById(prev, created, sortFnRef.current));
       onCreated?.(created);
+      broadcastTabSync({
+        type: 'entity:upsert',
+        collection: collectionName,
+        item: created,
+      });
       return created;
     } catch (err) {
       console.error(`Failed to create ${singularLabel}:`, err);
@@ -324,6 +374,11 @@ export function useSyncedEntityList<T extends { id: string }>({
       onError(null);
       setItems((prev) => prev.filter((item) => item.id !== id));
       onDeleted?.(id);
+      broadcastTabSync({
+        type: 'entity:delete',
+        collection: collectionName,
+        id,
+      });
       return true;
     } catch (err) {
       console.error(`Failed to delete ${singularLabel}:`, err);
