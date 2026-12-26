@@ -362,9 +362,9 @@ export function CypherTopBar({
         <button
           type="button"
           onClick={onCreateNew}
-          className="px-2.5 py-1 rounded-md border border-zinc-800 text-[11px] text-zinc-300 hover:text-zinc-100 hover:border-zinc-700 transition-colors whitespace-nowrap"
+          className="px-2.5 py-1 rounded-md bg-emerald-700/80 hover:bg-emerald-600 text-white text-[11px] font-bold transition-colors whitespace-nowrap"
         >
-          New
+          + PC
         </button>
         <button
           type="button"
@@ -476,9 +476,9 @@ export function CypherTopBar({
                   closeMobileMenu();
                   onCreateNew();
                 }}
-                className="px-3 py-2 rounded-md border border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors"
+                className="px-3 py-2 rounded-md bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-bold transition-colors"
               >
-                New
+                + PC
               </button>
               <button
                 type="button"

@@ -437,7 +437,7 @@ export default function CypherDashboard() {
             />
           ) : (
             <div className="flex items-center justify-center h-48 text-xs text-zinc-500">
-              Select a character or target from the top bar, or click New / + NPC.
+              Select a character or target from the top bar, or click + PC / + NPC.
             </div>
           )}
           </div>
