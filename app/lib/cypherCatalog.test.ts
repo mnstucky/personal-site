@@ -7,6 +7,7 @@ import {
   buildCharacterFromWizard,
   collectCharacterConversionNotes,
   findAbilityByName,
+  findSkillByName,
   formatPoolBonusSummary,
   matchesGenre,
   mergeCatalogEntries,
@@ -201,4 +202,24 @@ describe('2026 character builder & legacy conversion', () => {
     assert.equal(updated.sentence.descriptor.name, 'Clumsy');
     assert.equal(updated.sentence.descriptor.sourcePack, 'csrd_2015');
   });
+
+  it('finds skills by exact name, case-insensitively, and with qualifiers', () => {
+    const athletics = findSkillByName('  athletics ', crdPack);
+    assert.ok(athletics);
+    assert.equal(athletics.name, 'Athletics');
+    assert.ok(athletics.description.length > 0);
+    assert.ok(athletics.sidebar && athletics.sidebar.length > 0);
+
+    const crafting = findSkillByName('Crafting (woodworking)', crdPack);
+    assert.ok(crafting);
+    assert.equal(crafting.name, 'Crafting');
+
+    const attacking = findSkillByName('Attacking: Swords', crdPack);
+    assert.ok(attacking);
+    assert.equal(attacking.name, 'Attacking');
+
+    assert.equal(findSkillByName('Nonexistent Custom Skill', crdPack), undefined);
+    assert.equal(findSkillByName('Athletics', null), undefined);
+  });
 });
+
