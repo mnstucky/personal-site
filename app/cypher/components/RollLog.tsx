@@ -13,6 +13,7 @@ interface RollLogProps {
   onSelectTask?: (task: GmTask) => void;
   onCancelTask?: (taskId: string) => void;
   variant?: 'inline' | 'sidebar';
+  fullHeight?: boolean;
   onCollapse?: () => void;
 }
 
@@ -369,9 +370,11 @@ export function RollLog({
   onSelectTask,
   onCancelTask,
   variant = 'inline',
+  fullHeight = false,
   onCollapse,
 }: RollLogProps) {
   const isSidebar = variant === 'sidebar';
+  const isExpandedHeight = isSidebar || fullHeight;
   const downloadDateId = useId();
   const [noteText, setNoteText] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
@@ -528,7 +531,7 @@ export function RollLog({
     isLoading && entries.length === 0 ? (
       <div
         className={`px-3 py-8 flex items-center justify-center gap-2 text-xs text-zinc-400 ${
-          isSidebar ? 'flex-1 min-h-0' : ''
+          isExpandedHeight ? 'flex-1 min-h-0' : ''
         }`}
       >
         <span
@@ -540,7 +543,7 @@ export function RollLog({
     ) : entries.length === 0 ? (
       <div
         className={`px-3 py-6 text-center text-xs text-zinc-600 ${
-          isSidebar ? 'flex-1 min-h-0' : ''
+          isExpandedHeight ? 'flex-1 min-h-0' : ''
         }`}
       >
         No game log entries yet.
@@ -548,7 +551,7 @@ export function RollLog({
     ) : (
       <div
         className={`divide-y divide-zinc-800/60 overflow-y-auto ${
-          isSidebar ? 'flex-1 min-h-0' : 'max-h-64'
+          isExpandedHeight ? 'flex-1 min-h-0' : 'max-h-64'
         }`}
       >
         {entries.map((entry) => (
@@ -654,9 +657,13 @@ export function RollLog({
   }
 
   return (
-    <div className="w-full mt-3">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden">
-        <div className="px-3 py-1.5 bg-zinc-800/70 border-b border-zinc-800 flex items-center justify-between gap-2">
+    <div className={fullHeight ? 'w-full h-full flex flex-col' : 'w-full mt-3'}>
+      <div
+        className={`bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden ${
+          fullHeight ? 'flex-1 min-h-0 flex flex-col' : ''
+        }`}
+      >
+        <div className="px-3 py-1.5 bg-zinc-800/70 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
           <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 flex items-center gap-1.5">
             <span>Game Log ({isLoading ? '…' : entries.length})</span>
             {pendingCount > 0 && (
