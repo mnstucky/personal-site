@@ -1,7 +1,13 @@
 'use client';
 
+import { useSyncExternalStore } from 'react';
 import { CypherCharacter, NpcTarget } from '../../types/cypher';
 import { isCharacterDead, isNpcDefeated } from '../../lib/cypherRules';
+import {
+  getRealtimeStatusSnapshot,
+  getServerRealtimeStatusSnapshot,
+  subscribeRealtimeStatus,
+} from '../../lib/firebaseClient';
 
 interface CypherTopBarProps {
   activeCharacters: CypherCharacter[];
@@ -46,6 +52,12 @@ export function CypherTopBar({
   onOpenGmModal,
   onOpenCustomRoller,
 }: CypherTopBarProps) {
+  const realtimeStatus = useSyncExternalStore(
+    subscribeRealtimeStatus,
+    getRealtimeStatusSnapshot,
+    getServerRealtimeStatusSnapshot
+  );
+
   return (
     <header className="sticky top-0 z-30 h-11 bg-zinc-950/95 backdrop-blur border-b border-zinc-800 px-2 flex items-center gap-2">
       {/* Character & NPC Quick Switcher */}
@@ -164,6 +176,40 @@ export function CypherTopBar({
 
       {/* Action Buttons */}
       <div className="flex-shrink-0 flex items-center gap-1.5 relative">
+        {realtimeStatus !== 'disabled' && (
+          <span
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] whitespace-nowrap ${
+              realtimeStatus === 'live'
+                ? 'border-emerald-900/70 bg-emerald-950/30 text-emerald-300'
+                : realtimeStatus === 'connecting'
+                  ? 'border-amber-900/70 bg-amber-950/30 text-amber-300'
+                  : 'border-zinc-800 bg-zinc-900/60 text-zinc-500'
+            }`}
+            title={
+              realtimeStatus === 'live'
+                ? 'Realtime sync connected'
+                : realtimeStatus === 'connecting'
+                  ? 'Connecting realtime sync…'
+                  : 'Realtime sync unavailable — using standard HTTP sync'
+            }
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                realtimeStatus === 'live'
+                  ? 'bg-emerald-400'
+                  : realtimeStatus === 'connecting'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-zinc-600'
+              }`}
+              aria-hidden="true"
+            />
+            {realtimeStatus === 'live'
+              ? 'Live'
+              : realtimeStatus === 'connecting'
+                ? 'Syncing'
+                : 'Offline'}
+          </span>
+        )}
         <button
           type="button"
           onClick={onToggleShowHidden}

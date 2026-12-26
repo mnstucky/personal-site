@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function hasCypherAccess() {
+      return request.auth != null && request.auth.token.cypherAccess == true;
+    }
+
+    // All writes go through Next.js API routes using firebase-admin so validation,
+    // normalization, and the shared password gate stay enforced on the server.
+    match /characters/{id} {
+      allow read: if hasCypherAccess();
+      allow write: if false;
+    }
+
+    match /npcs/{id} {
+      allow read: if hasCypherAccess();
+      allow write: if false;
+    }
+
+    match /game_log/{id} {
+      allow read: if hasCypherAccess();
+      allow write: if false;
+    }
+
+    match /gm_tasks/{id} {
+      allow read: if hasCypherAccess();
+      allow write: if false;
+    }
+
+    // Never expose settings/auth (password hash and session secret) or other collections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

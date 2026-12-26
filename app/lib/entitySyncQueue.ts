@@ -64,6 +64,13 @@ export class EntitySyncQueue<T extends { id: string }> {
     }
   }
 
+  /** Returns true if an entity ID currently has a queued or in-flight write. */
+  hasPending(id: string): boolean {
+    const entry = this.entries.get(id);
+    if (!entry || entry.cancelled) return false;
+    return entry.inFlight || entry.pending !== null;
+  }
+
   /**
    * Queues an optimistic entity snapshot for persistence.
    * Resolves to `true` once the server has persisted at least this revision,

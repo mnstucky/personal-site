@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { GAME_LOG_COLLECTION } from '../../lib/cypherCollections';
+import {
+  getRealtimeFirestore,
+  markRealtimeSnapshotFallback,
+  markRealtimeSnapshotLive,
+} from '../../lib/firebaseClient';
+import { mergeLogEntries } from '../../lib/realtimeMerge';
 import { DiceRollLogEntry } from '../../types/cypher';
 import { makeId } from '../../lib/cypherRules';
 
@@ -12,13 +20,42 @@ export function useGameLog({ onError }: UseGameLogOptions) {
   const [rollLog, setRollLog] = useState<DiceRollLogEntry[]>([]);
   const [isLoadingLog, setIsLoadingLog] = useState(true);
 
+  const hasReceivedSnapshotRef = useRef(false);
+  const lastServerEntriesRef = useRef<DiceRollLogEntry[]>([]);
+  const pendingEntriesRef = useRef<Map<string, DiceRollLogEntry>>(new Map());
+
   const reportFetchError = useEffectEvent((message: string | null) => {
+    if (hasReceivedSnapshotRef.current) return;
     onError(message);
   });
+
+  const applyServerEntries = useEffectEvent(
+    (entries: DiceRollLogEntry[], fromSnapshot: boolean) => {
+      if (fromSnapshot) {
+        hasReceivedSnapshotRef.current = true;
+        markRealtimeSnapshotLive();
+      } else if (hasReceivedSnapshotRef.current) {
+        return;
+      }
+
+      lastServerEntriesRef.current = entries;
+      if (fromSnapshot) {
+        for (const entry of entries) {
+          pendingEntriesRef.current.delete(entry.id);
+        }
+      }
+      setRollLog(
+        mergeLogEntries(entries, Array.from(pendingEntriesRef.current.values()))
+      );
+      setIsLoadingLog(false);
+    }
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
+    let unsubscribeSnapshot: (() => void) | null = null;
+    hasReceivedSnapshotRef.current = false;
 
     (async () => {
       try {
@@ -34,11 +71,7 @@ export function useGameLog({ onError }: UseGameLogOptions) {
           );
           return;
         }
-        setRollLog((prev) => {
-          if (prev.length === 0) return data;
-          const fetchedIds = new Set(data.map((e: DiceRollLogEntry) => e.id));
-          return [...prev.filter((e) => !fetchedIds.has(e.id)), ...data];
-        });
+        applyServerEntries(data as DiceRollLogEntry[], false);
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.error('Failed to fetch game log:', err);
@@ -48,34 +81,97 @@ export function useGameLog({ onError }: UseGameLogOptions) {
       }
     })();
 
+    void getRealtimeFirestore().then((db) => {
+      if (cancelled || !db) return;
+      const logQuery = query(
+        collection(db, GAME_LOG_COLLECTION),
+        orderBy('timestamp', 'desc')
+      );
+      unsubscribeSnapshot = onSnapshot(
+        logQuery,
+        (snapshot) => {
+          if (cancelled) return;
+          const entries: DiceRollLogEntry[] = snapshot.docs.map((doc) => ({
+            ...(doc.data() as Omit<DiceRollLogEntry, 'id'>),
+            id: doc.id,
+          }));
+          applyServerEntries(entries, true);
+        },
+        (err) => {
+          if (cancelled) return;
+          console.warn('Realtime game log listener error:', err);
+          markRealtimeSnapshotFallback();
+        }
+      );
+    });
+
     return () => {
       cancelled = true;
       controller.abort();
+      unsubscribeSnapshot?.();
     };
   }, []);
 
   const persistLogEntries = async (entries: DiceRollLogEntry[]) => {
     if (entries.length === 0) return;
-    setRollLog((prev) => [...entries, ...prev]);
-    const entryIds = new Set(entries.map((e) => e.id));
+    for (const entry of entries) {
+      pendingEntriesRef.current.set(entry.id, entry);
+    }
+    setRollLog(
+      mergeLogEntries(
+        lastServerEntriesRef.current,
+        Array.from(pendingEntriesRef.current.values())
+      )
+    );
     try {
       const res = await fetch('/api/game-log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entries.length === 1 ? entries[0] : { entries }),
       });
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setRollLog((prev) => prev.filter((e) => !entryIds.has(e.id)));
+        for (const entry of entries) {
+          pendingEntriesRef.current.delete(entry.id);
+        }
+        setRollLog(
+          mergeLogEntries(
+            lastServerEntriesRef.current,
+            Array.from(pendingEntriesRef.current.values())
+          )
+        );
         onError(
           typeof data?.error === 'string' ? data.error : 'Failed to save game log entry.'
         );
         return;
       }
+      const savedList = Array.isArray(data)
+        ? (data as DiceRollLogEntry[])
+        : data
+          ? [data as DiceRollLogEntry]
+          : entries;
+      for (const saved of savedList) {
+        pendingEntriesRef.current.delete(saved.id);
+      }
+      lastServerEntriesRef.current = mergeLogEntries(lastServerEntriesRef.current, savedList);
+      setRollLog(
+        mergeLogEntries(
+          lastServerEntriesRef.current,
+          Array.from(pendingEntriesRef.current.values())
+        )
+      );
       onError(null);
     } catch (err) {
       console.error('Failed to save game log entry:', err);
-      setRollLog((prev) => prev.filter((e) => !entryIds.has(e.id)));
+      for (const entry of entries) {
+        pendingEntriesRef.current.delete(entry.id);
+      }
+      setRollLog(
+        mergeLogEntries(
+          lastServerEntriesRef.current,
+          Array.from(pendingEntriesRef.current.values())
+        )
+      );
       onError('Failed to save game log entry.');
     }
   };
@@ -111,6 +207,8 @@ export function useGameLog({ onError }: UseGameLogOptions) {
         return;
       }
       onError(null);
+      pendingEntriesRef.current.clear();
+      lastServerEntriesRef.current = [];
       setRollLog([]);
     } catch (err) {
       console.error('Failed to clear game log:', err);

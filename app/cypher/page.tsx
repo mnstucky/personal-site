@@ -72,6 +72,7 @@ export default function CypherDashboard() {
     onPersistLogEntries: persistLogEntries,
     onLogRoll: logRoll,
     onActivateCharacters: activateCharacters,
+    onError: setError,
   });
 
   const handleOpenRoller = (preset: DiceRollPreset) => {

@@ -1,15 +1,19 @@
 import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-
-export const CHARACTERS_COLLECTION = 'characters';
-export const NPCS_COLLECTION = 'npcs';
-export const GAME_LOG_COLLECTION = 'game_log';
+export {
+  CHARACTERS_COLLECTION,
+  GAME_LOG_COLLECTION,
+  GM_TASKS_COLLECTION,
+  NPCS_COLLECTION,
+} from '@/app/lib/cypherCollections';
 
 declare global {
   var __firestoreDb: Firestore | undefined;
+  var __firebaseAdminAuth: Auth | undefined;
 }
 
-function getFirebaseApp() {
+export function getFirebaseApp() {
   if (getApps().length > 0) {
     return getApp();
   }
@@ -60,6 +64,13 @@ export function getDb(): Firestore {
     globalThis.__firestoreDb = db;
   }
   return globalThis.__firestoreDb;
+}
+
+export function getAdminAuth(): Auth {
+  if (!globalThis.__firebaseAdminAuth) {
+    globalThis.__firebaseAdminAuth = getAuth(getFirebaseApp());
+  }
+  return globalThis.__firebaseAdminAuth;
 }
 
 export function describeFirestoreError(error: unknown, action: string): string {

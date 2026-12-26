@@ -197,4 +197,24 @@ describe('EntitySyncQueue', () => {
     assert.equal(confirmedEvents.length, 0);
     assert.equal(errors.length, 0);
   });
+
+  it('reports hasPending accurately while writes are queued or in flight', async () => {
+    const deferred = createDeferred<TestEntity>();
+    const queue = new EntitySyncQueue<TestEntity>({
+      persist: () => deferred.promise,
+      onConfirmed: () => {},
+      onError: () => {},
+    });
+
+    queue.seed({ id: 'pc-1', pool: 10 });
+    assert.equal(queue.hasPending('pc-1'), false);
+    assert.equal(queue.hasPending('missing'), false);
+
+    const p = queue.enqueue({ id: 'pc-1', pool: 9 });
+    assert.equal(queue.hasPending('pc-1'), true);
+
+    deferred.resolve({ id: 'pc-1', pool: 9 });
+    assert.equal(await p, true);
+    assert.equal(queue.hasPending('pc-1'), false);
+  });
 });
