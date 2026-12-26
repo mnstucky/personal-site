@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { toCypherCharacter } from '../../lib/characters';
 import { CHARACTERS_COLLECTION } from '../../lib/cypherCollections';
 import { CypherCharacter } from '../../types/cypher';
+import { CHARACTERS_POLL_INTERVAL_MS } from './useBackupPolling';
 import { useSyncedEntityList } from './useSyncedEntityList';
 
 interface UseCharactersOptions {
@@ -62,6 +63,7 @@ export function useCharacters({ onError }: UseCharactersOptions) {
     collectionName: CHARACTERS_COLLECTION,
     singularLabel: 'character',
     pluralLabel: 'characters',
+    pollIntervalMs: CHARACTERS_POLL_INTERVAL_MS,
     onError,
     clearErrorOnLoad: true,
     confirmDeleteMessage: 'Are you sure you want to delete this character?',

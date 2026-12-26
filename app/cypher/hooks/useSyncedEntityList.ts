@@ -9,6 +9,7 @@ import {
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
 import { mergeEntitySnapshot, upsertById } from '../../lib/realtimeMerge';
+import { CHARACTERS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 interface UseSyncedEntityListOptions<T extends { id: string }> {
   endpoint: string;
@@ -16,6 +17,7 @@ interface UseSyncedEntityListOptions<T extends { id: string }> {
   singularLabel: string;
   pluralLabel: string;
   onError: (message: string | null) => void;
+  pollIntervalMs?: number;
   clearErrorOnLoad?: boolean;
   confirmDeleteMessage?: string;
   mapDocument?: (id: string, data: Record<string, unknown>) => T;
@@ -39,6 +41,7 @@ export function useSyncedEntityList<T extends { id: string }>({
   singularLabel,
   pluralLabel,
   onError,
+  pollIntervalMs = CHARACTERS_POLL_INTERVAL_MS,
   clearErrorOnLoad = false,
   confirmDeleteMessage,
   mapDocument,
@@ -50,9 +53,11 @@ export function useSyncedEntityList<T extends { id: string }>({
 }: UseSyncedEntityListOptions<T>) {
   const [items, setItems] = useState<T[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [listenerErrored, setListenerErrored] = useState(false);
 
   const isMountedRef = useRef(true);
   const hasReceivedSnapshotRef = useRef(false);
+  const isRealtimeLiveRef = useRef(false);
   const deletingIdsRef = useRef<Set<string>>(new Set());
   const onErrorRef = useRef(onError);
   const sortFnRef = useRef(sortFn);
@@ -117,36 +122,29 @@ export function useSyncedEntityList<T extends { id: string }>({
     return mapDocument ? mapDocument(id, data) : defaultMapDocument<T>(id, data);
   });
 
-  const applySort = useEffectEvent((list: T[]): T[] => {
+  const applySort = (list: T[]): T[] => {
     if (!sortFn) return list;
     return [...list].sort(sortFn);
-  });
+  };
 
-  const onFetchLoaded = useEffectEvent((data: T[]) => {
-    // Ignore slower initial HTTP fetch if a live Firestore snapshot already arrived.
-    if (hasReceivedSnapshotRef.current) return;
-    if (clearErrorOnLoad) {
-      onError(null);
+  const reconcileRemoteData = (
+    data: T[],
+    source: 'initial' | 'snapshot' | 'poll'
+  ) => {
+    const isFirstSnapshot = source === 'snapshot' && !hasReceivedSnapshotRef.current;
+
+    if (source === 'snapshot') {
+      hasReceivedSnapshotRef.current = true;
+      isRealtimeLiveRef.current = true;
+      setListenerErrored(false);
+      markRealtimeSnapshotLive();
+    } else if (source === 'initial' && hasReceivedSnapshotRef.current) {
+      return;
+    } else if (source === 'poll' && isRealtimeLiveRef.current) {
+      return;
     }
-    const queue = getSyncQueue();
-    queue.seedMany(data);
-    setItems((prev) => {
-      const merged = mergeEntitySnapshot(prev, data, {
-        isPending: (id) => queue.hasPending(id),
-        isDeleting: (id) => deletingIdsRef.current.has(id),
-        sort: sortFn,
-      });
-      return merged;
-    });
-    onLoaded?.(applySort(data));
-  });
 
-  const onSnapshotLoaded = useEffectEvent((data: T[]) => {
-    const isFirstSnapshot = !hasReceivedSnapshotRef.current;
-    hasReceivedSnapshotRef.current = true;
-    markRealtimeSnapshotLive();
-
-    if (clearErrorOnLoad && isFirstSnapshot) {
+    if (clearErrorOnLoad && (source === 'initial' || isFirstSnapshot)) {
       onError(null);
     }
 
@@ -160,9 +158,11 @@ export function useSyncedEntityList<T extends { id: string }>({
     }
 
     setItems((prev) => {
-      for (const existing of prev) {
-        if (!snapshotIds.has(existing.id) && !queue.hasPending(existing.id)) {
-          queue.cancel(existing.id);
+      if (source === 'snapshot' || source === 'poll') {
+        for (const existing of prev) {
+          if (!snapshotIds.has(existing.id) && !queue.hasPending(existing.id)) {
+            queue.cancel(existing.id);
+          }
         }
       }
       return mergeEntitySnapshot(prev, data, {
@@ -173,12 +173,19 @@ export function useSyncedEntityList<T extends { id: string }>({
     });
 
     setIsLoading(false);
-    if (onSynced) {
-      onSynced(applySort(data));
-    } else if (isFirstSnapshot) {
+
+    if (source === 'snapshot' || source === 'poll') {
+      if (onSynced) {
+        onSynced(applySort(data));
+      } else if (isFirstSnapshot) {
+        onLoaded?.(applySort(data));
+      }
+    } else {
       onLoaded?.(applySort(data));
     }
-  });
+  };
+
+  const handleEffectRemoteData = useEffectEvent(reconcileRemoteData);
 
   const onFetchError = useEffectEvent((message: string) => {
     if (hasReceivedSnapshotRef.current) return;
@@ -190,6 +197,7 @@ export function useSyncedEntityList<T extends { id: string }>({
     let cancelled = false;
     let unsubscribeSnapshot: (() => void) | null = null;
     hasReceivedSnapshotRef.current = false;
+    isRealtimeLiveRef.current = false;
 
     (async () => {
       try {
@@ -207,7 +215,7 @@ export function useSyncedEntityList<T extends { id: string }>({
           );
           return;
         }
-        onFetchLoaded(data);
+        handleEffectRemoteData(data as T[], 'initial');
       } catch (err) {
         if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
         console.error(`Failed to fetch ${pluralLabel}:`, err);
@@ -226,11 +234,13 @@ export function useSyncedEntityList<T extends { id: string }>({
           const items = snapshot.docs.map((doc) =>
             mapDoc(doc.id, doc.data() as Record<string, unknown>)
           );
-          onSnapshotLoaded(items);
+          handleEffectRemoteData(items, 'snapshot');
         },
         (err) => {
           if (cancelled) return;
           console.warn(`Realtime ${pluralLabel} listener error:`, err);
+          isRealtimeLiveRef.current = false;
+          setListenerErrored(true);
           markRealtimeSnapshotFallback();
         }
       );
@@ -242,6 +252,22 @@ export function useSyncedEntityList<T extends { id: string }>({
       unsubscribeSnapshot?.();
     };
   }, [endpoint, collectionName, pluralLabel]);
+
+  useBackupPolling({
+    intervalMs: pollIntervalMs,
+    forceActive: listenerErrored,
+    onPoll: async (signal) => {
+      const res = await fetch(endpoint, {
+        cache: 'no-store',
+        signal,
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      if (!Array.isArray(data)) return false;
+      reconcileRemoteData(data as T[], 'poll');
+      return true;
+    },
+  });
 
   const createItem = async (item: T): Promise<T | null> => {
     try {

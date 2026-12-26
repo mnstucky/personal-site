@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { NPCS_COLLECTION } from '../../lib/cypherCollections';
 import { NpcTarget } from '../../types/cypher';
+import { NPCS_POLL_INTERVAL_MS } from './useBackupPolling';
 import { useSyncedEntityList } from './useSyncedEntityList';
 
 interface UseNpcsOptions {
@@ -64,6 +65,7 @@ export function useNpcs({ onError }: UseNpcsOptions) {
     collectionName: NPCS_COLLECTION,
     singularLabel: 'NPC',
     pluralLabel: 'NPCs',
+    pollIntervalMs: NPCS_POLL_INTERVAL_MS,
     onError,
     sortFn: sortNpcsByCreatedAt,
     onLoaded: syncActiveNpcs,

@@ -192,7 +192,7 @@ export function CypherTopBar({
                 ? 'Realtime sync connected'
                 : realtimeStatus === 'connecting'
                   ? 'Connecting realtime sync…'
-                  : 'Realtime sync unavailable — using standard HTTP sync'
+                  : 'Realtime sync unavailable — polling for updates over HTTP'
             }
           >
             <span
