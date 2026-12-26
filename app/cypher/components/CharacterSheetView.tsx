@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AdvancementChoiceType,
   CharacterAbility,
-  CoopAction,
   CypherCharacter,
   DefenseKind,
   DiceRollLogEntry,
@@ -69,8 +68,6 @@ interface CharacterSheetViewProps {
   onOpenRoller: (preset: DiceRollPreset) => void;
   onLogRoll: (entry: DiceRollLogEntry) => void;
   pendingTasks?: GmTask[];
-  allCharacters?: CypherCharacter[];
-  onAddCoopAction?: (taskId: string, action: CoopAction) => void;
   onCancelTask?: (taskId: string) => void;
 }
 
@@ -111,8 +108,6 @@ export function CharacterSheetView({
   onOpenRoller,
   onLogRoll,
   pendingTasks = [],
-  allCharacters = [],
-  onAddCoopAction,
   onCancelTask,
 }: CharacterSheetViewProps) {
   const { crdPack } = useCypherCatalog(false);
@@ -148,7 +143,6 @@ export function CharacterSheetView({
   const isAttackTaskFocused =
     focusedTask?.taskType === 'attack' || focusedTask?.taskType === 'object_damage';
 
-  const allies = allCharacters.filter((c) => c.id !== character.id);
   const armorMods = getArmorModifiers(character);
   const weaponsWithUnarmed = ensureUnarmedWeapon(character.inventory.weapons);
   const defenseModifiersByKind = {
@@ -695,11 +689,9 @@ export function CharacterSheetView({
         character={character}
         pendingTasks={pendingTasks}
         focusedTask={focusedTask}
-        allies={allies}
         statConfig={STAT_CONFIG}
         onSelectFocusedTask={setFocusedTaskId}
         onOpenRoller={onOpenRoller}
-        onAddCoopAction={onAddCoopAction}
         onCancelTask={onCancelTask}
       />
 
