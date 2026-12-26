@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { DiceRollLogEntry, GmTask } from '../../types/cypher';
 import { COOP_ACTION_LABELS, GM_TASK_TYPE_META } from '../../lib/cypherRules';
 
@@ -35,6 +35,40 @@ function toLocalDateKey(iso: string): string {
 
 function getTodayLocalDateKey(): string {
   return toLocalDateKey(new Date().toISOString());
+}
+
+function getLocalDayBounds(dateKey: string): { from: string; to: string } | null {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [year, month, day] = parts;
+  const start = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const end = new Date(year, month - 1, day, 23, 59, 59, 999);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  return { from: start.toISOString(), to: end.toISOString() };
+}
+
+async function fetchArchiveForDay(
+  dateKey: string,
+  signal?: AbortSignal
+): Promise<DiceRollLogEntry[]> {
+  const bounds = getLocalDayBounds(dateKey);
+  if (!bounds) return [];
+  const params = new URLSearchParams({ from: bounds.from, to: bounds.to });
+  const res = await fetch(`/api/game-log?${params.toString()}`, {
+    cache: 'no-store',
+    signal,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(data)) {
+    throw new Error(
+      typeof data?.error === 'string'
+        ? data.error
+        : 'Failed to load archive from Firebase.'
+    );
+  }
+  return (data as DiceRollLogEntry[])
+    .filter((entry) => toLocalDateKey(entry.timestamp) === dateKey)
+    .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''));
 }
 
 function formatEntryForDownload(entry: DiceRollLogEntry): string {
@@ -343,35 +377,83 @@ export function RollLog({
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [showDownloadPanel, setShowDownloadPanel] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string>(getTodayLocalDateKey);
+  const [archiveEntries, setArchiveEntries] = useState<DiceRollLogEntry[] | null>(null);
+  const [isLoadingArchive, setIsLoadingArchive] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
 
   const pendingTaskMap = new Map(pendingTasks.map((t) => [t.id, t]));
   const pendingCount = pendingTasks.length;
 
-  const entriesForSelectedDate = selectedDate
-    ? entries
-        .filter((entry) => toLocalDateKey(entry.timestamp) === selectedDate)
-        .sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''))
-    : [];
+  useEffect(() => {
+    if (!showDownloadPanel || !selectedDate) {
+      return;
+    }
 
+    const controller = new AbortController();
+    let cancelled = false;
+    setIsLoadingArchive(true);
+    setArchiveError(null);
+
+    fetchArchiveForDay(selectedDate, controller.signal)
+      .then((results) => {
+        if (cancelled) return;
+        setArchiveEntries(results);
+      })
+      .catch((err) => {
+        if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+        console.error('Failed to fetch Firebase archive:', err);
+        setArchiveEntries(null);
+        setArchiveError(
+          err instanceof Error ? err.message : 'Failed to load archive from Firebase.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingArchive(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [showDownloadPanel, selectedDate]);
+
+  const entriesForSelectedDate = archiveEntries ?? [];
   const privateCountForSelectedDate = entriesForSelectedDate.filter(
     (entry) => entry.isPrivate
   ).length;
 
-  const handleDownload = () => {
-    if (entriesForSelectedDate.length === 0) return;
-    const header = `Cypher Game Log — ${selectedDate} (${entriesForSelectedDate.length} entries${
-      privateCountForSelectedDate > 0 ? `, ${privateCountForSelectedDate} private` : ''
-    })\n${'='.repeat(64)}\n\n`;
-    const body = entriesForSelectedDate.map(formatEntryForDownload).join('\n\n');
-    const blob = new Blob([`${header}${body}\n`], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `cypher-game-log-${selectedDate}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+  const handleDownload = async () => {
+    if (!selectedDate || isDownloading) return;
+    setIsDownloading(true);
+    setArchiveError(null);
+    try {
+      const freshEntries = await fetchArchiveForDay(selectedDate);
+      setArchiveEntries(freshEntries);
+      if (freshEntries.length === 0) return;
+
+      const privateCount = freshEntries.filter((entry) => entry.isPrivate).length;
+      const header = `Cypher Game Log — ${selectedDate} (${freshEntries.length} entries${
+        privateCount > 0 ? `, ${privateCount} private` : ''
+      })\n${'='.repeat(64)}\n\n`;
+      const body = freshEntries.map(formatEntryForDownload).join('\n\n');
+      const blob = new Blob([`${header}${body}\n`], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cypher-game-log-${selectedDate}.txt`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to download Firebase archive:', err);
+      setArchiveError(
+        err instanceof Error ? err.message : 'Failed to download archive from Firebase.'
+      );
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   const submitNote = async (isPrivate: boolean) => {
@@ -399,27 +481,44 @@ export function RollLog({
           id={downloadDateId}
           type="date"
           value={selectedDate}
-          onChange={(e) => setSelectedDate(e.target.value)}
+          onChange={(e) => {
+            setSelectedDate(e.target.value);
+            setArchiveEntries(null);
+            setArchiveError(null);
+          }}
           className="bg-zinc-900 border border-zinc-700 rounded px-2 py-0.5 text-[11px] text-zinc-100 focus:outline-none focus:border-violet-500"
         />
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-zinc-500">
-          {entriesForSelectedDate.length === 0
-            ? 'No entries for this day.'
-            : `${entriesForSelectedDate.length} entr${entriesForSelectedDate.length === 1 ? 'y' : 'ies'}${
-                privateCountForSelectedDate > 0
-                  ? ` (${privateCountForSelectedDate} private)`
-                  : ''
-              }`}
+        <span
+          className={`text-[10px] ${archiveError ? 'text-red-400' : 'text-zinc-500'}`}
+        >
+          {archiveError
+            ? archiveError
+            : !selectedDate
+              ? 'Select a date.'
+              : isLoadingArchive
+                ? 'Checking Firebase archive...'
+                : entriesForSelectedDate.length === 0
+                  ? 'No archived entries for this day.'
+                  : `${entriesForSelectedDate.length} entr${entriesForSelectedDate.length === 1 ? 'y' : 'ies'}${
+                      privateCountForSelectedDate > 0
+                        ? ` (${privateCountForSelectedDate} private)`
+                        : ''
+                    }`}
         </span>
         <button
           type="button"
-          onClick={handleDownload}
-          disabled={entriesForSelectedDate.length === 0}
-          className="px-2 py-0.5 rounded bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-[10px] font-bold transition-colors"
+          onClick={() => void handleDownload()}
+          disabled={
+            !selectedDate ||
+            isLoadingArchive ||
+            isDownloading ||
+            (!archiveError && entriesForSelectedDate.length === 0)
+          }
+          className="px-2 py-0.5 rounded bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white text-[10px] font-bold transition-colors shrink-0"
         >
-          Download .txt
+          {isDownloading ? 'Downloading...' : 'Download .txt'}
         </button>
       </div>
     </div>
