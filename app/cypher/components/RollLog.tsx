@@ -104,7 +104,8 @@ function formatEntryForDownload(entry: DiceRollLogEntry): string {
       entry.intrusionXpAwarded && entry.intrusionXpAwarded > 0
         ? `(+1 XP${entry.intrusionAllyName ? ` & +1 XP to ${entry.intrusionAllyName}` : ''})`
         : '(0 XP)';
-    return `[${time}] ${privatePrefix}GM INTRUSION — ${target} ${xp}\n${entry.summary}`;
+    const header = `[${time}] ${privatePrefix}GM INTRUSION — ${target} ${xp}`;
+    return entry.summary ? `${header}\n${entry.summary}` : header;
   }
 
   const rollBadge =
@@ -301,7 +302,9 @@ function RollLogEntryRow({
             <span className="ml-1.5 text-[10px] font-normal text-zinc-400">(0 XP)</span>
           )}
         </div>
-        <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
+        {entry.summary && (
+          <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
+        )}
       </div>
     );
   }
