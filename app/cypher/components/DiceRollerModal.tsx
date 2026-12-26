@@ -21,6 +21,7 @@ import {
   formatDefenseConsequence,
   getArmorModifiers,
   getEffortCost,
+  getSkillSteps,
   isNpcDefeated,
   makeId,
   removeWound,
@@ -30,6 +31,7 @@ import {
   ApplicableEnablerModifier,
   getApplicableEnablerModifiers,
 } from '../../lib/enablerModifiers';
+import { getMatchingSkillsForRoll } from '../../lib/skillAndAbilityRules';
 import {
   DiceRollOutcomeState,
   DiceRollerResultOverlay,
@@ -88,6 +90,25 @@ export function DiceRollerModal({
   const isLuckyShot = !!gmTask?.isLuckyShot;
   const isInitiative = gmTask?.taskType === 'initiative';
 
+  const initialWeapon = preset?.weaponId
+    ? ensureUnarmedWeapon(character.inventory?.weapons ?? []).find(
+        (w) => w.id === preset.weaponId
+      )
+    : undefined;
+
+  const initialSkillMatch = getMatchingSkillsForRoll(character, {
+    kind: preset?.kind ?? 'task',
+    stat: preset?.stat ?? 'speed',
+    label: preset?.label ?? 'Custom Task Roll',
+    isAttack: preset?.isAttack ?? false,
+    defenseKind: preset?.defenseKind,
+    weapon: initialWeapon,
+    taskType: gmTask?.taskType,
+    taskDescription: gmTask?.description,
+    isRetry,
+    hasGmTask: !!gmTask,
+  });
+
   const [stat, setStat] = useState<StatName>(preset?.stat ?? 'speed');
   const [label, setLabel] = useState<string>(preset?.label ?? 'Custom Task Roll');
   const [baseDifficulty, setBaseDifficulty] = useState<number>(preset?.baseDifficulty ?? 3);
@@ -95,7 +116,16 @@ export function DiceRollerModal({
   const [targetChosen, setTargetChosen] = useState<boolean>(!!preset?.targetId);
   const [ignoreTargetArmor, setIgnoreTargetArmor] = useState<boolean>(false);
   const [damageApplied, setDamageApplied] = useState<boolean>(false);
-  const [skillSteps, setSkillSteps] = useState<number>(preset?.skillSteps ?? 0);
+  const [skillSteps, setSkillSteps] = useState<number>(
+    preset?.skillSteps && preset.skillSteps !== 0
+      ? preset.skillSteps
+      : initialSkillMatch.autoSkill
+        ? getSkillSteps(initialSkillMatch.autoSkill.level)
+        : (preset?.skillSteps ?? 0)
+  );
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(
+    initialSkillMatch.autoSkill?.id ?? null
+  );
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
   const [effortForDamage, setEffortForDamage] = useState<number>(0);
@@ -130,7 +160,7 @@ export function DiceRollerModal({
       )
     : undefined;
 
-  const applicableEnablers = getApplicableEnablerModifiers(character, {
+  const rollContext = {
     kind: preset?.kind ?? 'task',
     stat,
     label,
@@ -142,7 +172,10 @@ export function DiceRollerModal({
     isRetry,
     skillSteps,
     hasGmTask: !!gmTask,
-  });
+  };
+
+  const matchedSkills = getMatchingSkillsForRoll(character, rollContext);
+  const applicableEnablers = getApplicableEnablerModifiers(character, rollContext);
 
   const isEnablerEnabled = (mod: ApplicableEnablerModifier) =>
     enablerOverrides[mod.abilityId] ?? mod.defaultEnabled;
@@ -191,8 +224,26 @@ export function DiceRollerModal({
     setActiveDefenseKind(nextKind);
     if (!gmTask) return;
     const rebuilt = buildGmTaskPreset(gmTask, character, { defenseKind: nextKind });
+    const nextSkillMatch = getMatchingSkillsForRoll(character, {
+      kind: 'defense',
+      stat: rebuilt.stat,
+      label: rebuilt.label,
+      isAttack: false,
+      defenseKind: nextKind,
+      taskType: gmTask.taskType,
+      taskDescription: gmTask.description,
+      isRetry,
+      hasGmTask: true,
+    });
     setStat(rebuilt.stat);
-    setSkillSteps(rebuilt.skillSteps);
+    setSkillSteps(
+      rebuilt.skillSteps !== 0
+        ? rebuilt.skillSteps
+        : nextSkillMatch.autoSkill
+          ? getSkillSteps(nextSkillMatch.autoSkill.level)
+          : 0
+    );
+    setSelectedSkillId(nextSkillMatch.autoSkill?.id ?? null);
     setExtraSituational(rebuilt.situationalSteps);
     setDefenseNotes(rebuilt.situationalNotes);
     setLabel(rebuilt.label);
@@ -955,6 +1006,62 @@ export function DiceRollerModal({
             </div>
           </div>
 
+          {/* Matching Character Skills */}
+          {matchedSkills.suggestedSkills.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-zinc-800 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="uppercase tracking-widest text-[10px] text-zinc-400 font-bold">
+                  Relevant Skills
+                </span>
+                <span className="text-[10px] text-zinc-500">
+                  Click to apply skill step
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {matchedSkills.suggestedSkills.map((sk) => {
+                  const steps = getSkillSteps(sk.level);
+                  const active = selectedSkillId === sk.id;
+                  const isAuto = matchedSkills.autoSkill?.id === sk.id;
+                  const isInability = sk.level === 'inability';
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      onClick={() => {
+                        if (active) {
+                          setSelectedSkillId(null);
+                          setSkillSteps(0);
+                        } else {
+                          setSelectedSkillId(sk.id);
+                          setSkillSteps(steps);
+                        }
+                      }}
+                      className={`px-2 py-1 rounded border text-[11px] font-semibold transition-colors ${
+                        active
+                          ? isInability
+                            ? 'bg-red-950/70 border-red-500 text-red-200'
+                            : 'bg-violet-600/30 border-violet-400 text-violet-100'
+                          : isInability
+                            ? 'bg-red-950/30 border-red-900/60 text-red-300 hover:border-red-600'
+                            : 'bg-zinc-900/70 border-zinc-700 text-zinc-300 hover:border-violet-500/70'
+                      }`}
+                    >
+                      {sk.name}{' '}
+                      <span className="opacity-80">
+                        ({steps > 0 ? `+${steps}` : steps})
+                      </span>
+                      {isAuto && (
+                        <span className="ml-1 text-[9px] uppercase text-emerald-300">
+                          Auto
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Modifiers Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
@@ -963,7 +1070,10 @@ export function DiceRollerModal({
               </label>
               <select
                 value={skillSteps}
-                onChange={(e) => setSkillSteps(parseInt(e.target.value, 10))}
+                onChange={(e) => {
+                  setSelectedSkillId(null);
+                  setSkillSteps(parseInt(e.target.value, 10));
+                }}
                 className="w-full bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-xs text-zinc-100"
               >
                 <option value={-1}>Inability (-1)</option>

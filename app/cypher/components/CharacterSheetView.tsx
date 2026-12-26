@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AdvancementChoiceType,
+  CharacterAbility,
   CoopAction,
   CypherCharacter,
   DefenseKind,
@@ -50,9 +51,14 @@ import {
   formatActionTimingLabel,
 } from '../../lib/cypherCatalog';
 import {
-  canAbilityBeRolled,
   extractEnablerRollModifier,
 } from '../../lib/enablerModifiers';
+import {
+  classifyAbilityInteraction,
+  getDefenseKindFromSkill,
+  getSkillRollRole,
+  inferSkillStat,
+} from '../../lib/skillAndAbilityRules';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 
 interface CharacterSheetViewProps {
@@ -245,6 +251,52 @@ export function CharacterSheetView({
       skillSteps: matchingSkill ? getSkillSteps(matchingSkill.level) : 0,
       treatmentSeverity: severity,
       situationalNotes: [spec.note, `Time: ${spec.time}`],
+    });
+  };
+
+  // --- Use Non-Rollable Action Ability (Spend Pool & Log) ---
+  const handleUseAbility = (ability: CharacterAbility) => {
+    const costStat = ability.cost?.stat;
+    const rawCost = ability.cost?.amount ?? 0;
+    const netCost =
+      costStat && rawCost > 0
+        ? getEffectivePoolCost(rawCost, 0, character.stats[costStat].edge)
+        : 0;
+
+    if (costStat && netCost > 0) {
+      const block = character.stats[costStat];
+      if (block.currentPool < netCost) {
+        flashNotice(
+          `Need ${netCost} ${STAT_CONFIG[costStat].label} to use ${ability.name} (current: ${block.currentPool}).`
+        );
+        return;
+      }
+      onUpdate({
+        ...character,
+        stats: {
+          ...character.stats,
+          [costStat]: { ...block, currentPool: block.currentPool - netCost },
+        },
+      });
+    }
+
+    const costSummary =
+      costStat && rawCost > 0
+        ? `−${netCost} ${STAT_CONFIG[costStat].label}${netCost !== rawCost ? ` (raw ${rawCost}, Edge ${character.stats[costStat].edge})` : ''}`
+        : 'No Pool cost';
+
+    flashNotice(`Used ${ability.name} (${costSummary}).`);
+    onLogRoll({
+      id: makeId('roll'),
+      timestamp: new Date().toISOString(),
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'custom',
+      label: ability.name,
+      stat: costStat,
+      poolSpent: netCost > 0 ? netCost : undefined,
+      succeeded: true,
+      summary: `Used ability (${costSummary})`,
     });
   };
 
@@ -1089,22 +1141,15 @@ export function CharacterSheetView({
 
           <div>
             <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5">
-              Skills (Click to Roll)
+              Skills
             </h3>
             <div className="space-y-1.5">
               {character.skills.map((s) => {
                 const warning = getSkillTierWarning(s, character.tier);
                 const steps = getSkillSteps(s.level);
-                const stat: StatName =
-                  s.defaultStat ??
-                  (s.specialization?.kind === 'defense'
-                    ? s.specialization.target === 'block' ||
-                      s.specialization.target === 'might_endure'
-                      ? 'might'
-                      : s.specialization.target === 'intellect_resist'
-                        ? 'intellect'
-                        : 'speed'
-                    : 'intellect');
+                const stat: StatName = inferSkillStat(s);
+                const role = getSkillRollRole(s);
+                const defKind = getDefenseKindFromSkill(s);
                 const isRelevant = focusedTask ? isSkillRelevantToTask(s, focusedTask) : false;
 
                 return (
@@ -1156,33 +1201,47 @@ export function CharacterSheetView({
                         <div className="text-[9px] text-amber-400 mt-0.5">⚠ {warning}</div>
                       )}
                     </div>
-                    <button
-                      onClick={() =>
-                        isRelevant && focusedTask
-                          ? onOpenRoller(
-                              buildGmTaskPreset(focusedTask, character, {
-                                label: `${s.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
+                    {role !== 'rollable' && !(isRelevant && focusedTask) ? (
+                      <span
+                        className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300 font-semibold shrink-0"
+                        title={
+                          role === 'defense_modifier'
+                            ? 'Automatically modifies matching Defense rolls'
+                            : 'Automatically modifies matching Weapon / Attack rolls'
+                        }
+                      >
+                        {role === 'defense_modifier' ? 'Modifies Defense' : 'Modifies Attacks'}
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() =>
+                          isRelevant && focusedTask
+                            ? onOpenRoller(
+                                buildGmTaskPreset(focusedTask, character, {
+                                  label: `${s.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
+                                  stat,
+                                  skillSteps: steps,
+                                  ...(defKind ? { defenseKind: defKind } : {}),
+                                })
+                              )
+                            : onOpenRoller({
+                                label: s.name,
+                                kind: s.specialization?.kind === 'attack' ? 'attack' : 'task',
                                 stat,
+                                baseDifficulty: 3,
                                 skillSteps: steps,
+                                isAttack: s.specialization?.kind === 'attack',
                               })
-                            )
-                          : onOpenRoller({
-                              label: s.name,
-                              kind: s.specialization?.kind === 'attack' ? 'attack' : 'task',
-                              stat,
-                              baseDifficulty: 3,
-                              skillSteps: steps,
-                              isAttack: s.specialization?.kind === 'attack',
-                            })
-                      }
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                        isRelevant
-                          ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                          : 'bg-zinc-800 hover:bg-violet-600 text-zinc-200 hover:text-white'
-                      }`}
-                    >
-                      Roll
-                    </button>
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          isRelevant
+                            ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                            : 'bg-zinc-800 hover:bg-violet-600 text-zinc-200 hover:text-white'
+                        }`}
+                      >
+                        Roll
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -1203,7 +1262,7 @@ export function CharacterSheetView({
               const effectiveCost = a.cost
                 ? getEffectivePoolCost(a.cost.amount, 0, character.stats[a.cost.stat].edge)
                 : 0;
-              const rollable = canAbilityBeRolled(a);
+              const interaction = classifyAbilityInteraction(a);
               const enablerMod = extractEnablerRollModifier(a);
               return (
                 <div
@@ -1277,13 +1336,51 @@ export function CharacterSheetView({
                           {enablerMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {enablerMod.bonusLabel}
                         </span>
                       )}
-                      {rollable && (
+                      {interaction.mode === 'use_only' && (
+                        <button
+                          onClick={() => handleUseAbility(a)}
+                          className="px-2 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
+                          title="Use this ability (no d20 roll required)"
+                        >
+                          Use
+                        </button>
+                      )}
+                      {interaction.mode === 'roll_attack' && (
+                        <button
+                          onClick={() =>
+                            isAttackTaskFocused && focusedTask
+                              ? onOpenRoller(
+                                  buildGmTaskPreset(focusedTask, character, {
+                                    label: `${a.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
+                                    stat: interaction.stat,
+                                    abilityCost: a.cost?.amount ?? 0,
+                                    abilityId: a.id,
+                                    weaponBaseDamage: interaction.baseDamage ?? 0,
+                                  })
+                                )
+                              : onOpenRoller({
+                                  label: a.name,
+                                  kind: 'attack',
+                                  stat: interaction.stat,
+                                  baseDifficulty: 3,
+                                  abilityCost: a.cost?.amount ?? 0,
+                                  abilityId: a.id,
+                                  weaponBaseDamage: interaction.baseDamage ?? 0,
+                                  isAttack: true,
+                                })
+                          }
+                          className="px-2 py-0.5 rounded bg-orange-600/80 hover:bg-orange-500 text-[10px] font-bold text-white"
+                        >
+                          Attack{interaction.baseDamage ? ` (${interaction.baseDamage})` : ''}
+                        </button>
+                      )}
+                      {interaction.mode === 'roll_task' && (
                         <button
                           onClick={() =>
                             onOpenRoller({
                               label: a.name,
                               kind: 'task',
-                              stat: a.cost?.stat ?? 'intellect',
+                              stat: interaction.stat,
                               baseDifficulty: 3,
                               abilityCost: a.cost?.amount ?? 0,
                               abilityId: a.id,
@@ -1291,7 +1388,7 @@ export function CharacterSheetView({
                           }
                           className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
                         >
-                          Use / Roll
+                          Roll
                         </button>
                       )}
                     </div>

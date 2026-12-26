@@ -123,6 +123,9 @@ export function isEnablerOrPassiveAbility(ability: CharacterAbility): boolean {
   if (!ability.actionTiming && ability.actionType === 'enabler') {
     return true;
   }
+  if (/\benabler\.?\s*$/i.test((ability.description ?? '').trim())) {
+    return true;
+  }
   return false;
 }
 
