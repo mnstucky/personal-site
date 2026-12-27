@@ -198,7 +198,7 @@ function buildOgCrdCatalog(jsSource) {
   const ctx = { localStorage: { getItem: () => null }, window: {}, document: {} };
   vm.createContext(ctx);
   vm.runInContext(
-    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList };`,
+    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList, cypherList };`,
     ctx
   );
 
@@ -360,6 +360,48 @@ function buildOgCrdCatalog(jsSource) {
     };
   });
 
+  const cyphers = (raw.cypherList ?? []).map((c) => {
+    const name = cleanText(c.name);
+    const slug = slugify(name);
+    const category = [];
+    if (c.powerboost) category.push('power-boost');
+    else if (c.manifest) category.push('manifest');
+    else category.push('subtle');
+
+    const powerTiers = Array.isArray(c.pow)
+      ? c.pow.map((p) => cleanText(p)).filter(Boolean)
+      : undefined;
+
+    const genreForms =
+      Array.isArray(c.genreitems) && c.genreitems.length > 0
+        ? Object.fromEntries(
+            c.genreitems
+              .filter((pair) => Array.isArray(pair) && pair.length >= 2)
+              .map(([item, genre]) => [cleanText(genre), cleanText(item)])
+          )
+        : undefined;
+
+    const effect = extractTextBlocks(c.effect).join(' ');
+    const explanation = extractTextBlocks(c.explanation).join(' ') || undefined;
+    const notes = c.sidebar ? cleanText(c.sidebar) : undefined;
+    const sourceRef = cleanRef(c.ref).join(', ');
+
+    return {
+      id: `crd_cyp_${slug}`,
+      sourcePack: 'crd_2026',
+      slug,
+      name,
+      category,
+      ...(powerTiers && powerTiers.length > 0 ? { powerTiers } : {}),
+      ...(c.nonstandard ? { nonstandard: true } : {}),
+      effect,
+      ...(explanation ? { explanation } : {}),
+      ...(genreForms && Object.keys(genreForms).length > 0 ? { genreForms } : {}),
+      ...(notes ? { notes } : {}),
+      sourceRef,
+    };
+  });
+
   return {
     schemaVersion: 'cypher-catalog-v1',
     sourcePack: 'crd_2026',
@@ -377,6 +419,7 @@ function buildOgCrdCatalog(jsSource) {
     flavors: [],
     foci,
     abilities,
+    cyphers,
   };
 }
 
@@ -391,7 +434,7 @@ function parseCsrdAbilitiesList(htmlChunk) {
   return names;
 }
 
-function buildOgCsrdCatalog(html) {
+function buildOgCsrdCatalog(html, crdCyphers = []) {
   // Extract version/updated if present
   const verMatch = html.match(/version\s+([0-9.a-z]+)\s*\(([0-9-]+)\)/i);
   const version = verMatch ? verMatch[1] : 'legacy';
@@ -819,6 +862,8 @@ function buildOgCsrdCatalog(html) {
     });
   }
 
+  const cyphers = parseCsrdCyphers(html, crdCyphers);
+
   return {
     schemaVersion: 'cypher-catalog-v1',
     sourcePack: 'csrd_2015',
@@ -836,7 +881,146 @@ function buildOgCsrdCatalog(html) {
     flavors,
     foci,
     abilities,
+    cyphers,
   };
+}
+
+const CSRD_POWER_BOOST_IDS = new Set([
+  'cypher-area-boost',
+  'cypher-burst-boost',
+  'cypher-damage-boost',
+  'cypher-efficacy-boost',
+  'cypher-efficacy-boost-major',
+  'cypher-efficacy-boost-minor',
+  'cypher-energy-boost',
+  'cypher-range-boost',
+  'cypher-shift-boost',
+  'cypher-stunt-boost',
+  'cypher-target-boost',
+]);
+
+function normalizeCypherName(name) {
+  return cleanText(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function parseCsrdCyphers(html, crdCyphers = []) {
+  const crdByNormName = new Map();
+  for (const c of crdCyphers) {
+    crdByNormName.set(normalizeCypherName(c.name), c.id);
+  }
+
+  const h6Regex = /<h6[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/h6>/gi;
+  const matches = [];
+  let m;
+  while ((m = h6Regex.exec(html)) !== null) {
+    const htmlId = m[1];
+    const inner = m[2];
+    if (!/og-cypher-(manifest|subtle|fantastic)/.test(inner)) continue;
+
+    let genrePack = null;
+    if (htmlId.startsWith('cypher-')) {
+      genrePack = CSRD_POWER_BOOST_IDS.has(htmlId) ? 'Power Boost' : 'Core';
+    } else if (htmlId.startsWith('fantasy-cypher-')) {
+      genrePack = 'Fantasy';
+    } else if (htmlId.startsWith('modern-magic-cypher-')) {
+      genrePack = 'Modern Magic';
+    } else if (htmlId.startsWith('horror-cypher-')) {
+      genrePack = 'Horror';
+    } else if (htmlId.startsWith('fairy-tale-cypher-')) {
+      genrePack = 'Fairy Tale';
+    } else if (htmlId.startsWith('weird-west-cypher-')) {
+      genrePack = 'Weird West';
+    } else if (
+      htmlId.startsWith('ai-fashioned-manifest-cypher-') ||
+      htmlId.startsWith('scavenger-subtle-cypher-')
+    ) {
+      genrePack = 'Post-Apocalyptic';
+    }
+    if (!genrePack) continue;
+
+    matches.push({ htmlId, inner, genrePack, start: m.index, end: m.index + m[0].length });
+  }
+
+  const results = [];
+  const usedIds = new Set();
+
+  for (let i = 0; i < matches.length; i++) {
+    const entry = matches[i];
+    const nextMatchStart = i + 1 < matches.length ? matches[i + 1].start : html.length;
+    const rawSlice = html.slice(entry.end, Math.min(nextMatchStart, entry.end + 6000));
+    const sectionEndMatch = rawSlice.search(/<\/?(?:h[2-5]|section)\b/i);
+    const block = sectionEndMatch >= 0 ? rawSlice.slice(0, sectionEndMatch) : rawSlice;
+
+    // Extract clean name (strip icon spans & permalink anchor)
+    const nameRaw = entry.inner
+      .replace(/<span[^>]*class="[^"]*og-icon[^"]*"[^>]*>[\s\S]*?<\/span>/gi, '')
+      .replace(/<a[^>]*class="[^"]*og-h-anchor[^"]*"[^>]*>[\s\S]*?<\/a>/gi, '');
+    const name = cleanText(nameRaw);
+    if (!name) continue;
+
+    // Extract Level, Form, Effect, Special from <li> items
+    const levelMatch = block.match(/<strong>\s*Level:\s*<\/strong>\s*([\s\S]*?)(?:<\/p>|<\/li>)/i);
+    const effectMatch = block.match(/<strong>\s*Effect:\s*<\/strong>\s*([\s\S]*?)(?:<\/li>|<\/ul>)/i);
+    if (!levelMatch || !effectMatch) continue;
+
+    const formMatch = block.match(/<strong>\s*Form:\s*<\/strong>\s*([\s\S]*?)(?:<\/p>|<\/li>)/i);
+    const specialMatch = block.match(/<strong>\s*Special:\s*<\/strong>\s*([\s\S]*?)(?:<\/li>|<\/ul>)/i);
+    const refMatch = block.match(/class="og-ref"[^>]*>\s*\(?([\s\S]*?)\)?\s*<\/span>/i);
+
+    const levelFormula = cleanText(levelMatch[1]);
+    const effect = cleanText(effectMatch[1]);
+    const defaultForm = formMatch ? cleanText(formMatch[1]) : undefined;
+    const notes = specialMatch ? cleanText(specialMatch[1]) : undefined;
+    const sourceRef = refMatch ? cleanText(refMatch[1]).replace(/^\(|\)$/g, '').trim() : '';
+
+    // Exclude EasyMagic.App malware example inside Modern Magic sidebar
+    if (/easymagic\.app/i.test(name)) continue;
+
+    const category = [];
+    if (entry.genrePack === 'Power Boost') {
+      category.push('power-boost');
+    }
+    if (/og-cypher-subtle/.test(entry.inner)) category.push('subtle');
+    if (/og-cypher-manifest/.test(entry.inner)) category.push('manifest');
+    if (/og-cypher-fantastic/.test(entry.inner)) category.push('fantastic');
+    if (category.length === 0) category.push('manifest');
+
+    const packSlug = slugify(entry.genrePack).replace(/-/g, '_');
+    const slug = slugify(name);
+    let id = `csrd_${packSlug}_${slug}`;
+    let counter = 2;
+    while (usedIds.has(id)) {
+      id = `csrd_${packSlug}_${slug}_${counter++}`;
+    }
+    usedIds.add(id);
+
+    // Match against OG-CRD 2026 equivalents (exact name or base name before parenthetical)
+    const normName = normalizeCypherName(name);
+    const baseNorm = normalizeCypherName(name.replace(/\s*\([^)]*\)\s*$/, ''));
+    const crdEquivalentId =
+      crdByNormName.get(normName) ??
+      (baseNorm !== normName ? crdByNormName.get(baseNorm) : undefined);
+
+    results.push({
+      id,
+      sourcePack: 'csrd_2015',
+      slug,
+      name,
+      category,
+      genrePack: entry.genrePack,
+      ...(levelFormula ? { levelFormula } : {}),
+      effect,
+      ...(defaultForm ? { defaultForm } : {}),
+      ...(notes ? { notes } : {}),
+      sourceRef,
+      ...(crdEquivalentId ? { crdEquivalentId } : {}),
+    });
+  }
+
+  return results;
 }
 
 function parseArg(flag) {
@@ -867,7 +1051,7 @@ async function main() {
   ]);
 
   const crdCatalog = buildOgCrdCatalog(crdSource);
-  const csrdCatalog = buildOgCsrdCatalog(csrdSource);
+  const csrdCatalog = buildOgCsrdCatalog(csrdSource, crdCatalog.cyphers);
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -886,6 +1070,7 @@ async function main() {
     types: crdCatalog.types.length,
     foci: crdCatalog.foci.length,
     abilities: crdCatalog.abilities.length,
+    cyphers: crdCatalog.cyphers.length,
     bytes: fs.statSync(crdOut).size,
   });
 
@@ -897,6 +1082,7 @@ async function main() {
     descriptors: csrdCatalog.descriptors.length,
     foci: csrdCatalog.foci.length,
     abilities: csrdCatalog.abilities.length,
+    cyphers: csrdCatalog.cyphers.length,
     bytes: fs.statSync(csrdOut).size,
   });
 }

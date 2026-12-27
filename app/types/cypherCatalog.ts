@@ -191,6 +191,28 @@ export interface CatalogAbility {
   ref: string[];
 }
 
+export type CatalogCypherCategory = 'manifest' | 'subtle' | 'power-boost' | 'fantastic';
+export type CatalogCypherPowerTier = 'Low' | 'Med' | 'Adv' | 'High' | 'Ultra';
+
+export interface CatalogCypher {
+  id: string;
+  sourcePack: CatalogSourcePack;
+  slug: string;
+  name: string;
+  category: CatalogCypherCategory[];
+  genrePack?: string;
+  powerTiers?: CatalogCypherPowerTier[];
+  levelFormula?: string;
+  nonstandard?: boolean;
+  effect: string;
+  explanation?: string;
+  genreForms?: Record<string, string>;
+  defaultForm?: string;
+  notes?: string;
+  sourceRef: string;
+  crdEquivalentId?: string;
+}
+
 export interface CypherCatalogPack {
   schemaVersion: 'cypher-catalog-v1';
   sourcePack: CatalogSourcePack;
@@ -207,4 +229,5 @@ export interface CypherCatalogPack {
   flavors: CatalogFlavor[];
   foci: CatalogFocus[];
   abilities: CatalogAbility[];
+  cyphers: CatalogCypher[];
 }
