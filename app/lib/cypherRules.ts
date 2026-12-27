@@ -1670,4 +1670,18 @@ export function applyDamageToTarget(
   return { updated, effectiveDamage, defeated: nextHealth <= 0 };
 }
 
-
+/**
+ * Target number / base difficulty is only locked when a GM task sets it,
+ * an NPC/object target is selected, or a rule mandates a specific difficulty
+ * (e.g. wound treatment or the ten-hour recovery task to remove a major wound).
+ */
+export function isBaseDifficultyLocked(context: {
+  kind: RollKind;
+  hasGmTask: boolean;
+  hasSelectedTarget: boolean;
+}): boolean {
+  if (context.hasGmTask || context.hasSelectedTarget) {
+    return true;
+  }
+  return context.kind === 'treatment' || context.kind === 'recovery';
+}
