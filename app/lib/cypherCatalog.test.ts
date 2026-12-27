@@ -5,12 +5,16 @@ import { describe, it } from 'node:test';
 import {
   applyDescriptorToCharacter,
   buildCharacterFromWizard,
+  catalogCypherToCypherItem,
   collectCharacterConversionNotes,
   findAbilityByName,
   findSkillByName,
+  formatCypherCategoryLabel,
   formatPoolBonusSummary,
   matchesGenre,
   mergeCatalogEntries,
+  pickCypherFormForGenre,
+  rollCypherLevelFormula,
 } from './cypherCatalog';
 import { createDefaultCypherCharacter, formatCharacterSentence } from './cypherRules';
 import type { CypherCatalogPack } from '../types/cypherCatalog';
@@ -220,6 +224,68 @@ describe('2026 character builder & legacy conversion', () => {
 
     assert.equal(findSkillByName('Nonexistent Custom Skill', crdPack), undefined);
     assert.equal(findSkillByName('Athletics', null), undefined);
+  });
+});
+
+describe('cypher catalog integrity & helpers', () => {
+  it('contains complete OG-CRD (2026) and OG-CSRD (2015–2025) cypher catalogs', () => {
+    assert.equal(crdPack.cyphers.length, 198);
+    assert.equal(crdPack.cyphers.filter((c) => c.category.includes('manifest')).length, 103);
+    assert.equal(crdPack.cyphers.filter((c) => c.category.includes('subtle')).length, 86);
+    assert.equal(crdPack.cyphers.filter((c) => c.category.includes('power-boost')).length, 9);
+    assert.equal(crdPack.cyphers.filter((c) => c.nonstandard).length, 21);
+
+    assert.ok(csrdPack.cyphers.length >= 429);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Core').length, 155);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Power Boost').length, 11);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Modern Magic').length, 67);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Horror').length, 25);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Post-Apocalyptic').length, 23);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Fairy Tale').length, 99);
+    assert.equal(csrdPack.cyphers.filter((c) => c.genrePack === 'Weird West').length, 29);
+    assert.equal(csrdPack.cyphers.filter((c) => c.crdEquivalentId).length, 47);
+
+    // Every cypher has a non-empty effect with no leftover HTML tags
+    for (const pack of [crdPack, csrdPack]) {
+      const ids = new Set<string>();
+      for (const c of pack.cyphers) {
+        assert.ok(!ids.has(c.id), `Duplicate cypher id: ${c.id}`);
+        ids.add(c.id);
+        assert.ok(c.name.length > 0, `Cypher missing name: ${c.id}`);
+        assert.ok(c.effect.length > 0, `Cypher missing effect: ${c.name}`);
+        assert.ok(!/<\/?[a-z]+[^>]*>/i.test(c.effect), `${c.name} has leftover HTML`);
+      }
+    }
+  });
+
+  it('converts 2026 and legacy cyphers cleanly to CypherItem with genre forms', () => {
+    const adhesion = crdPack.cyphers.find((c) => c.name === 'Adhesion Bomb')!;
+    assert.ok(adhesion);
+    assert.equal(pickCypherFormForGenre(adhesion, 'fantasy'), 'scroll of web');
+    assert.equal(pickCypherFormForGenre(adhesion, 'space_opera'), 'restraint grenade');
+
+    const item2026 = catalogCypherToCypherItem(adhesion, { genre: 'fantasy' });
+    assert.equal(item2026.name, 'Adhesion Bomb');
+    assert.equal(item2026.kind, 'manifest');
+    assert.equal(item2026.powerTier, 'Med');
+    assert.equal(item2026.form, 'scroll of web');
+    assert.equal(item2026.sourcePack, 'crd_2026');
+
+    const damageBoost = crdPack.cyphers.find((c) => c.name === 'Damage Boost')!;
+    const boostItem = catalogCypherToCypherItem(damageBoost);
+    assert.equal(boostItem.isPowerBoost, true);
+    assert.equal(formatCypherCategoryLabel(damageBoost.category), 'Power Boost');
+
+    const legacy = csrdPack.cyphers.find((c) => c.name === 'Age Taker')!;
+    assert.ok(legacy);
+    const legacyItem = catalogCypherToCypherItem(legacy, { rollLevel: true });
+    assert.equal(legacyItem.sourcePack, 'csrd_2015');
+    assert.equal(legacyItem.isFantastic, true);
+    assert.ok(legacyItem.level >= 5 && legacyItem.level <= 10);
+
+    assert.equal(rollCypherLevelFormula('10'), 10);
+    const rolled = rollCypherLevelFormula('1d6 + 2');
+    assert.ok(rolled >= 3 && rolled <= 8);
   });
 });
 

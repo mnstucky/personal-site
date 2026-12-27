@@ -7,6 +7,7 @@ import {
   AttackTargetKind,
   CypherCharacter,
   CypherKind,
+  CypherPowerTier,
   DefenseKind,
   ProficiencyCategory,
   RecoveryDuration,
@@ -35,6 +36,7 @@ import {
 import {
   applyDescriptorToCharacter,
   catalogAbilityToCharacterAbility,
+  catalogCypherToCypherItem,
   catalogSkillToSkillEntry,
 } from '../../lib/cypherCatalog';
 import {
@@ -1300,32 +1302,41 @@ export function CharacterSheetEditor({
             <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
               Cyphers
             </h3>
-            <button
-              type="button"
-              onClick={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  cyphers: [
-                    ...prev.cyphers,
-                    { id: makeId('cyp'), name: '', kind: 'subtle', level: 1, effect: '' },
-                  ],
-                }))
-              }
-              className="text-[10px] text-violet-400 hover:text-violet-300"
-            >
-              + Add Cypher
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerKind('cypher')}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    cyphers: [
+                      ...prev.cyphers,
+                      { id: makeId('cyp'), name: '', kind: 'subtle', level: 1, effect: '' },
+                    ],
+                  }))
+                }
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                + Add Custom
+              </button>
+            </div>
           </div>
           {form.cyphers.map((c, i) => (
             <div key={c.id} className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1">
-              <div className="flex gap-1.5 items-center">
+              <div className="flex flex-wrap gap-1.5 items-center">
                 <input
                   value={c.name}
                   onChange={(e) =>
                     updateCypherAt(i, (cyp) => ({ ...cyp, name: e.target.value }))
                   }
                   placeholder="Cypher Name"
-                  className={`${inputCls} flex-1`}
+                  className={`${inputCls} flex-1 min-w-[120px]`}
                 />
                 <select
                   value={c.kind}
@@ -1337,6 +1348,24 @@ export function CharacterSheetEditor({
                   <option value="subtle">Subtle</option>
                   <option value="manifest">Manifest</option>
                 </select>
+                <select
+                  value={c.powerTier ?? ''}
+                  onChange={(e) =>
+                    updateCypherAt(i, (cyp) => ({
+                      ...cyp,
+                      powerTier: (e.target.value || undefined) as CypherPowerTier | undefined,
+                    }))
+                  }
+                  title="2026 Power Tier (optional)"
+                  className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
+                >
+                  <option value="">Tier —</option>
+                  <option value="Low">Low</option>
+                  <option value="Med">Med</option>
+                  <option value="Adv">Adv</option>
+                  <option value="High">High</option>
+                  <option value="Ultra">Ultra</option>
+                </select>
                 <input
                   type="number"
                   min={1}
@@ -1344,6 +1373,7 @@ export function CharacterSheetEditor({
                   onChange={(e) =>
                     updateCypherAt(i, (cyp) => ({ ...cyp, level: numVal(e.target.value, 1) }))
                   }
+                  title="Level"
                   className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
                 />
                 <button
@@ -1356,13 +1386,21 @@ export function CharacterSheetEditor({
                   &times;
                 </button>
               </div>
+              <input
+                value={c.form ?? ''}
+                onChange={(e) =>
+                  updateCypherAt(i, (cyp) => ({ ...cyp, form: e.target.value || undefined }))
+                }
+                placeholder="Form / item skin (optional)"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+              />
               <textarea
                 value={c.effect}
                 onChange={(e) =>
                   updateCypherAt(i, (cyp) => ({ ...cyp, effect: e.target.value }))
                 }
                 placeholder="Effect"
-                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-10 resize-none"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-14 resize-y"
               />
             </div>
           ))}
@@ -1655,6 +1693,7 @@ export function CharacterSheetEditor({
       {pickerKind && (
         <CatalogPickerModal
           kind={pickerKind}
+          characterGenre={form.genre}
           onClose={() => setPickerKind(null)}
           onSelectDescriptor={(desc, applyModifiers) => {
             if (applyModifiers) {
@@ -1736,6 +1775,15 @@ export function CharacterSheetEditor({
               abilities: [
                 ...prev.abilities,
                 catalogAbilityToCharacterAbility(ab, { grantedBy: 'manual' }),
+              ],
+            }));
+          }}
+          onSelectCypher={(cyp, { rollLevel }) => {
+            setForm((prev) => ({
+              ...prev,
+              cyphers: [
+                ...prev.cyphers,
+                catalogCypherToCypherItem(cyp, { genre: prev.genre, rollLevel }),
               ],
             }));
           }}

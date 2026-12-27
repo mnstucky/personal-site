@@ -3,17 +3,22 @@
 import { useMemo, useState } from 'react';
 import {
   CatalogAbility,
+  CatalogCypher,
+  CatalogCypherCategory,
   CatalogDescriptor,
   CatalogFocus,
   CatalogSkill,
   CatalogSpecies,
   CatalogType,
 } from '../../types/cypherCatalog';
+import type { GenreId } from '../../types/cypher';
 import {
   formatAbilityCost,
   formatActionTimingLabel,
+  formatCypherCategoryLabel,
   formatPoolBonusSummary,
   mergeCatalogEntries,
+  pickCypherFormForGenre,
 } from '../../lib/cypherCatalog';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 
@@ -23,10 +28,12 @@ export type CatalogPickerKind =
   | 'type'
   | 'focus'
   | 'skill'
-  | 'ability';
+  | 'ability'
+  | 'cypher';
 
 interface CatalogPickerModalProps {
   kind: CatalogPickerKind;
+  characterGenre?: GenreId;
   onClose: () => void;
   onSelectDescriptor?: (item: CatalogDescriptor, applyModifiers: boolean) => void;
   onSelectSpecies?: (item: CatalogSpecies) => void;
@@ -34,6 +41,7 @@ interface CatalogPickerModalProps {
   onSelectFocus?: (item: CatalogFocus) => void;
   onSelectSkill?: (item: CatalogSkill) => void;
   onSelectAbility?: (item: CatalogAbility) => void;
+  onSelectCypher?: (item: CatalogCypher, options: { rollLevel: boolean }) => void;
 }
 
 const TITLES: Record<CatalogPickerKind, string> = {
@@ -43,10 +51,12 @@ const TITLES: Record<CatalogPickerKind, string> = {
   focus: 'Browse Foci',
   skill: 'Browse Skills (2026 OG-CRD)',
   ability: 'Browse Abilities',
+  cypher: 'Browse Cyphers',
 };
 
 export function CatalogPickerModal({
   kind,
+  characterGenre,
   onClose,
   onSelectDescriptor,
   onSelectSpecies,
@@ -54,10 +64,14 @@ export function CatalogPickerModal({
   onSelectFocus,
   onSelectSkill,
   onSelectAbility,
+  onSelectCypher,
 }: CatalogPickerModalProps) {
   const [search, setSearch] = useState('');
   const [includeLegacy, setIncludeLegacy] = useState(false);
   const [applyStats, setApplyStats] = useState(false);
+  const [cypherCategory, setCypherCategory] = useState<'all' | CatalogCypherCategory>('all');
+  const [cypherGenrePack, setCypherGenrePack] = useState<string>('all');
+  const [rollLegacyLevel, setRollLegacyLevel] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const supportsLegacy = kind !== 'species' && kind !== 'skill';
@@ -147,6 +161,45 @@ export function CatalogPickerModal({
       .slice(0, 120);
   }, [kind, crdPack, csrdPack, includeLegacy, q]);
 
+  const cypherGenrePacks = useMemo(() => {
+    if (kind !== 'cypher' || !includeLegacy || !csrdPack) return [];
+    const set = new Set<string>();
+    for (const c of csrdPack.cyphers ?? []) {
+      if (c.genrePack) set.add(c.genrePack);
+    }
+    return [...set].sort();
+  }, [kind, includeLegacy, csrdPack]);
+
+  const cyphers = useMemo(() => {
+    if (kind !== 'cypher' || !crdPack) return [];
+    return mergeCatalogEntries(
+      crdPack.cyphers ?? [],
+      csrdPack?.cyphers ?? [],
+      includeLegacy
+    )
+      .filter(({ item }) => {
+        if (cypherCategory !== 'all' && !item.category.includes(cypherCategory)) {
+          return false;
+        }
+        if (cypherGenrePack !== 'all') {
+          if (item.sourcePack !== 'csrd_2015' || item.genrePack !== cypherGenrePack) {
+            return false;
+          }
+        }
+        if (!q) return true;
+        const formText = item.genreForms
+          ? Object.values(item.genreForms).join(' ').toLowerCase()
+          : (item.defaultForm ?? '').toLowerCase();
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.effect.toLowerCase().includes(q) ||
+          (item.genrePack ?? '').toLowerCase().includes(q) ||
+          formText.includes(q)
+        );
+      })
+      .slice(0, 150);
+  }, [kind, crdPack, csrdPack, includeLegacy, cypherCategory, cypherGenrePack, q]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
@@ -204,6 +257,50 @@ export function CatalogPickerModal({
                 ? 'Also apply Pool/gear changes'
                 : 'Also merge proficiencies'}
             </label>
+          )}
+          {kind === 'cypher' && (
+            <div className="w-full flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-800/70">
+              <select
+                value={cypherCategory}
+                onChange={(e) =>
+                  setCypherCategory(e.target.value as 'all' | CatalogCypherCategory)
+                }
+                aria-label="Filter cyphers by category"
+                className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-violet-500"
+              >
+                <option value="all">All Categories</option>
+                <option value="manifest">Manifest</option>
+                <option value="subtle">Subtle</option>
+                <option value="power-boost">Power Boost</option>
+                <option value="fantastic">Fantastic (Legacy)</option>
+              </select>
+              {includeLegacy && cypherGenrePacks.length > 0 && (
+                <select
+                  value={cypherGenrePack}
+                  onChange={(e) => setCypherGenrePack(e.target.value)}
+                  aria-label="Filter legacy cyphers by genre pack"
+                  className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-violet-500"
+                >
+                  <option value="all">All Packs (2026 + Legacy)</option>
+                  {cypherGenrePacks.map((pack) => (
+                    <option key={pack} value={pack}>
+                      {pack} (Legacy)
+                    </option>
+                  ))}
+                </select>
+              )}
+              {includeLegacy && (
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer whitespace-nowrap ml-auto">
+                  <input
+                    type="checkbox"
+                    checked={rollLegacyLevel}
+                    onChange={(e) => setRollLegacyLevel(e.target.checked)}
+                    className="accent-violet-500"
+                  />
+                  Roll legacy level formula
+                </label>
+              )}
+            </div>
           )}
         </div>
 
@@ -533,6 +630,133 @@ export function CatalogPickerModal({
                         {item.conversionNotes.map((n, i) => (
                           <div key={i}>• {n}</div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!isLoadingCrd && kind === 'cypher' && (
+            <div className="space-y-1.5">
+              {cyphers.length === 150 && (
+                <div className="text-[10px] text-zinc-500 px-1">
+                  Showing first 150 matches — narrow your search or filter to see specific cyphers.
+                </div>
+              )}
+              {cyphers.length === 0 && (
+                <div className="p-6 text-center text-zinc-500 italic">
+                  No cyphers match your filters.
+                </div>
+              )}
+              {cyphers.map(({ item, hasNewer2026Version }) => {
+                const isLegacy = item.sourcePack === 'csrd_2015';
+                const expanded = expandedId === item.id;
+                const genreForm = pickCypherFormForGenre(item, characterGenre);
+                return (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-zinc-100">{item.name}</span>
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded border ${
+                              isLegacy
+                                ? 'bg-amber-950/50 border-amber-800 text-amber-300'
+                                : 'bg-emerald-950/40 border-emerald-900 text-emerald-300'
+                            }`}
+                          >
+                            {isLegacy ? 'Legacy' : '2026'}
+                          </span>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                            {formatCypherCategoryLabel(item.category)}
+                          </span>
+                          {item.nonstandard && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-zinc-400">
+                              Nonstandard
+                            </span>
+                          )}
+                          {item.powerTiers && item.powerTiers.length > 0 && (
+                            <span className="text-[10px] text-sky-300 font-semibold">
+                              Tier: {item.powerTiers.join(' / ')}
+                            </span>
+                          )}
+                          {item.levelFormula && (
+                            <span className="text-[10px] text-sky-300 font-semibold">
+                              Lvl {item.levelFormula}
+                            </span>
+                          )}
+                          {item.genrePack && (
+                            <span className="text-[10px] text-zinc-500">{item.genrePack}</span>
+                          )}
+                          {(hasNewer2026Version || item.crdEquivalentId) && isLegacy && (
+                            <span className="text-[9px] text-amber-400">
+                              (2026 version exists)
+                            </span>
+                          )}
+                        </div>
+                        {genreForm && (
+                          <div className="text-[10px] text-zinc-500 mt-0.5">
+                            Form: {genreForm}
+                          </div>
+                        )}
+                        <p
+                          className={`text-[11px] text-zinc-400 mt-0.5 ${
+                            expanded ? '' : 'line-clamp-2'
+                          }`}
+                        >
+                          {item.effect}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectCypher?.(item, { rollLevel: rollLegacyLevel });
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(expanded ? null : item.id)}
+                        className="text-zinc-500 hover:text-zinc-300"
+                      >
+                        {expanded ? 'Collapse' : 'Read full text'}
+                      </button>
+                      {item.sourceRef && (
+                        <span className="text-zinc-600">{item.sourceRef}</span>
+                      )}
+                    </div>
+                    {expanded && (item.explanation || item.notes || item.genreForms) && (
+                      <div className="p-2 rounded bg-zinc-900/80 border border-zinc-800 text-[10px] text-zinc-400 space-y-1">
+                        {item.genreForms && Object.keys(item.genreForms).length > 0 && (
+                          <div>
+                            <span className="text-zinc-300 font-semibold">Genre Forms: </span>
+                            {Object.entries(item.genreForms)
+                              .map(([g, f]) => `${g}: ${f}`)
+                              .join(' · ')}
+                          </div>
+                        )}
+                        {item.explanation && (
+                          <div>
+                            <span className="text-zinc-300 font-semibold">Prompts: </span>
+                            {item.explanation}
+                          </div>
+                        )}
+                        {item.notes && (
+                          <div>
+                            <span className="text-zinc-300 font-semibold">Note: </span>
+                            {item.notes}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

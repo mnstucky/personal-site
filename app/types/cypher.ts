@@ -293,6 +293,7 @@ export interface Inventory {
 // ============================================================================
 
 export type CypherKind = 'subtle' | 'manifest';
+export type CypherPowerTier = 'Low' | 'Med' | 'Adv' | 'High' | 'Ultra';
 
 export interface CypherItem {
   id: string;
@@ -300,8 +301,17 @@ export interface CypherItem {
   kind: CypherKind;
   level: number;
   isFantastic?: boolean;
+  isPowerBoost?: boolean;
+  powerTier?: CypherPowerTier;
+  levelFormula?: string;
+  genrePack?: string;
+  sourcePack?: SourcePackId;
+  nonstandard?: boolean;
   form?: string;
   effect: string;
+  explanation?: string;
+  notes?: string;
+  sourceRef?: string;
   grantedByAbilityId?: string;
 }
 
