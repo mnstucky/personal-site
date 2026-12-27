@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  AdvancementChoiceType,
   CharacterAbility,
   CypherCharacter,
   DefenseKind,
@@ -52,6 +51,11 @@ import {
   formatActionTimingLabel,
 } from '../../lib/cypherCatalog';
 import {
+  canAdvanceToNextTier,
+  getCurrentTierRecord,
+  undoAdvancementChoice,
+} from '../../lib/cypherProgression';
+import {
   extractEnablerRollModifier,
 } from '../../lib/enablerModifiers';
 import {
@@ -61,6 +65,8 @@ import {
   inferSkillStat,
 } from '../../lib/skillAndAbilityRules';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
+import { AdvancementModal } from './AdvancementModal';
+import { FocusTreeModal } from './FocusTreeModal';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 import { CatalogPickerModal } from './CatalogPickerModal';
 import type { CypherKind, CypherPowerTier } from '../../types/cypher';
@@ -113,7 +119,15 @@ export function CharacterSheetView({
   pendingTasks = [],
   onCancelTask,
 }: CharacterSheetViewProps) {
-  const { crdPack } = useCypherCatalog(false);
+  const [showFocusTreeModal, setShowFocusTreeModal] = useState(false);
+  const [advanceModalMode, setAdvanceModalMode] = useState<'advance' | 'tier_up' | null>(null);
+  const needsLegacyCatalog =
+    character.sentence.focus.sourcePack === 'csrd_2015' ||
+    character.sentence.type.sourcePack === 'csrd_2015' ||
+    Boolean(character.sentence.flavor) ||
+    ((showFocusTreeModal || advanceModalMode !== null) &&
+      !character.sentence.focus.id?.startsWith('crd_'));
+  const { crdPack, csrdPack, isLoadingCrd, isLoadingCsrd } = useCypherCatalog(needsLegacyCatalog);
   const [pendingRecovery, setPendingRecovery] = useState<{
     slotId: string;
     duration: RecoveryDuration;
@@ -602,55 +616,22 @@ export function CharacterSheetView({
     });
   };
 
-  const currentTierRecord = character.advancement.tierHistory.find(
-    (t) => t.tier === character.tier
-  ) ?? { tier: character.tier, completedChoices: [] };
+  const currentTierRecord = getCurrentTierRecord(character);
+  const readyForTierUp = canAdvanceToNextTier(character);
 
-  const toggleQuickAdvancement = (type: AdvancementChoiceType) => {
-    const existingIdx = currentTierRecord.completedChoices.findIndex(
-      (c) => c.type === type
-    );
-    const hasHistory = character.advancement.tierHistory.some(
-      (t) => t.tier === character.tier
-    );
+  const handleProgressionUpdate = (updated: CypherCharacter, notice?: string) => {
+    onUpdate(updated);
+    if (notice) flashNotice(notice);
+  };
 
-    if (existingIdx >= 0) {
-      const nextChoices = currentTierRecord.completedChoices.filter(
-        (_, i) => i !== existingIdx
-      );
-      const nextHistory = hasHistory
-        ? character.advancement.tierHistory.map((t) =>
-            t.tier === character.tier ? { ...t, completedChoices: nextChoices } : t
-          )
-        : [...character.advancement.tierHistory, { tier: character.tier, completedChoices: nextChoices }];
-      onUpdate({
-        ...character,
-        advancement: { ...character.advancement, tierHistory: nextHistory },
-      });
-    } else {
-      if (character.advancement.xpCurrent < 4) {
-        flashNotice('Need 4 XP to purchase an advancement.');
-        return;
-      }
-      const nextChoices = [
-        ...currentTierRecord.completedChoices,
-        { type, detail: ADVANCEMENT_LABELS[type].short, xpCost: 4 },
-      ];
-      const nextHistory = hasHistory
-        ? character.advancement.tierHistory.map((t) =>
-            t.tier === character.tier ? { ...t, completedChoices: nextChoices } : t
-          )
-        : [...character.advancement.tierHistory, { tier: character.tier, completedChoices: nextChoices }];
-      onUpdate({
-        ...character,
-        advancement: {
-          ...character.advancement,
-          xpCurrent: character.advancement.xpCurrent - 4,
-          tierHistory: nextHistory,
-        },
-      });
-      flashNotice(`Purchased ${ADVANCEMENT_LABELS[type].title} (-4 XP). Apply stat/skill change via Edit.`);
+  const handleUndoAdvancement = (choiceIndex: number) => {
+    const result = undoAdvancementChoice(character, choiceIndex);
+    if (result.error) {
+      flashNotice(result.error);
+      return;
     }
+    onUpdate(result.character);
+    flashNotice(result.summary);
   };
 
   return (
@@ -1280,9 +1261,20 @@ export function CharacterSheetView({
 
         {/* Special Abilities */}
         <div>
-          <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5">
-            Special Abilities
-          </h3>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Special Abilities
+            </h3>
+            {character.sentence.focus.name && (
+              <button
+                type="button"
+                onClick={() => setShowFocusTreeModal(true)}
+                className="px-2 py-0.5 rounded bg-violet-950/60 hover:bg-violet-900/70 border border-violet-600/60 text-violet-200 text-[10px] font-bold transition-colors"
+              >
+                Focus Tree
+              </button>
+            )}
+          </div>
           <div className="space-y-2">
             {character.abilities.map((a) => {
               const effectiveCost = a.cost
@@ -1853,46 +1845,152 @@ export function CharacterSheetView({
 
       {/* Advancement & Active Effects */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-          <div className="flex items-center justify-between">
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-              Tier {character.tier} Advancements (4 XP Each)
-            </h3>
-            <span className="text-[10px] text-zinc-400">
-              {currentTierRecord.completedChoices.length} / 4 complete
-            </span>
+        <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                Tier {character.tier} Advancements
+              </h3>
+              <p className="text-[10px] text-zinc-400">
+                {currentTierRecord.completedChoices.length} / 4 complete (4 XP or GM Advance each)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {character.sentence.focus.name && (
+                <button
+                  type="button"
+                  onClick={() => setShowFocusTreeModal(true)}
+                  className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[10px] font-bold transition-colors"
+                >
+                  View Focus Tree
+                </button>
+              )}
+              {readyForTierUp ? (
+                <button
+                  type="button"
+                  onClick={() => setAdvanceModalMode('tier_up')}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold transition-colors"
+                >
+                  Advance to Tier {Math.min(6, character.tier + 1)} →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAdvanceModalMode('advance')}
+                  disabled={currentTierRecord.completedChoices.length >= 4}
+                  className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-[10px] font-bold transition-colors"
+                >
+                  + Advance
+                </button>
+              )}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+
+          {/* 4-Step Progress Bar */}
+          <div className="grid grid-cols-4 gap-1">
+            {[0, 1, 2, 3].map((slot) => (
+              <div
+                key={slot}
+                className={`h-1.5 rounded-full transition-colors ${
+                  slot < currentTierRecord.completedChoices.length
+                    ? 'bg-emerald-500'
+                    : 'bg-zinc-800'
+                }`}
+              />
+            ))}
+          </div>
+
+          {/* Standard Slot Overview Pills */}
+          <div className="flex flex-wrap gap-1 text-[10px]">
             {(
               [
                 'increase_capabilities',
                 'move_toward_perfection',
                 'extra_effort',
                 'skill_training',
-              ] as AdvancementChoiceType[]
+                'other',
+              ] as const
             ).map((type) => {
-              const done = currentTierRecord.completedChoices.some((c) => c.type === type);
+              const count = currentTierRecord.completedChoices.filter(
+                (c) => c.type === type
+              ).length;
+              const done = count > 0;
               return (
-                <button
+                <span
                   key={type}
-                  onClick={() => toggleQuickAdvancement(type)}
-                  className={`p-2 rounded border text-left text-xs transition-colors ${
+                  className={`px-1.5 py-0.5 rounded border ${
                     done
-                      ? 'bg-emerald-950/40 border-emerald-700 text-emerald-200'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-violet-500/60'
+                      ? 'bg-emerald-950/40 border-emerald-700/80 text-emerald-200'
+                      : 'bg-zinc-900/80 border-zinc-800 text-zinc-500'
                   }`}
                 >
-                  <div className="font-bold flex items-center justify-between">
-                    <span>{ADVANCEMENT_LABELS[type].short}</span>
-                    <span>{done ? '✓' : ''}</span>
-                  </div>
-                  <div className="text-[9px] text-zinc-500">
-                    {ADVANCEMENT_LABELS[type].title}
-                  </div>
-                </button>
+                  {done ? '✓ ' : ''}
+                  {ADVANCEMENT_LABELS[type].short}
+                  {type === 'other' && count > 1 ? ` ×${count}` : ''}
+                </span>
               );
             })}
           </div>
+
+          {/* Completed Choices List with Undo */}
+          {currentTierRecord.completedChoices.length > 0 ? (
+            <div className="space-y-1">
+              {currentTierRecord.completedChoices.map((choice, idx) => (
+                <div
+                  key={choice.id ?? `${choice.type}-${idx}`}
+                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-zinc-900/90 border border-zinc-800 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-zinc-200 font-medium truncate">{choice.detail}</div>
+                    <div className="text-[9px] text-zinc-500">
+                      {choice.xpCost > 0 ? `${choice.xpCost} XP` : 'GM Advance'}
+                      {choice.grantedResourcePoint ? ' · +1 RP' : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleUndoAdvancement(idx)}
+                    className="shrink-0 px-1.5 py-0.5 rounded bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-[10px] text-zinc-400 hover:text-zinc-200 transition-colors"
+                    title="Undo advancement and refund XP/RP"
+                  >
+                    Undo
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-zinc-500">
+              No advancements taken in Tier {character.tier} yet. Click{' '}
+              <strong className="text-zinc-300">+ Advance</strong> to spend 4 XP (or take a GM
+              Advance) and apply Pools, Edge, Effort, Skills, or Focus Tree abilities automatically.
+            </p>
+          )}
+
+          {/* Previous Tiers History */}
+          {character.advancement.tierHistory.some(
+            (t) => t.tier < character.tier && t.completedChoices.length > 0
+          ) && (
+            <details className="pt-1 border-t border-zinc-800/80 text-[10px] text-zinc-400">
+              <summary className="cursor-pointer hover:text-zinc-200 select-none font-bold">
+                Previous Tier History
+              </summary>
+              <div className="mt-1.5 space-y-1.5">
+                {character.advancement.tierHistory
+                  .filter((t) => t.tier < character.tier && t.completedChoices.length > 0)
+                  .sort((a, b) => b.tier - a.tier)
+                  .map((rec) => (
+                    <div key={rec.tier} className="space-y-0.5">
+                      <div className="font-bold text-zinc-300">Tier {rec.tier}</div>
+                      <ul className="list-disc list-inside text-zinc-400">
+                        {rec.completedChoices.map((c, i) => (
+                          <li key={c.id ?? i}>{c.detail}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+              </div>
+            </details>
+          )}
         </div>
 
         <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
@@ -2016,6 +2114,29 @@ export function CharacterSheetView({
         </div>
       )}
       </div>
+
+      {showFocusTreeModal && (
+        <FocusTreeModal
+          character={character}
+          crdPack={crdPack}
+          csrdPack={csrdPack}
+          isLoadingCatalog={isLoadingCrd || isLoadingCsrd}
+          onClose={() => setShowFocusTreeModal(false)}
+          onOpenAdvance={() => setAdvanceModalMode(readyForTierUp ? 'tier_up' : 'advance')}
+        />
+      )}
+
+      {advanceModalMode && (
+        <AdvancementModal
+          character={character}
+          initialView={advanceModalMode}
+          crdPack={crdPack}
+          csrdPack={csrdPack}
+          isLoadingCatalog={isLoadingCrd || isLoadingCsrd}
+          onUpdate={handleProgressionUpdate}
+          onClose={() => setAdvanceModalMode(null)}
+        />
+      )}
 
       {showCypherPicker && (
         <CatalogPickerModal
