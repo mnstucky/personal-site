@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import {
   CatalogAbility,
+  CatalogArtifact,
   CatalogCypher,
   CatalogCypherCategory,
   CatalogDescriptor,
@@ -19,7 +20,9 @@ import {
   formatPoolBonusSummary,
   mergeCatalogEntries,
   pickCypherFormForGenre,
+  rollArtifactQuirk,
 } from '../../lib/cypherCatalog';
+import { useArtifactCatalog } from '../hooks/useArtifactCatalog';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 
 export type CatalogPickerKind =
@@ -29,7 +32,8 @@ export type CatalogPickerKind =
   | 'focus'
   | 'skill'
   | 'ability'
-  | 'cypher';
+  | 'cypher'
+  | 'artifact';
 
 interface CatalogPickerModalProps {
   kind: CatalogPickerKind;
@@ -42,6 +46,10 @@ interface CatalogPickerModalProps {
   onSelectSkill?: (item: CatalogSkill) => void;
   onSelectAbility?: (item: CatalogAbility) => void;
   onSelectCypher?: (item: CatalogCypher, options: { rollLevel: boolean }) => void;
+  onSelectArtifact?: (
+    item: CatalogArtifact,
+    options: { rollLevel: boolean; quirk?: string }
+  ) => void;
 }
 
 const TITLES: Record<CatalogPickerKind, string> = {
@@ -52,6 +60,7 @@ const TITLES: Record<CatalogPickerKind, string> = {
   skill: 'Browse Skills (2026 OG-CRD)',
   ability: 'Browse Abilities',
   cypher: 'Browse Cyphers',
+  artifact: 'Browse Artifacts (OG-CSRD Legacy)',
 };
 
 export function CatalogPickerModal({
@@ -65,18 +74,28 @@ export function CatalogPickerModal({
   onSelectSkill,
   onSelectAbility,
   onSelectCypher,
+  onSelectArtifact,
 }: CatalogPickerModalProps) {
   const [search, setSearch] = useState('');
   const [includeLegacy, setIncludeLegacy] = useState(false);
   const [applyStats, setApplyStats] = useState(false);
   const [cypherCategory, setCypherCategory] = useState<'all' | CatalogCypherCategory>('all');
   const [cypherGenrePack, setCypherGenrePack] = useState<string>('all');
+  const [artifactGenrePack, setArtifactGenrePack] = useState<string>('all');
+  const [artifactSubcategory, setArtifactSubcategory] = useState<string>('all');
+  const [artifactQuirkRoll, setArtifactQuirkRoll] = useState<'none' | 'd10' | 'd20'>('none');
+  const [showQuirkTables, setShowQuirkTables] = useState(false);
   const [rollLegacyLevel, setRollLegacyLevel] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const supportsLegacy = kind !== 'species' && kind !== 'skill';
+  const supportsLegacy = kind !== 'species' && kind !== 'skill' && kind !== 'artifact';
   const { crdPack, csrdPack, isLoadingCrd, isLoadingCsrd, error } =
     useCypherCatalog(supportsLegacy && includeLegacy);
+  const {
+    artifactPack,
+    isLoading: isLoadingArtifacts,
+    error: artifactError,
+  } = useArtifactCatalog(kind === 'artifact');
 
   const q = search.trim().toLowerCase();
 
@@ -200,6 +219,50 @@ export function CatalogPickerModal({
       .slice(0, 150);
   }, [kind, crdPack, csrdPack, includeLegacy, cypherCategory, cypherGenrePack, q]);
 
+  const artifactGenrePacks = useMemo(() => {
+    if (kind !== 'artifact' || !artifactPack) return [];
+    const counts = new Map<string, number>();
+    for (const a of artifactPack.artifacts) {
+      counts.set(a.genrePack, (counts.get(a.genrePack) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [kind, artifactPack]);
+
+  const artifactSubcategories = useMemo(() => {
+    if (kind !== 'artifact' || !artifactPack) return [];
+    const set = new Set<string>();
+    for (const a of artifactPack.artifacts) {
+      if (artifactGenrePack !== 'all' && a.genrePack !== artifactGenrePack) continue;
+      if (a.subcategory) set.add(a.subcategory);
+    }
+    return [...set].sort();
+  }, [kind, artifactPack, artifactGenrePack]);
+
+  const artifacts = useMemo(() => {
+    if (kind !== 'artifact' || !artifactPack) return [];
+    return artifactPack.artifacts
+      .filter((item) => {
+        if (artifactGenrePack !== 'all' && item.genrePack !== artifactGenrePack) {
+          return false;
+        }
+        if (artifactSubcategory !== 'all' && item.subcategory !== artifactSubcategory) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.form.toLowerCase().includes(q) ||
+          item.effect.toLowerCase().includes(q) ||
+          item.genrePack.toLowerCase().includes(q) ||
+          (item.subcategory ?? '').toLowerCase().includes(q) ||
+          item.depletion.toLowerCase().includes(q) ||
+          item.sourceRef.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 150);
+  }, [kind, artifactPack, artifactGenrePack, artifactSubcategory, q]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
@@ -228,9 +291,18 @@ export function CatalogPickerModal({
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name, effect, or genre…"
+            placeholder={
+              kind === 'artifact'
+                ? 'Search by name, form, effect, genre, or source…'
+                : 'Search by name, effect, or genre…'
+            }
             className="flex-1 min-w-[200px] bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
           />
+          {kind === 'artifact' && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded border bg-amber-950/50 border-amber-800 text-amber-300 whitespace-nowrap">
+              OG-CSRD (2015–2025)
+            </span>
+          )}
           {supportsLegacy && (
             <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer whitespace-nowrap">
               <input
@@ -302,16 +374,87 @@ export function CatalogPickerModal({
               )}
             </div>
           )}
+          {kind === 'artifact' && (
+            <div className="w-full flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-800/70">
+              <select
+                value={artifactGenrePack}
+                onChange={(e) => {
+                  setArtifactGenrePack(e.target.value);
+                  setArtifactSubcategory('all');
+                }}
+                aria-label="Filter artifacts by genre"
+                className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-violet-500"
+              >
+                <option value="all">
+                  All Genres ({artifactPack?.artifacts.length ?? 212})
+                </option>
+                {artifactGenrePacks.map(([pack, count]) => (
+                  <option key={pack} value={pack}>
+                    {pack} ({count})
+                  </option>
+                ))}
+              </select>
+              {artifactSubcategories.length > 0 && (
+                <select
+                  value={artifactSubcategory}
+                  onChange={(e) => setArtifactSubcategory(e.target.value)}
+                  aria-label="Filter artifacts by subcategory"
+                  className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-violet-500"
+                >
+                  <option value="all">All Subcategories</option>
+                  {artifactSubcategories.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                value={artifactQuirkRoll}
+                onChange={(e) =>
+                  setArtifactQuirkRoll(e.target.value as 'none' | 'd10' | 'd20')
+                }
+                aria-label="Optional Fairy Tale quirk roll on add"
+                className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 focus:outline-none focus:border-violet-500"
+              >
+                <option value="none">No quirk</option>
+                <option value="d10">Roll d10 Quirk</option>
+                <option value="d20">Roll d20 Quirk</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowQuirkTables((v) => !v)}
+                className="text-[10px] text-amber-300 hover:underline whitespace-nowrap"
+              >
+                {showQuirkTables ? 'Hide Quirk Tables' : 'Quirk Tables'}
+              </button>
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer whitespace-nowrap ml-auto">
+                <input
+                  type="checkbox"
+                  checked={rollLegacyLevel}
+                  onChange={(e) => setRollLegacyLevel(e.target.checked)}
+                  className="accent-violet-500"
+                />
+                Roll level formula
+              </label>
+            </div>
+          )}
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-          {isLoadingCrd && (
+          {((kind === 'artifact' && isLoadingArtifacts) ||
+            (kind !== 'artifact' && isLoadingCrd)) && (
             <div className="p-6 text-center text-zinc-400">Loading catalog…</div>
           )}
-          {error && (
+          {kind !== 'artifact' && error && (
             <div className="p-3 rounded border border-red-900 bg-red-950/30 text-red-300">
               {error}
+            </div>
+          )}
+          {kind === 'artifact' && artifactError && (
+            <div className="p-3 rounded border border-red-900 bg-red-950/30 text-red-300">
+              {artifactError}
             </div>
           )}
 
@@ -757,6 +900,147 @@ export function CatalogPickerModal({
                             {item.notes}
                           </div>
                         )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!isLoadingArtifacts && kind === 'artifact' && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] text-amber-300/80 bg-amber-950/25 border border-amber-900/50 rounded px-2 py-1">
+                OG-CRD (2026) does not include an artifact catalog. Showing OG-CSRD (2015–2025 Legacy) artifacts.
+              </div>
+              {showQuirkTables && artifactPack && (
+                <div className="p-2.5 rounded bg-zinc-950/80 border border-amber-900/50 space-y-2 text-[10px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-amber-300 uppercase tracking-wider">
+                      Fairy Tale Artifact Quirks (We Are All Mad Here)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuirkTables(false)}
+                      className="text-zinc-500 hover:text-zinc-300"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <div className="font-semibold text-zinc-300 mb-1">d10 Quirks</div>
+                      <div className="space-y-0.5 text-zinc-400">
+                        {artifactPack.quirks.d10.map((qEntry) => (
+                          <div key={`d10-${qEntry.roll}`}>
+                            <span className="text-amber-300 font-semibold">{qEntry.roll}.</span>{' '}
+                            {qEntry.text}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-zinc-300 mb-1">d20 Quirks</div>
+                      <div className="space-y-0.5 text-zinc-400">
+                        {artifactPack.quirks.d20.map((qEntry) => (
+                          <div key={`d20-${qEntry.roll}`}>
+                            <span className="text-amber-300 font-semibold">{qEntry.roll}.</span>{' '}
+                            {qEntry.text}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {artifacts.length === 150 && (
+                <div className="text-[10px] text-zinc-500 px-1">
+                  Showing first 150 matches — narrow your search or filter to see specific artifacts.
+                </div>
+              )}
+              {artifacts.length === 0 && (
+                <div className="p-6 text-center text-zinc-500 italic">
+                  No artifacts match your filters.
+                </div>
+              )}
+              {artifacts.map((item) => {
+                const expanded = expandedId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-zinc-100">{item.name}</span>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded border bg-amber-950/50 border-amber-800 text-amber-300">
+                            Legacy
+                          </span>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                            {item.genrePack}
+                          </span>
+                          {item.subcategory && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-zinc-400">
+                              {item.subcategory}
+                            </span>
+                          )}
+                          <span className="text-[10px] text-sky-300 font-semibold">
+                            Lvl {item.levelFormula}
+                          </span>
+                          <span className="text-[10px] text-red-400">
+                            Depletion: {item.depletion}
+                          </span>
+                        </div>
+                        {item.form && (
+                          <div className="text-[10px] text-zinc-500 mt-0.5">
+                            Form: {item.form}
+                          </div>
+                        )}
+                        <p
+                          className={`text-[11px] text-zinc-400 mt-0.5 ${
+                            expanded ? '' : 'line-clamp-2'
+                          }`}
+                        >
+                          {item.effect}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const quirk =
+                            artifactQuirkRoll !== 'none' && artifactPack
+                              ? rollArtifactQuirk(
+                                  artifactPack.quirks[artifactQuirkRoll],
+                                  artifactQuirkRoll
+                                )
+                              : undefined;
+                          onSelectArtifact?.(item, { rollLevel: rollLegacyLevel, quirk });
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
+                      >
+                        + Add
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(expanded ? null : item.id)}
+                        className="text-zinc-500 hover:text-zinc-300"
+                      >
+                        {expanded ? 'Collapse' : 'Read full text'}
+                      </button>
+                      {item.sourceRef && (
+                        <span className="text-zinc-600">{item.sourceRef}</span>
+                      )}
+                    </div>
+                    {expanded && item.notes && (
+                      <div className="p-2 rounded bg-zinc-900/80 border border-zinc-800 text-[10px] text-zinc-400 space-y-1">
+                        <div>
+                          <span className="text-zinc-300 font-semibold">Note: </span>
+                          {item.notes}
+                        </div>
                       </div>
                     )}
                   </div>

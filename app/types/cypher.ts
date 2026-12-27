@@ -323,6 +323,13 @@ export interface ArtifactItem {
   form: string;
   effect: string;
   depleted?: boolean;
+  levelFormula?: string;
+  genrePack?: string;
+  subcategory?: string;
+  sourcePack?: SourcePackId;
+  notes?: string;
+  sourceRef?: string;
+  quirk?: string;
 }
 
 // ============================================================================

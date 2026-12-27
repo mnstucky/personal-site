@@ -231,3 +231,40 @@ export interface CypherCatalogPack {
   abilities: CatalogAbility[];
   cyphers: CatalogCypher[];
 }
+
+export interface CatalogArtifact {
+  id: string;
+  name: string;
+  sourcePack: CatalogSourcePack;
+  edition: 'og-csrd-legacy';
+  genrePack: string;
+  subcategory?: string;
+  levelFormula: string;
+  form: string;
+  effect: string;
+  depletion: string;
+  notes?: string;
+  sourceRef: string;
+}
+
+export interface ArtifactQuirkEntry {
+  roll: number;
+  text: string;
+}
+
+export interface ArtifactCatalogPack {
+  schemaVersion: 'artifact-catalog-v1';
+  sourcePack: CatalogSourcePack;
+  edition: 'og-csrd-legacy';
+  label: string;
+  sourceUrl: string;
+  version: string;
+  updated: string;
+  license: string;
+  attribution: string;
+  artifacts: CatalogArtifact[];
+  quirks: {
+    d10: ArtifactQuirkEntry[];
+    d20: ArtifactQuirkEntry[];
+  };
+}

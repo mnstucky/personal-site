@@ -884,6 +884,24 @@ export interface DepletionRollResult {
 
 export function rollArtifactDepletion(depletion: string | undefined): DepletionRollResult {
   const raw = (depletion ?? '').trim();
+  if (!raw || raw === '—' || raw === '-' || /^none$/i.test(raw)) {
+    return {
+      dieLabel: 'none',
+      roll: 0,
+      depleted: false,
+      parseable: false,
+      summary: `No depletion roll (${raw || '—'})`,
+    };
+  }
+  if (/^automatic$/i.test(raw)) {
+    return {
+      dieLabel: 'auto',
+      roll: 1,
+      depleted: true,
+      parseable: true,
+      summary: 'Automatic depletion — DEPLETED!',
+    };
+  }
   const match = raw.match(/(\d+)(?:\s*[-–]\s*(\d+))?\s*in\s*(?:1\s*)?d(\d+)/i);
   if (!match) {
     return {
@@ -891,7 +909,7 @@ export function rollArtifactDepletion(depletion: string | undefined): DepletionR
       roll: rollD20(),
       depleted: false,
       parseable: false,
-      summary: `Manual depletion check (${raw || 'unspecified'})`,
+      summary: `Manual depletion check (${raw})`,
     };
   }
   const low = parseInt(match[1], 10);

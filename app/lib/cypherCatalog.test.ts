@@ -5,19 +5,26 @@ import { describe, it } from 'node:test';
 import {
   applyDescriptorToCharacter,
   buildCharacterFromWizard,
+  catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
   collectCharacterConversionNotes,
   findAbilityByName,
   findSkillByName,
   formatCypherCategoryLabel,
   formatPoolBonusSummary,
+  getDefaultArtifactLevel,
   matchesGenre,
   mergeCatalogEntries,
   pickCypherFormForGenre,
+  rollArtifactQuirk,
   rollCypherLevelFormula,
 } from './cypherCatalog';
-import { createDefaultCypherCharacter, formatCharacterSentence } from './cypherRules';
-import type { CypherCatalogPack } from '../types/cypherCatalog';
+import {
+  createDefaultCypherCharacter,
+  formatCharacterSentence,
+  rollArtifactDepletion,
+} from './cypherRules';
+import type { ArtifactCatalogPack, CypherCatalogPack } from '../types/cypherCatalog';
 
 const crdPack = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-crd.json'), 'utf8')
@@ -26,6 +33,10 @@ const crdPack = JSON.parse(
 const csrdPack = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-csrd.json'), 'utf8')
 ) as CypherCatalogPack;
+
+const artifactPack = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/artifacts-og-csrd.json'), 'utf8')
+) as ArtifactCatalogPack;
 
 describe('cypherCatalog data integrity', () => {
   it('contains complete untruncated OG-CRD (2026) and OG-CSRD (2015–2025) packs', () => {
@@ -286,6 +297,88 @@ describe('cypher catalog integrity & helpers', () => {
     assert.equal(rollCypherLevelFormula('10'), 10);
     const rolled = rollCypherLevelFormula('1d6 + 2');
     assert.ok(rolled >= 3 && rolled <= 8);
+  });
+});
+
+describe('artifact catalog integrity & helpers', () => {
+  it('contains all 212 OG-CSRD artifacts and Fairy Tale quirk tables with clean fields', () => {
+    assert.equal(artifactPack.sourcePack, 'csrd_2015');
+    assert.equal(artifactPack.edition, 'og-csrd-legacy');
+    assert.equal(artifactPack.artifacts.length, 212);
+
+    const byGenre = new Map<string, number>();
+    const ids = new Set<string>();
+    for (const art of artifactPack.artifacts) {
+      assert.ok(!ids.has(art.id), `Duplicate artifact id: ${art.id}`);
+      ids.add(art.id);
+      assert.ok(art.name.length > 0, `Artifact missing name: ${art.id}`);
+      assert.ok(art.form.length > 0, `Artifact missing form: ${art.name}`);
+      assert.ok(art.effect.length > 0, `Artifact missing effect: ${art.name}`);
+      assert.ok(art.depletion.length > 0, `Artifact missing depletion: ${art.name}`);
+      assert.ok(art.sourceRef.length > 0, `Artifact missing sourceRef: ${art.name}`);
+      assert.ok(!/<\/?[a-z]+[^>]*>/i.test(art.effect), `${art.name} has leftover HTML`);
+      byGenre.set(art.genrePack, (byGenre.get(art.genrePack) ?? 0) + 1);
+    }
+
+    assert.equal(byGenre.get('Fantasy'), 66);
+    assert.equal(byGenre.get('Modern Fantasy'), 47);
+    assert.equal(byGenre.get('Fairy Tale'), 35);
+    assert.equal(byGenre.get('Weird West'), 22);
+    assert.equal(byGenre.get('Post- & Pre-Apocalyptic'), 17);
+    assert.equal(byGenre.get('Science Fiction'), 16);
+    assert.equal(byGenre.get('Superhero'), 6);
+    assert.equal(byGenre.get('Horror'), 3);
+
+    assert.equal(artifactPack.quirks.d10.length, 10);
+    assert.equal(artifactPack.quirks.d20.length, 20);
+
+    // Cleaned source quirks
+    const helm = artifactPack.artifacts.find((a) => a.name === 'Helm of Water Breathing')!;
+    assert.ok(helm.depletion.includes('1–2 in 1d100'));
+
+    const pixie = artifactPack.artifacts.find((a) => a.name === 'Pixie Dust')!;
+    assert.ok(!pixie.effect.startsWith('Effect:'));
+
+    const illuck = artifactPack.artifacts.find((a) => a.name === 'Illuck Stone')!;
+    assert.equal(illuck.subcategory, 'Alien');
+    assert.ok(illuck.effect.includes('Bearer rerolls 1s'));
+
+    const steorraform = artifactPack.artifacts.find((a) => a.name === 'Steorraform')!;
+    assert.equal(steorraform.notes, undefined);
+  });
+
+  it('converts catalog artifacts cleanly to ArtifactItem with rolled or default levels and quirks', () => {
+    const darkestBook = artifactPack.artifacts.find((a) => a.name === 'Darkest Book')!;
+    assert.equal(getDefaultArtifactLevel(darkestBook), 10);
+    const fixedItem = catalogArtifactToArtifactItem(darkestBook, { rollLevel: true });
+    assert.equal(fixedItem.level, 10);
+    assert.equal(fixedItem.sourcePack, 'csrd_2015');
+    assert.equal(fixedItem.genrePack, 'Superhero');
+    assert.equal(fixedItem.depleted, false);
+
+    const adamantine = artifactPack.artifacts.find((a) => a.name === 'Adamantine Rope')!;
+    const quirk = rollArtifactQuirk(artifactPack.quirks.d10, 'd10');
+    assert.ok(quirk?.startsWith('(d10 #'));
+    const rolledItem = catalogArtifactToArtifactItem(adamantine, { rollLevel: true, quirk });
+    assert.ok(rolledItem.level >= 5 && rolledItem.level <= 10);
+    assert.equal(rolledItem.quirk, quirk);
+    assert.equal(rolledItem.levelFormula, '1d6 + 4');
+    assert.equal(rolledItem.genrePack, 'Fantasy');
+  });
+
+  it('handles none, automatic, and dice-based depletion strings', () => {
+    const noneRes = rollArtifactDepletion('—');
+    assert.equal(noneRes.parseable, false);
+    assert.equal(noneRes.depleted, false);
+
+    const autoRes = rollArtifactDepletion('Automatic');
+    assert.equal(autoRes.parseable, true);
+    assert.equal(autoRes.depleted, true);
+
+    const diceRes = rollArtifactDepletion('1–2 in 1d100 (check each day)');
+    assert.equal(diceRes.parseable, true);
+    assert.equal(diceRes.dieLabel, 'd100');
+    assert.ok(diceRes.roll >= 1 && diceRes.roll <= 100);
   });
 });
 
