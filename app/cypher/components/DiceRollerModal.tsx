@@ -979,6 +979,8 @@ export function DiceRollerModal({
                       setIsAttack(next);
                       if (next && !gmTask) {
                         setTargetChosen(false);
+                      } else if (!next) {
+                        setEffortForDamage(0);
                       }
                     }}
                     className="accent-violet-500"
@@ -1189,46 +1191,48 @@ export function DiceRollerModal({
                 </button>
               </div>
             </div>
-            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
-              <div className="flex items-center justify-between gap-1 mb-1">
-                <label className="text-[10px] uppercase tracking-wider text-zinc-500 block whitespace-nowrap">
-                  Dmg ({isAreaAttack ? '+2' : '+3'}/lvl)
-                </label>
-                {isAttack && !gmTask && (
-                  <label
-                    className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400 whitespace-nowrap shrink-0"
-                    title="Area attacks add +2 damage per Effort instead of +3"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isAreaAttack}
-                      onChange={(e) => setIsAreaAttack(e.target.checked)}
-                      className="accent-orange-500"
-                    />
-                    Area
+            {isAttack && (
+              <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 block whitespace-nowrap">
+                    Dmg ({isAreaAttack ? '+2' : '+3'}/lvl)
                   </label>
-                )}
+                  {!gmTask && (
+                    <label
+                      className="flex items-center gap-1 cursor-pointer text-[10px] text-zinc-400 whitespace-nowrap shrink-0"
+                      title="Area attacks add +2 damage per Effort instead of +3"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isAreaAttack}
+                        onChange={(e) => setIsAreaAttack(e.target.checked)}
+                        className="accent-orange-500"
+                      />
+                      Area
+                    </label>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
+                    className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                  >
+                    −
+                  </button>
+                  <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                    {effortForDamage}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
+                    className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setEffortForDamage((prev) => Math.max(0, prev - 1))}
-                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
-                >
-                  −
-                </button>
-                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
-                  {effortForDamage}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
-                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
-                >
-                  +
-                </button>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Enabler Modifiers */}
