@@ -28,6 +28,7 @@ import {
   mergeCatalogEntries,
 } from '../../lib/cypherCatalog';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
+import { FocusSkillTree } from './FocusSkillTree';
 
 interface CharacterCreationWizardProps {
   onCreate: (char: CypherCharacter) => void;
@@ -1331,77 +1332,66 @@ export function CharacterCreationWizard({
                 )}
 
                 {selectedFocus.progressionMode === 'tree_choice' ? (
-                  <div className="space-y-1.5">
-                    <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">
-                      Tier 1 — Pick 2 Starting Abilities ({chosenFocusTier1Abilities.length}/2):
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {(selectedFocus.tiers.find((t) => t.tier === 1)?.abilities ?? []).map(
-                        (opt) => {
-                          const checked = chosenFocusTier1Abilities.includes(opt.name);
-                          const ab = findAbilityByName(opt.name, 'crd_2026', crdPack, csrdPack);
-                          return (
-                            <button
-                              key={opt.name}
-                              type="button"
-                              onClick={() => toggleFocusAbility(opt.name)}
-                              className={`p-2 rounded border text-left space-y-0.5 transition-colors ${
-                                checked
-                                  ? 'bg-violet-600/30 border-violet-500 text-zinc-100'
-                                  : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-500'
-                              }`}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">
+                        Tier 1 — Pick 2 Starting Focus Abilities ({chosenFocusTier1Abilities.length}
+                        /2)
+                      </div>
+                      {chosenFocusTier1Abilities.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          {chosenFocusTier1Abilities.map((name) => (
+                            <span
+                              key={name}
+                              className="px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-500/70 text-violet-200 font-medium"
                             >
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <span className="font-bold">{opt.name}</span>
-                                {ab && (
-                                  <span className="text-[9px] text-zinc-400">
-                                    {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
-                                  </span>
-                                )}
-                              </div>
-                              {ab && (
-                                <p className="text-[10px] leading-relaxed text-zinc-400">
-                                  {ab.summary}
-                                </p>
-                              )}
-                            </button>
-                          );
-                        }
+                              ✓ {name.replace(/-v\d+$/i, '')}
+                            </span>
+                          ))}
+                        </div>
                       )}
                     </div>
+                    <FocusSkillTree
+                      focus={selectedFocus}
+                      ownedFocusAbilityNames={[]}
+                      typeGrantedAbilityNames={
+                        selectedType
+                          ? selectedType.progressionMode === 'auto_scale'
+                            ? selectedType.startingAbilities
+                            : chosenTypeTier1Abilities
+                          : []
+                      }
+                      maxSelectableTier={1}
+                      crdPack={crdPack}
+                      csrdPack={csrdPack}
+                      mode="pick_tier1"
+                      selectedNames={chosenFocusTier1Abilities}
+                      maxSelections={2}
+                      onToggleSelect={toggleFocusAbility}
+                      compact
+                    />
                   </div>
                 ) : (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
-                      Legacy Linear Tier 1 Abilities (Auto-Granted):
+                      Legacy Linear Focus — Tier 1 Auto-Granted (Full Tiers 1–6 Roadmap Below):
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {(selectedFocus.tiers.find((t) => t.tier === 1)?.abilities ?? []).map(
-                        (opt) => {
-                          const ab = findAbilityByName(opt.name, 'csrd_2015', crdPack, csrdPack);
-                          return (
-                            <div
-                              key={opt.name}
-                              className="p-2 rounded bg-amber-950/30 border border-amber-800/70 space-y-0.5"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                                <span className="font-bold text-amber-200">{opt.name}</span>
-                                {ab && (
-                                  <span className="text-[9px] text-amber-300/80">
-                                    {formatAbilityCost(ab)} · {formatActionTimingLabel(ab.actionType)}
-                                  </span>
-                                )}
-                              </div>
-                              {ab && (
-                                <p className="text-[10px] leading-relaxed text-amber-100/75">
-                                  {ab.summary}
-                                </p>
-                              )}
-                            </div>
-                          );
-                        }
-                      )}
-                    </div>
+                    <FocusSkillTree
+                      focus={selectedFocus}
+                      ownedFocusAbilityNames={chosenFocusTier1Abilities}
+                      typeGrantedAbilityNames={
+                        selectedType
+                          ? selectedType.progressionMode === 'auto_scale'
+                            ? selectedType.startingAbilities
+                            : chosenTypeTier1Abilities
+                          : []
+                      }
+                      maxSelectableTier={1}
+                      crdPack={crdPack}
+                      csrdPack={csrdPack}
+                      mode="view"
+                      compact
+                    />
                   </div>
                 )}
 
@@ -1411,62 +1401,6 @@ export function CharacterCreationWizard({
                     {selectedFocus.equipment.join(', ')}
                   </div>
                 )}
-
-                {/* Higher-tier preview dimmed with prerequisites (click to expand full text) */}
-                <div className="pt-2 border-t border-zinc-800 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Higher-Tier Progression Preview (Tiers 2–6 — click an ability to read)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 opacity-85">
-                    {selectedFocus.tiers
-                      .filter((t) => t.tier >= 2)
-                      .map((t) => (
-                        <div
-                          key={t.tier}
-                          className="p-1.5 rounded bg-zinc-950 border border-zinc-800 text-[10px] space-y-1"
-                        >
-                          <div className="font-bold text-zinc-400">Tier {t.tier}</div>
-                          {t.abilities.map((a) => {
-                            const ab = findAbilityByName(
-                              a.name,
-                              selectedFocus.sourcePack,
-                              crdPack,
-                              csrdPack
-                            );
-                            return (
-                              <details key={a.name} className="text-zinc-400">
-                                <summary className="cursor-pointer hover:text-zinc-200 select-none">
-                                  {a.name}
-                                  {a.alternatives?.length
-                                    ? ` or ${a.alternatives.join(' / ')}`
-                                    : ''}
-                                  {a.req?.length ? (
-                                    <span className="text-zinc-600">
-                                      {' '}
-                                      (req: {a.req.join(', ')})
-                                    </span>
-                                  ) : null}
-                                </summary>
-                                {ab ? (
-                                  <div className="pl-3 pt-0.5 pb-1 space-y-0.5 text-zinc-400">
-                                    <div className="text-[9px] text-sky-300/90">
-                                      {formatAbilityCost(ab)} ·{' '}
-                                      {formatActionTimingLabel(ab.actionType)}
-                                    </div>
-                                    <p className="leading-relaxed">{ab.summary}</p>
-                                  </div>
-                                ) : (
-                                  <div className="pl-3 pt-0.5 text-zinc-600 italic">
-                                    Description unavailable in catalog.
-                                  </div>
-                                )}
-                              </details>
-                            );
-                          })}
-                        </div>
-                      ))}
-                  </div>
-                </div>
               </div>
             )}
           </div>

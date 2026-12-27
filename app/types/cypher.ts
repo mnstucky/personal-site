@@ -326,13 +326,44 @@ export type AdvancementChoiceType =
   | 'skill_training'
   | 'other';
 
+export type OtherAdvancementKind =
+  | 'recovery_bonus'
+  | 'focus_ability'
+  | 'armor_proficiency'
+  | 'weapon_proficiency'
+  | 'type_ability'
+  | 'custom';
+
+export interface AppliedAdvancementDelta {
+  poolDelta?: Partial<Record<StatName, number>>;
+  edgeStat?: StatName;
+  effortDelta?: number;
+  recoveryDelta?: number;
+  addedProficiencies?: ProficiencyCategory[];
+  addedAbilityId?: string;
+  addedFocusNodeName?: string;
+  addedSkillId?: string;
+  removedSkillSnapshot?: SkillEntry;
+  upgradedSkill?: {
+    skillId: string;
+    previousLevel: SkillLevel;
+  };
+}
+
+export interface TierAdvancementChoice {
+  id?: string;
+  type: AdvancementChoiceType;
+  detail: string;
+  xpCost: number;
+  paymentMode?: 'xp' | 'gm_advance';
+  grantedResourcePoint?: boolean;
+  otherKind?: OtherAdvancementKind;
+  appliedDelta?: AppliedAdvancementDelta;
+}
+
 export interface TierAdvancementRecord {
   tier: Tier;
-  completedChoices: Array<{
-    type: AdvancementChoiceType;
-    detail: string;
-    xpCost: number;
-  }>;
+  completedChoices: TierAdvancementChoice[];
 }
 
 export interface AdvancementState {
