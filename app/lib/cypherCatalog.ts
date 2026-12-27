@@ -3,6 +3,8 @@ import {
   AbilityActionType,
   CharacterAbility,
   CypherCharacter,
+  CypherItem,
+  CypherPowerTier,
   GearItem,
   GenreId,
   ProficiencyCategory,
@@ -12,6 +14,8 @@ import {
 } from '../types/cypher';
 import {
   CatalogAbility,
+  CatalogCypher,
+  CatalogCypherCategory,
   CatalogDescriptor,
   CatalogFlavor,
   CatalogFocus,
@@ -801,4 +805,126 @@ export function collectCharacterConversionNotes(char: CypherCharacter): string[]
     }
   }
   return [...notes];
+}
+
+// ============================================================================
+// Cypher Catalog Helpers (OG-CRD 2026 + OG-CSRD Legacy)
+// ============================================================================
+
+const POWER_TIER_DEFAULT_LEVEL: Record<CypherPowerTier, number> = {
+  Low: 2,
+  Med: 4,
+  Adv: 5,
+  High: 7,
+  Ultra: 9,
+};
+
+export function rollCypherLevelFormula(formula?: string): number {
+  if (!formula) return 1;
+  const trimmed = formula.trim();
+  const fixed = trimmed.match(/^(\d+)$/);
+  if (fixed) return Math.max(1, Number(fixed[1]));
+
+  const diceMatch = trimmed.match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
+  if (diceMatch) {
+    const count = Number(diceMatch[1]);
+    const sides = Number(diceMatch[2]);
+    const bonus = Number(diceMatch[3] ?? 0);
+    let total = bonus;
+    for (let i = 0; i < count; i++) {
+      total += Math.floor(Math.random() * sides) + 1;
+    }
+    return Math.max(1, total);
+  }
+  return 1;
+}
+
+export function getDefaultCypherLevel(
+  cypher: CatalogCypher,
+  selectedTier?: CypherPowerTier
+): number {
+  const tier = selectedTier ?? cypher.powerTiers?.[0];
+  if (tier) return POWER_TIER_DEFAULT_LEVEL[tier] ?? 1;
+  if (cypher.levelFormula) {
+    const fixed = cypher.levelFormula.trim().match(/^(\d+)$/);
+    if (fixed) return Math.max(1, Number(fixed[1]));
+    const dice = cypher.levelFormula.trim().match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
+    if (dice) {
+      const count = Number(dice[1]);
+      const sides = Number(dice[2]);
+      const bonus = Number(dice[3] ?? 0);
+      return Math.max(1, Math.round((count * (sides + 1)) / 2) + bonus);
+    }
+  }
+  return 1;
+}
+
+export function pickCypherFormForGenre(
+  cypher: CatalogCypher,
+  genre?: GenreId
+): string | undefined {
+  if (cypher.genreForms && Object.keys(cypher.genreForms).length > 0) {
+    if (genre === 'fantasy' && cypher.genreForms['Fantasy']) {
+      return cypher.genreForms['Fantasy'];
+    }
+    if (
+      (genre === 'hard_sci_fi' || genre === 'space_opera' || genre === 'postapocalypse') &&
+      cypher.genreForms['Science Fiction']
+    ) {
+      return cypher.genreForms['Science Fiction'];
+    }
+    const firstKey = Object.keys(cypher.genreForms)[0];
+    if (firstKey) return cypher.genreForms[firstKey];
+  }
+  return cypher.defaultForm;
+}
+
+export function formatCypherCategoryLabel(category: CatalogCypherCategory[]): string {
+  return category
+    .map((c) => {
+      if (c === 'power-boost') return 'Power Boost';
+      return c[0].toUpperCase() + c.slice(1);
+    })
+    .join(', ');
+}
+
+export function catalogCypherToCypherItem(
+  cypher: CatalogCypher,
+  options?: {
+    level?: number;
+    powerTier?: CypherPowerTier;
+    genre?: GenreId;
+    form?: string;
+    rollLevel?: boolean;
+  }
+): CypherItem {
+  const isManifest = cypher.category.includes('manifest');
+  const isPowerBoost = cypher.category.includes('power-boost');
+  const isFantastic = cypher.category.includes('fantastic');
+  const powerTier = options?.powerTier ?? cypher.powerTiers?.[0];
+  const level =
+    options?.level ??
+    (options?.rollLevel && cypher.levelFormula
+      ? rollCypherLevelFormula(cypher.levelFormula)
+      : getDefaultCypherLevel(cypher, powerTier));
+  const form = options?.form ?? pickCypherFormForGenre(cypher, options?.genre);
+
+  return {
+    id: makeId('cyp'),
+    name: cypher.name,
+    kind: isManifest ? 'manifest' : 'subtle',
+    level,
+    ...(isFantastic ? { isFantastic: true } : {}),
+    ...(isPowerBoost ? { isPowerBoost: true } : {}),
+    ...(powerTier ? { powerTier } : {}),
+    ...(cypher.levelFormula ? { levelFormula: cypher.levelFormula } : {}),
+    ...(cypher.genrePack ? { genrePack: cypher.genrePack } : {}),
+    sourcePack: cypher.sourcePack,
+    ...(cypher.nonstandard ? { nonstandard: true } : {}),
+    ...(form ? { form } : {}),
+    effect: cypher.effect,
+    ...(cypher.explanation ? { explanation: cypher.explanation } : {}),
+    ...(cypher.notes ? { notes: cypher.notes } : {}),
+    ...(cypher.sourceRef ? { sourceRef: cypher.sourceRef } : {}),
+  };
 }

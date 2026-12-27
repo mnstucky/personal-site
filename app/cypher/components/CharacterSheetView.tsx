@@ -46,6 +46,7 @@ import {
   taskTypeToDefenseKind,
 } from '../../lib/cypherRules';
 import {
+  catalogCypherToCypherItem,
   collectCharacterConversionNotes,
   findSkillByName,
   formatActionTimingLabel,
@@ -61,6 +62,8 @@ import {
 } from '../../lib/skillAndAbilityRules';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
+import { CatalogPickerModal } from './CatalogPickerModal';
+import type { CypherKind, CypherPowerTier } from '../../types/cypher';
 
 interface CharacterSheetViewProps {
   character: CypherCharacter;
@@ -136,6 +139,16 @@ export function CharacterSheetView({
   }, [statusNotice]);
 
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
+  const [showCypherPicker, setShowCypherPicker] = useState(false);
+  const [showCustomCypher, setShowCustomCypher] = useState(false);
+  const [customCypher, setCustomCypher] = useState<{
+    name: string;
+    kind: CypherKind;
+    powerTier: '' | CypherPowerTier;
+    level: number;
+    form: string;
+    effect: string;
+  }>({ name: '', kind: 'subtle', powerTier: '', level: 1, form: '', effect: '' });
 
   const focusedTask =
     pendingTasks.find((t) => t.id === focusedTaskId) ?? pendingTasks[0] ?? null;
@@ -1596,14 +1609,143 @@ export function CharacterSheetView({
       {/* Cyphers & Artifacts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-              Cyphers ({character.cyphers.length} / {character.cypherLimit})
-            </h3>
-            {character.cyphers.length > character.cypherLimit && (
-              <span className="text-[9px] text-red-400 font-bold">Over Limit!</span>
-            )}
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-2">
+              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                Cyphers ({character.cyphers.length} / {character.cypherLimit})
+              </h3>
+              {character.cyphers.length > character.cypherLimit && (
+                <span className="text-[9px] text-red-400 font-bold">Over Limit!</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCypherPicker(true)}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCustomCypher((v) => !v)}
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                {showCustomCypher ? 'Cancel' : '+ Custom'}
+              </button>
+            </div>
           </div>
+
+          {showCustomCypher && (
+            <div className="mb-2 p-2.5 bg-zinc-950/70 border border-violet-800/60 rounded-lg space-y-1.5 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                <input
+                  value={customCypher.name}
+                  onChange={(e) =>
+                    setCustomCypher((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  placeholder="Cypher name"
+                  className="flex-1 min-w-[140px] bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                />
+                <select
+                  value={customCypher.kind}
+                  onChange={(e) =>
+                    setCustomCypher((prev) => ({
+                      ...prev,
+                      kind: e.target.value as CypherKind,
+                    }))
+                  }
+                  className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[10px] text-zinc-200"
+                >
+                  <option value="subtle">Subtle</option>
+                  <option value="manifest">Manifest</option>
+                </select>
+                <select
+                  value={customCypher.powerTier}
+                  onChange={(e) =>
+                    setCustomCypher((prev) => ({
+                      ...prev,
+                      powerTier: e.target.value as '' | CypherPowerTier,
+                    }))
+                  }
+                  title="2026 Power Tier (optional)"
+                  className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[10px] text-zinc-200"
+                >
+                  <option value="">Tier —</option>
+                  <option value="Low">Low</option>
+                  <option value="Med">Med</option>
+                  <option value="Adv">Adv</option>
+                  <option value="High">High</option>
+                  <option value="Ultra">Ultra</option>
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  value={customCypher.level}
+                  onChange={(e) =>
+                    setCustomCypher((prev) => ({
+                      ...prev,
+                      level: Math.max(1, Number(e.target.value) || 1),
+                    }))
+                  }
+                  title="Level"
+                  className="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-xs text-zinc-100"
+                />
+              </div>
+              <input
+                value={customCypher.form}
+                onChange={(e) =>
+                  setCustomCypher((prev) => ({ ...prev, form: e.target.value }))
+                }
+                placeholder="Form / item skin (optional)"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+              />
+              <textarea
+                value={customCypher.effect}
+                onChange={(e) =>
+                  setCustomCypher((prev) => ({ ...prev, effect: e.target.value }))
+                }
+                placeholder="Effect description"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-100 placeholder-zinc-600 h-14 resize-y focus:outline-none focus:border-violet-500"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={!customCypher.name.trim()}
+                  onClick={() => {
+                    onUpdate({
+                      ...character,
+                      cyphers: [
+                        ...character.cyphers,
+                        {
+                          id: makeId('cyp'),
+                          name: customCypher.name.trim(),
+                          kind: customCypher.kind,
+                          level: customCypher.level,
+                          ...(customCypher.powerTier ? { powerTier: customCypher.powerTier } : {}),
+                          ...(customCypher.form.trim() ? { form: customCypher.form.trim() } : {}),
+                          effect: customCypher.effect.trim(),
+                        },
+                      ],
+                    });
+                    setCustomCypher({
+                      name: '',
+                      kind: 'subtle',
+                      powerTier: '',
+                      level: 1,
+                      form: '',
+                      effect: '',
+                    });
+                    setShowCustomCypher(false);
+                  }}
+                  className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold text-[11px]"
+                >
+                  Add Cypher
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             {character.cyphers.map((c) => (
               <div
@@ -1613,25 +1755,43 @@ export function CharacterSheetView({
                 <div className="flex justify-between items-start gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h4 className="font-bold text-xs text-zinc-100">{c.name}</h4>
-                    <span className="text-[10px] text-zinc-500">Lvl {c.level}</span>
+                    <span className="text-[10px] text-zinc-500">
+                      {c.powerTier ? `${c.powerTier} · Lvl ${c.level}` : `Lvl ${c.level}`}
+                    </span>
                     <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 capitalize">
-                      {c.kind}
+                      {c.isPowerBoost ? 'Power Boost' : c.kind}
                     </span>
                     {c.isFantastic && (
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/60 text-violet-300 border border-violet-800">
                         Fantastic
                       </span>
                     )}
+                    {c.sourcePack === 'csrd_2015' && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800 text-amber-300">
+                        Legacy{c.genrePack ? ` · ${c.genrePack}` : ''}
+                      </span>
+                    )}
+                    {c.nonstandard && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-zinc-400">
+                        Nonstandard
+                      </span>
+                    )}
                   </div>
                   <button
                     onClick={() => removeCypher(c.id)}
-                    className="text-[10px] bg-zinc-800 hover:bg-red-950/60 px-1.5 py-0.5 rounded text-zinc-400 hover:text-red-300"
+                    className="text-[10px] bg-zinc-800 hover:bg-red-950/60 px-1.5 py-0.5 rounded text-zinc-400 hover:text-red-300 shrink-0"
                   >
                     Use/Discard
                   </button>
                 </div>
                 {c.form && <div className="text-[10px] text-zinc-500">Form: {c.form}</div>}
                 <p className="text-xs text-zinc-400">{c.effect}</p>
+                {c.explanation && (
+                  <p className="text-[10px] text-zinc-500 italic">Prompts: {c.explanation}</p>
+                )}
+                {c.notes && (
+                  <p className="text-[10px] text-zinc-500">Note: {c.notes}</p>
+                )}
               </div>
             ))}
             {character.cyphers.length === 0 && (
@@ -1856,6 +2016,24 @@ export function CharacterSheetView({
         </div>
       )}
       </div>
+
+      {showCypherPicker && (
+        <CatalogPickerModal
+          kind="cypher"
+          characterGenre={character.genre}
+          onClose={() => setShowCypherPicker(false)}
+          onSelectCypher={(cyp, { rollLevel }) => {
+            onUpdate({
+              ...character,
+              cyphers: [
+                ...character.cyphers,
+                catalogCypherToCypherItem(cyp, { genre: character.genre, rollLevel }),
+              ],
+            });
+            flashNotice(`Added cypher: ${cyp.name}`);
+          }}
+        />
+      )}
     </>
   );
 }
