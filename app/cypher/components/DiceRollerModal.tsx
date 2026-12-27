@@ -21,6 +21,7 @@ import {
   formatDefenseConsequence,
   getArmorModifiers,
   getSkillSteps,
+  isBaseDifficultyLocked,
   isNpcDefeated,
   makeId,
   removeWound,
@@ -259,7 +260,12 @@ export function DiceRollerModal({
 
   const showTargetSelector = !gmTask && isAttack;
   const needsTargetStep = showTargetSelector && !targetChosen;
-  const showDifficultySlider = !gmTask && targetChosen && (!isAttack || selectedTargetId === 'custom' || !selectedTarget) && (preset?.kind === 'custom' || isAttack);
+  const difficultyLocked = isBaseDifficultyLocked({
+    kind: preset?.kind ?? 'custom',
+    hasGmTask: !!gmTask,
+    hasSelectedTarget: !!selectedTarget,
+  });
+  const showDifficultySlider = !needsTargetStep && !difficultyLocked;
 
   const armorMods = getArmorModifiers(character);
   const majorWounds = character.wounds.major.current;
