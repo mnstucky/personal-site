@@ -10,7 +10,10 @@ import type {
   CypherCatalogPack,
 } from '../types/cypherCatalog';
 import type { ArtifactItem, CharacterAbility, WeaponItem } from '../types/cypher';
+import { toCharacterDocument, toCypherCharacter } from './characters';
 import {
+  applySpeciesToCharacter,
+  buildCharacterFromWizard,
   catalogAbilityToCharacterAbility,
   catalogArtifactToArtifactItem,
 } from './cypherCatalog';
@@ -25,7 +28,10 @@ import {
   extractArtifactRollModifier,
   getApplicableEnablerModifiers,
 } from './enablerModifiers';
-import { computeCharacterSheetModifiers } from './sheetModifiers';
+import {
+  computeCharacterSheetModifiers,
+  getMatchingNoGmiRules,
+} from './sheetModifiers';
 
 const crdPack = crdPackJson as unknown as CypherCatalogPack;
 const csrdPack = csrdPackJson as unknown as CypherCatalogPack;
@@ -432,3 +438,246 @@ describe('sheetModifiers: defenses, weapons, proficiencies, and zero double-coun
     assert.ok(stealthMods.some((m) => m.abilityName === 'Delph Camouflage' && m.sourceKind === 'species'));
   });
 });
+
+describe('sheetModifiers: species end-to-end, attack matching, No-GMI, and second-pass audit catches', () => {
+  it('grants Dwarf +1 recovery rolls and axe attack training through wizard creation and persistence round-trip', () => {
+    const dwarf = crdPack.species.find((s) => s.name === 'Dwarf');
+    const type = crdPack.types.find((t) => t.name === 'Axe Fighter');
+    const desc = crdPack.descriptors[0];
+    const focus = crdPack.foci[0];
+    assert.ok(dwarf && type && desc && focus);
+
+    const built = buildCharacterFromWizard({
+      name: 'Thorin',
+      genre: 'fantasy',
+      selectedType: type,
+      selectedDescriptor: desc,
+      selectedSpecies: dwarf,
+      selectedFocus: focus,
+      chosenFocusTier1Abilities: focus.tiers[0].abilities.slice(0, 2).map((a) => a.name),
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Athletics', 'Perception'],
+      includeStartingGear: true,
+      crdPack,
+    });
+
+    // Simulate Firestore save & reload round-trip
+    const doc = toCharacterDocument(built);
+    const loaded = toCypherCharacter('dwarf_1', doc as unknown as Record<string, unknown>);
+    const mods = computeCharacterSheetModifiers(loaded, { crdPack });
+
+    assert.equal(mods.recoveries.effectiveBonus, 1);
+    assert.equal(mods.recoveries.bonusSources.length, 1);
+    assert.equal(mods.recoveries.bonusSources[0].sourceName, 'Dwarf');
+
+    // Dwarf "Attacking (axes)" should ease Battleaxe attacks (+1), not Longsword attacks
+    const battleaxe: WeaponItem = {
+      id: 'w_axe',
+      name: 'Battleaxe',
+      weight: 'heavy',
+      traits: ['melee', 'bladed'],
+      baseDamage: 6,
+      range: 'Immediate',
+      equipped: true,
+      quantity: 1,
+    };
+    const longsword: WeaponItem = {
+      id: 'w_sword',
+      name: 'Longsword',
+      weight: 'medium',
+      traits: ['melee', 'bladed'],
+      baseDamage: 4,
+      range: 'Immediate',
+      equipped: true,
+      quantity: 1,
+    };
+    const axeMod = getWeaponAttackModifiers(loaded, battleaxe, mods);
+    const swordMod = getWeaponAttackModifiers(loaded, longsword, mods);
+    assert.equal(axeMod.skillSteps, 1);
+    assert.equal(axeMod.proficient, true);
+    assert.equal(swordMod.skillSteps, 0);
+  });
+
+  it('applies Orc extra minor wound dynamically when picked in Blank Editor without double-counting wizard characters', () => {
+    const orc = crdPack.species.find((s) => s.name === 'Orc');
+    assert.ok(orc);
+
+    // Blank Editor character starts at 3/3/3 wounds
+    const blankOrc = applySpeciesToCharacter(createDefaultCypherCharacter(), orc, { crdPack });
+    const blankMods = computeCharacterSheetModifiers(blankOrc, { crdPack });
+    assert.equal(blankMods.wounds.minor.effectiveMax, 4);
+    assert.equal(blankMods.wounds.minor.bonusMax, 1);
+    assert.equal(blankMods.wounds.minor.bonusSources[0].sourceName, 'Orc');
+
+    // Heavy melee weapon matches Orc's "Attacking (heavy melee weapons)"
+    const greataxe: WeaponItem = {
+      id: 'w_gaxe',
+      name: 'Greataxe',
+      weight: 'heavy',
+      traits: ['melee', 'bladed'],
+      baseDamage: 6,
+      range: 'Immediate',
+      equipped: true,
+      quantity: 1,
+    };
+    assert.equal(getWeaponAttackModifiers(blankOrc, greataxe, blankMods).skillSteps, 1);
+
+    // Wizard-built Orc already has minor.max = 4 baked in -> must NOT double count to 5
+    const wizardOrc = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 0, max: 4 },
+        moderate: { current: 0, max: 3 },
+        major: { current: 0, max: 3 },
+      },
+      sentence: {
+        descriptor: { id: 'd', name: 'Strong' },
+        species: { id: orc.id, name: orc.name },
+        type: { id: 't', name: 'Explorer' },
+        focus: { id: 'f', name: 'Test', chosenNodeIds: [] },
+      },
+    });
+    const wizMods = computeCharacterSheetModifiers(wizardOrc, { crdPack });
+    assert.equal(wizMods.wounds.minor.effectiveMax, 4);
+    assert.equal(wizMods.wounds.minor.bonusMax, 0);
+    assert.equal(wizMods.wounds.minor.baseBreakdown[0].sourceName, 'Orc');
+  });
+
+  it('tracks No-GMI on natural 1 from species and Never Fumble, and grants Mutant bonus Tier 1 ability', () => {
+    const elf = crdPack.species.find((s) => s.name === 'Elf');
+    const mutant = crdPack.species.find((s) => s.name === 'Mutant');
+    const type = crdPack.types[0];
+    const desc = crdPack.descriptors[0];
+    const focus = crdPack.foci[0];
+    assert.ok(elf && mutant);
+
+    const elfPc = createDefaultCypherCharacter({
+      sentence: {
+        descriptor: { id: 'd', name: 'Swift' },
+        species: { id: elf.id, name: elf.name },
+        type: { id: 't', name: 'Archer' },
+        focus: { id: 'f', name: 'Test', chosenNodeIds: [] },
+      },
+      abilities: [getCrdAbility('Never Fumble')],
+    });
+    const elfMods = computeCharacterSheetModifiers(elfPc, { crdPack });
+
+    const resistNoGmi = getMatchingNoGmiRules(elfMods.noGmiOnNaturalOne, {
+      defenseKind: 'intellect_resist',
+    });
+    assert.ok(resistNoGmi.some((r) => r.sourceName === 'Elf'));
+    const attackNoGmi = getMatchingNoGmiRules(elfMods.noGmiOnNaturalOne, {
+      isAttack: true,
+    });
+    assert.ok(attackNoGmi.some((r) => r.sourceName === 'Never Fumble'));
+
+    const mutantPc = buildCharacterFromWizard({
+      name: 'Mutant Hero',
+      genre: 'sci-fi',
+      selectedType: type,
+      selectedDescriptor: desc,
+      selectedSpecies: mutant,
+      mutantBonusAbility: 'Tough',
+      selectedFocus: focus,
+      chosenFocusTier1Abilities: focus.tiers[0].abilities.slice(0, 2).map((a) => a.name),
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Athletics', 'Perception'],
+      includeStartingGear: false,
+      crdPack,
+    });
+    assert.ok(mutantPc.abilities.some((a) => a.name === 'Tough'));
+    const mutantMods = computeCharacterSheetModifiers(mutantPc, { crdPack });
+    assert.ok(mutantMods.wounds.minor.bonusSources.some((s) => s.sourceName === 'Tough'));
+    assert.equal(
+      mutantMods.wounds.minor.effectiveMax,
+      mutantPc.wounds.minor.max + mutantMods.wounds.minor.bonusMax
+    );
+  });
+
+  it('captures second-pass ability, descriptor, and artifact effects (Stretchy, Totally Chill, Untamed Recovery, Mind Surge, Machine Not Flesh, Fight On, Defensive Cybernetics, Vicious ranged, Vorpal Six-Gun)', () => {
+    const pc = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 0, max: 3 },
+        moderate: { current: 0, max: 3 },
+        major: { current: 1, max: 3 },
+      },
+      sentence: {
+        descriptor: { id: 'csrd_desc_vicious', name: 'Vicious', sourcePack: 'csrd_2015' },
+        secondaryDescriptor: { id: 'csrd_desc_naive', name: 'Naive', sourcePack: 'csrd_2015' },
+        type: { id: 'crd_type_fighter', name: 'Fighter' },
+        focus: { id: 'crd_focus_test', name: 'Test', chosenNodeIds: [] },
+      },
+      abilities: [
+        getCrdAbility('Stretchy'),
+        getCrdAbility('Totally Chill'),
+        getCrdAbility('Untamed Recovery'),
+        getCrdAbility('Mind Surge'),
+        getCrdAbility('Defensive Cybernetics'),
+        getCrdAbility('Machine Not Flesh', { selectedChoice: 'Intellect' }),
+        getCrdAbility('Incredible Health'),
+        getCsrdAbility('Fight On'),
+        getCsrdAbility('Tough As Nails'),
+      ],
+      artifacts: [
+        getArtifact('Vorpal Six-Gun', { level: 5 }),
+        getArtifact('Bounding Boots', { level: 6 }),
+      ],
+    });
+
+    const mods = computeCharacterSheetModifiers(pc, { crdPack, csrdPack });
+
+    // Stretchy adds +1 moderate wound
+    assert.equal(mods.wounds.moderate.effectiveMax, 4);
+    assert.ok(mods.wounds.moderate.bonusSources.some((s) => s.sourceName === 'Stretchy'));
+
+    // Fight On ignores 1 major wound hindrance
+    assert.equal(mods.wounds.ignoredMajorWoundHindrance, 1);
+    assert.equal(mods.wounds.effectiveMajorWoundPenalty, 0);
+
+    // Defensive Cybernetics grants free rally
+    assert.ok(mods.wounds.freeRallySources.some((s) => s.sourceName === 'Defensive Cybernetics'));
+
+    // Totally Chill upgrades BOTH 10m -> 1 Action AND 1h -> 10m
+    assert.equal(mods.recoveries.slots.find((s) => s.id === 'rec_ten_minute')?.duration, 'one_action');
+    assert.equal(mods.recoveries.slots.find((s) => s.id === 'rec_one_hour')?.duration, 'ten_minute');
+
+    // Untamed Recovery + Mind Surge add 2 extra 1-action slots (4 base + 2 extra = 6)
+    assert.equal(mods.recoveries.slots.length, 6);
+    assert.ok(mods.recoveries.slots.some((s) => s.sourceName === 'Untamed Recovery'));
+    assert.ok(mods.recoveries.slots.some((s) => s.sourceName === 'Mind Surge'));
+
+    // Naive legacy descriptor with base bonus 0 dynamically derives +1 recovery
+    assert.equal(mods.recoveries.effectiveBonus, 1);
+
+    // Machine Not Flesh: +1 Intellect Edge + immunities + hacking ease
+    assert.equal(mods.stats.intellect.effectiveEdge, 1);
+    assert.ok(mods.resistances.some((r) => r.sourceName === 'Machine Not Flesh'));
+    assert.ok(mods.resistances.some((r) => r.sourceName === 'Incredible Health'));
+
+    // Tough As Nails eases Block while major wound >= 1
+    assert.ok(mods.defenses.block.sources.some((s) => s.sourceName === 'Tough As Nails'));
+
+    // Vicious Bloodthirsty applies +2 damage to ranged attacks too!
+    const bow: WeaponItem = {
+      id: 'w_bow',
+      name: 'Longbow',
+      weight: 'medium',
+      traits: ['ranged'],
+      baseDamage: 4,
+      range: 'Long',
+      equipped: true,
+      quantity: 1,
+    };
+    assert.equal(getWeaponAttackModifiers(pc, bow, mods).totalBaseDamage, 6);
+
+    // Artifacts: Vorpal Six-Gun & Bounding Boots
+    const vorpalMod = extractArtifactRollModifier(pc.artifacts[0]);
+    assert.ok(vorpalMod && vorpalMod.effect.easeSteps === 1 && vorpalMod.effect.damageBonus === 2);
+    const bootsMod = extractArtifactRollModifier(pc.artifacts[1]);
+    assert.ok(bootsMod && bootsMod.effect.easeSteps === 2);
+  });
+});
+

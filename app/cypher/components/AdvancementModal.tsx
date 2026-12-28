@@ -38,6 +38,7 @@ import {
   stripAbilityVersionSuffix,
 } from '../../lib/cypherProgression';
 import { inferSkillStat } from '../../lib/skillAndAbilityRules';
+import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { FocusSkillTree } from './FocusSkillTree';
 
 interface AdvancementModalProps {
@@ -102,6 +103,10 @@ export function AdvancementModal({
   onUpdate,
   onClose,
 }: AdvancementModalProps) {
+  const sheetMods = useMemo(
+    () => computeCharacterSheetModifiers(character, { crdPack, csrdPack }),
+    [character, crdPack, csrdPack]
+  );
   const currentRecord = getCurrentTierRecord(character);
   const completedCount = currentRecord.completedChoices.length;
   const readyForTierUp = canAdvanceToNextTier(character);
@@ -955,13 +960,26 @@ export function AdvancementModal({
                     )}
 
                     {otherKind === 'recovery_bonus' && (
-                      <div className="p-2.5 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
-                        Permanently increases Recovery Bonus from{' '}
-                        <strong className="text-zinc-100">+{character.recoveries.bonus}</strong> to{' '}
-                        <strong className="text-emerald-300">
-                          +{character.recoveries.bonus + 2}
-                        </strong>
-                        .
+                      <div className="p-2.5 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 space-y-1">
+                        <div>
+                          Permanently increases Recovery Bonus from{' '}
+                          <strong className="text-zinc-100">
+                            {sheetMods.recoveries.effectiveBonus >= 0 ? '+' : ''}
+                            {sheetMods.recoveries.effectiveBonus}
+                          </strong>{' '}
+                          to{' '}
+                          <strong className="text-emerald-300">
+                            {sheetMods.recoveries.effectiveBonus + 2 >= 0 ? '+' : ''}
+                            {sheetMods.recoveries.effectiveBonus + 2}
+                          </strong>{' '}
+                          (1d6 + {character.tier + sheetMods.recoveries.effectiveBonus + 2}).
+                        </div>
+                        {sheetMods.recoveries.bonusSources.length > 0 && (
+                          <div className="text-[10px] text-emerald-300/90">
+                            Includes:{' '}
+                            {sheetMods.recoveries.bonusSources.map((s) => s.label).join(', ')}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1095,9 +1113,14 @@ export function AdvancementModal({
                     Tier {character.tier} → Tier {newTier}
                   </div>
                   <div className="text-[11px] text-emerald-200/80">
-                    All 4 advancements for Tier {character.tier} are complete. Your base Recovery
-                    Roll becomes <strong>1d6 + {newTier}</strong> (+{character.recoveries.bonus}{' '}
-                    bonus).
+                    All 4 advancements for Tier {character.tier} are complete. Your Recovery Roll
+                    becomes{' '}
+                    <strong>1d6 + {newTier + sheetMods.recoveries.effectiveBonus}</strong> (Tier{' '}
+                    {newTier}
+                    {sheetMods.recoveries.effectiveBonus !== 0
+                      ? ` ${sheetMods.recoveries.effectiveBonus > 0 ? `+ ${sheetMods.recoveries.effectiveBonus}` : `− ${Math.abs(sheetMods.recoveries.effectiveBonus)}`} bonus`
+                      : ''}
+                    ).
                   </div>
                 </div>
               </div>
