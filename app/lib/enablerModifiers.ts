@@ -1,4 +1,5 @@
 import {
+  ArtifactItem,
   CharacterAbility,
   CypherCharacter,
   DefenseKind,
@@ -8,6 +9,11 @@ import {
   WeaponItem,
 } from '../types/cypher';
 import { getWeaponAttackMode } from './cypherRules';
+import {
+  ComputedSheetModifiers,
+  computeCharacterSheetModifiers,
+  getMatchingWeaponDamageBonuses,
+} from './sheetModifiers';
 
 // ============================================================================
 // Types
@@ -46,7 +52,7 @@ export type SheetConditionKind =
   | 'untrained';
 
 export interface EnablerModifierEffect {
-  /** Easing/hindering steps applied to situationalSteps (positive = ease). */
+  /** Easing/hindering steps applied to situationalSteps (positive = ease, negative = hinder). */
   easeSteps: number;
   /** Asset steps (subject to the 2-asset cap). */
   assetSteps: number;
@@ -69,6 +75,7 @@ export interface EnablerModifierEffect {
 export interface ExtractedEnablerModifier {
   abilityId: string;
   abilityName: string;
+  sourceKind?: 'ability' | 'artifact' | 'species' | 'descriptor';
   effect: EnablerModifierEffect;
   scopes: RollModifierScope[];
   keywords: string[];
@@ -108,7 +115,7 @@ export interface ApplicableEnablerModifier extends ExtractedEnablerModifier {
   resolvedFreeEffortLevels: number;
   /** Whether this modifier should be checked by default for this roll. */
   defaultEnabled: boolean;
-  /** True if the damage bonus was already folded into weaponBaseDamage via mechanics.weaponDamageBonus. */
+  /** True if the damage bonus was already folded into weaponBaseDamage via getWeaponAttackModifiers. */
   damageAlreadyInWeaponBase: boolean;
 }
 
@@ -547,6 +554,8 @@ function buildBonusLabel(effect: EnablerModifierEffect, freeEffortOverride?: num
   const freeEff = freeEffortOverride ?? effect.freeEffortLevels;
   if (effect.easeSteps > 0) {
     parts.push(`+${effect.easeSteps} ease`);
+  } else if (effect.easeSteps < 0) {
+    parts.push(`−${Math.abs(effect.easeSteps)} hinder`);
   }
   if (effect.assetSteps > 0) {
     parts.push(`+${effect.assetSteps} asset${effect.assetSteps > 1 ? 's' : ''}`);
@@ -1004,20 +1013,376 @@ function matchesRollContext(mod: ExtractedEnablerModifier, context: RollContext)
   return false;
 }
 
+// ============================================================================
+// Artifact & Trait Roll Modifiers
+// ============================================================================
+
 /**
- * Returns all enabler/passive roll modifiers on the character that apply
- * (automatically or optionally) to the given roll context.
+ * Extracts passive or ongoing roll modifiers from a non-depleted Artifact.
+ * Returns null if depleted or if the artifact does not grant a roll modifier.
+ */
+export function extractArtifactRollModifier(
+  artifact: ArtifactItem
+): ExtractedEnablerModifier | null {
+  if (artifact.depleted) return null;
+  const text = (artifact.effect ?? '').trim();
+  if (!text) return null;
+  const level = Math.max(1, artifact.level || 1);
+
+  // Red Riding Hood: +1 asset on all Might tasks, hindered on sneaking/hiding
+  if (/\ball\s+tasks\s+involving\s+sneaking\s+and\s+hiding\s+are\s+hindered\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['stat_might'],
+      keywords: [],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Might tasks (Stealth hindered)',
+      isAutomatic: true,
+      description: text,
+    };
+  }
+
+  // Witch Wand: asset on attack rolls with spells
+  if (/\basset\s+on\s+attack\s+rolls?\s+with\s+spells\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['ability_attack'],
+      keywords: [],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Spell / ability attacks',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Cats Hide Their Paws: asset to sneaking, lockpicking, disguise, and deception
+  if (/\basset\s+to\s+sneaking,\s+lockpicking,\s+disguise,\s+and\s+deception\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['stealth', 'social', 'skill_specific'],
+      keywords: ['stealth', 'lockpicking', 'deception'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Sneaking, lockpicking, disguise, deception',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Pearls of Your Grandmother, the Witch: eases all crafting tasks
+  if (/\beases?\s+all\s+crafting\s+tasks\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['skill_specific'],
+      keywords: ['crafting'],
+      bonusLabel: '+1 ease',
+      conditionLabel: 'Crafting & sourcing craft items',
+      isAutomatic: true,
+      description: text,
+    };
+  }
+
+  // Your Mama's Biker Jacket: asset to coercion, persuasion, fear, intimidation
+  if (/\basset\s+to\s+all\s+interactions\s+involving\s+coercion,\s+persuasion,\s+fear,\s+and\s+intimidation\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['social'],
+      keywords: ['persuasion', 'intimidation'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Coercion, persuasion, intimidation',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Rainbow Suspenders: asset to positive social interactions
+  if (/\basset\s+to\s+all\s+positive\s+social\s+interactions\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['social'],
+      keywords: ['persuasion'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Positive social interactions',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Soldier's Cloak of Invisibility: asset to hiding, sneaking, remaining undetected
+  if (/\basset\s+to\s+hiding,\s+sneaking,\s+and\s+remaining\s+undetected\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['stealth'],
+      keywords: ['stealth'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'While not interacting / combat',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Persuader: when visible, intimidation tasks eased by two steps
+  if (/\bintimidation\s+tasks\s+are\s+eased\s+by\s+two\s+steps\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 2, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['social'],
+      keywords: ['intimidation'],
+      bonusLabel: '+2 ease',
+      conditionLabel: 'Intimidation (while visible)',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Conspicious Badge: persuasion or intimidation eased by 2 (or 3 if level >= 7)
+  if (/\bpart\s+of\s+a\s+persuasion\s+or\s+intimidation\s+task,\s+the\s+task\s+is\s+eased\s+by\s+two\s+steps\b/i.test(text)) {
+    const steps = level >= 7 ? 3 : 2;
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: steps, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['social'],
+      keywords: ['persuasion', 'intimidation'],
+      bonusLabel: `+${steps} ease`,
+      conditionLabel: 'Persuasion / intimidation (activate)',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Spirit Reflecting Knife: two assets for noticing invisible creatures/spirits
+  if (/\btwo\s+assets\s+for\s+noticing\s+invisible\s+creatures\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 2, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['perception'],
+      keywords: ['perception'],
+      bonusLabel: '+2 assets',
+      conditionLabel: 'Noticing invisible / spirits',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Darkest Book: eases by three steps any task related to magical lore
+  if (/\beases\s+by\s+three\s+steps\s+any\s+task\s+related\s+to\s+magical\s+lore\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 3, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['skill_specific'],
+      keywords: ['knowledge'],
+      bonusLabel: '+3 ease',
+      conditionLabel: 'Magical lore tasks',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Enviroscanner: asset to interfacing with computerized systems or machines
+  if (/\basset\s+to\s+any\s+task\s+related\s+to\s+interfacing\s+with\s+other\s+computerized\s+systems\s+or\s+machines\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['skill_specific'],
+      keywords: ['machines', 'hacking'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Computerized systems / machines',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Generic passive artifact fallback (e.g. custom artifacts writing "provides an asset on X" or "eases X tasks")
+  const hasPassiveAsset = /\b(?:grants?|provides?)\s+(?:its\s+wearer\s+|the\s+user\s+|you\s+)?an?\s+asset\s+(?:to|on|for)\b/i.test(text);
+  const hasPassiveEase = /\b(?:eases?\s+(?:all\s+)?(?:your\s+|the\s+user'?s\s+)?|are\s+eased)\b/i.test(text);
+  if ((hasPassiveAsset || hasPassiveEase) && !/\b(?:armor|shield|light\s+melee|medium\s+long|heavy\s+long|fires\s+a|beam|wand\s+emits)\b/i.test(text)) {
+    const assetSteps = hasPassiveAsset ? 1 : 0;
+    const easeSteps = !hasPassiveAsset && hasPassiveEase ? 1 : 0;
+    const keywords = extractKeywords(text);
+    const scopes: RollModifierScope[] = [];
+    if (/\bsocial|persuad|charm|intimidat|decept/i.test(text)) scopes.push('social');
+    if (/\bstealth|sneak|hid/i.test(text)) scopes.push('stealth');
+    if (/\bpercept|notic|spot|search/i.test(text)) scopes.push('perception');
+    if (scopes.length === 0) scopes.push(keywords.length > 0 ? 'skill_specific' : 'any');
+    const effect: EnablerModifierEffect = {
+      easeSteps,
+      assetSteps,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+    };
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect,
+      scopes,
+      keywords,
+      bonusLabel: buildBonusLabel(effect),
+      conditionLabel: 'Artifact',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Extracts roll-time modifiers from character Species and Descriptor traits
+ * (e.g. Delph pheromone social & camouflage stealth assets, Prota shaped-body asset).
+ */
+export function extractTraitRollModifiers(
+  character: CypherCharacter
+): ExtractedEnablerModifier[] {
+  const mods: ExtractedEnablerModifier[] = [];
+  const speciesName = (character.sentence.species?.name ?? '').trim().toLowerCase();
+
+  if (speciesName === 'delph') {
+    mods.push({
+      abilityId: 'trait_delph_social',
+      abilityName: 'Delph Pheromones',
+      sourceKind: 'species',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['social'],
+      keywords: ['persuasion', 'deception'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Positive social (if pheromone affects target)',
+      isAutomatic: false,
+      description:
+        'You can apply an asset to positive social interactions (whether using charm or deception) if your pheromone affects whoever you are talking to.',
+    });
+    mods.push({
+      abilityId: 'trait_delph_stealth',
+      abilityName: 'Delph Camouflage',
+      sourceKind: 'species',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['stealth'],
+      keywords: ['stealth'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Stealth (after 10m skin adaptation)',
+      isAutomatic: false,
+      description:
+        'When you take ten minutes to update your skin design for a certain environment, you gain an asset to stealth tasks in that environment.',
+    });
+  } else if (speciesName === 'prota') {
+    mods.push({
+      abilityId: 'trait_prota_shape',
+      abilityName: 'Prota Body Shaping',
+      sourceKind: 'species',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['any'],
+      keywords: [],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Task you shaped your body for',
+      isAutomatic: false,
+      description: 'You gain an asset to a specific task that you have shaped your body for.',
+    });
+  }
+
+  return mods;
+}
+
+/**
+ * Returns all enabler/passive roll modifiers on the character (abilities, non-depleted artifacts,
+ * and species/descriptor traits) that apply (automatically or optionally) to the given roll context.
  */
 export function getApplicableEnablerModifiers(
   character: CypherCharacter,
-  context: RollContext
+  context: RollContext,
+  sheetMods?: ComputedSheetModifiers
 ): ApplicableEnablerModifier[] {
+  const mods = sheetMods ?? computeCharacterSheetModifiers(character);
   const results: ApplicableEnablerModifier[] = [];
 
+  const defenseAlreadyAppliedIds = new Set<string>(
+    context.defenseKind ? mods.defenses[context.defenseKind].appliedSourceIds : []
+  );
+  const weaponBaseDamageSourceIds = new Set<string>(
+    context.weapon
+      ? getMatchingWeaponDamageBonuses(context.weapon, mods.weaponDamageBonuses).map(
+          (b) => b.sourceId
+        )
+      : []
+  );
+
+  const candidates: ExtractedEnablerModifier[] = [];
   for (const ability of character.abilities) {
     const extracted = extractEnablerRollModifier(ability);
-    if (!extracted) continue;
+    if (extracted) {
+      candidates.push({ ...extracted, sourceKind: 'ability' });
+    }
+  }
+  for (const artifact of character.artifacts ?? []) {
+    const extracted = extractArtifactRollModifier(artifact);
+    if (extracted) {
+      candidates.push(extracted);
+    }
+    // Red Riding Hood also hinders stealth tasks (-1)
+    if (
+      !artifact.depleted &&
+      /\ball\s+tasks\s+involving\s+sneaking\s+and\s+hiding\s+are\s+hindered\b/i.test(
+        artifact.effect ?? ''
+      )
+    ) {
+      candidates.push({
+        abilityId: `${artifact.id}_stealth_hinder`,
+        abilityName: `${artifact.name} (Conspicuous)`,
+        sourceKind: 'artifact',
+        effect: { easeSteps: -1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['stealth'],
+        keywords: ['stealth'],
+        bonusLabel: '−1 hinder',
+        conditionLabel: 'Sneaking / hiding hindered',
+        isAutomatic: true,
+        description: artifact.effect,
+      });
+    }
+  }
+  for (const traitMod of extractTraitRollModifiers(character)) {
+    candidates.push(traitMod);
+  }
+
+  for (const extracted of candidates) {
     if (!matchesRollContext(extracted, context)) continue;
+
+    // Avoid double-counting passive defense modifiers already folded into getDefenseModifiers()
+    if (
+      context.defenseKind &&
+      defenseAlreadyAppliedIds.has(extracted.abilityId) &&
+      extracted.effect.freeEffortLevels === 0
+    ) {
+      continue;
+    }
 
     let defaultEnabled = extracted.isAutomatic;
 
@@ -1042,7 +1407,10 @@ export function getApplicableEnablerModifiers(
         : extracted.effect.freeEffortLevels;
 
     const damageAlreadyInWeaponBase =
-      !!context.weapon && !!extracted.usesMechanicsWeaponDamage && extracted.effect.damageBonus > 0;
+      !!context.weapon &&
+      extracted.effect.damageBonus > 0 &&
+      (!!extracted.usesMechanicsWeaponDamage ||
+        weaponBaseDamageSourceIds.has(extracted.abilityId));
 
     // For generic stat task labels ("Speed Task"), don't auto-enable activity-specific scopes
     // like Stealth or Perception — offer them as opt-in toggles instead.
@@ -1067,7 +1435,7 @@ export function getApplicableEnablerModifiers(
     });
   }
 
-  // Sort automatic modifiers first, then alphabetically by ability name
+  // Sort automatic modifiers first, then alphabetically by name
   results.sort((a, b) => {
     if (a.defaultEnabled !== b.defaultEnabled) return a.defaultEnabled ? -1 : 1;
     return a.abilityName.localeCompare(b.abilityName);

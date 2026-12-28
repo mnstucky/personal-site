@@ -40,6 +40,7 @@ import {
   catalogCypherToCypherItem,
   catalogSkillToSkillEntry,
 } from '../../lib/cypherCatalog';
+import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import {
   CatalogPickerModal,
   type CatalogPickerKind,
@@ -86,6 +87,7 @@ export function CharacterSheetEditor({
     () => character ?? createDefaultCypherCharacter()
   );
   const [pickerKind, setPickerKind] = useState<CatalogPickerKind | null>(null);
+  const sheetMods = computeCharacterSheetModifiers(form);
 
   const updateStat = (stat: StatName, field: 'currentPool' | 'maxPool' | 'edge', value: number) => {
     setForm((prev) => ({
@@ -372,35 +374,58 @@ export function CharacterSheetEditor({
           <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
             Stat Pools & Edges
           </h3>
-          {(['might', 'speed', 'intellect'] as StatName[]).map((s) => (
-            <div key={s} className="grid grid-cols-4 gap-2 items-end">
-              <div className="font-bold capitalize text-zinc-300 pb-1.5">{s}</div>
-              <Field label="Current">
-                <input
-                  type="number"
-                  value={form.stats[s].currentPool}
-                  onChange={(e) => updateStat(s, 'currentPool', numVal(e.target.value))}
-                  className={inputCls}
-                />
-              </Field>
-              <Field label="Max">
-                <input
-                  type="number"
-                  value={form.stats[s].maxPool}
-                  onChange={(e) => updateStat(s, 'maxPool', numVal(e.target.value))}
-                  className={inputCls}
-                />
-              </Field>
-              <Field label="Edge">
-                <input
-                  type="number"
-                  value={form.stats[s].edge}
-                  onChange={(e) => updateStat(s, 'edge', numVal(e.target.value))}
-                  className={inputCls}
-                />
-              </Field>
-            </div>
-          ))}
+          {(['might', 'speed', 'intellect'] as StatName[]).map((s) => {
+            const effStat = sheetMods.stats[s];
+            return (
+              <div key={s} className="space-y-0.5">
+                <div className="grid grid-cols-4 gap-2 items-end">
+                  <div className="font-bold capitalize text-zinc-300 pb-1.5">{s}</div>
+                  <Field label="Current">
+                    <input
+                      type="number"
+                      value={form.stats[s].currentPool}
+                      onChange={(e) => updateStat(s, 'currentPool', numVal(e.target.value))}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Max (Base)">
+                    <input
+                      type="number"
+                      value={form.stats[s].maxPool}
+                      onChange={(e) => updateStat(s, 'maxPool', numVal(e.target.value))}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Edge (Base)">
+                    <input
+                      type="number"
+                      value={form.stats[s].edge}
+                      onChange={(e) => updateStat(s, 'edge', numVal(e.target.value))}
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+                {(effStat.poolBonus > 0 || effStat.edgeBonus > 0) && (
+                  <div className="text-[9px] text-violet-300 pl-1">
+                    Effective:{' '}
+                    {effStat.poolBonus > 0 && (
+                      <span>
+                        Max {effStat.effectiveMaxPool} (+{effStat.poolBonus} from{' '}
+                        {effStat.poolSources.map((x) => x.sourceName).join(', ')})
+                      </span>
+                    )}
+                    {effStat.poolBonus > 0 && effStat.edgeBonus > 0 && ' · '}
+                    {effStat.edgeBonus > 0 && (
+                      <span>
+                        Edge {effStat.effectiveEdge} (+{effStat.edgeBonus} from{' '}
+                        {effStat.edgeSources.map((x) => x.sourceName).join(', ')})
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </section>
 
         <section className="space-y-2.5 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">
@@ -496,6 +521,35 @@ export function CharacterSheetEditor({
               />
             </Field>
           </div>
+          {(sheetMods.cypherLimit.effectiveLimit !== form.cypherLimit ||
+            sheetMods.cypherLimit.conditionalExtra > 0 ||
+            sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus) && (
+            <div className="text-[9px] text-violet-300 space-y-0.5">
+              {(sheetMods.cypherLimit.effectiveLimit !== form.cypherLimit ||
+                sheetMods.cypherLimit.conditionalExtra > 0) && (
+                <div>
+                  Effective Cypher Limit: {sheetMods.cypherLimit.effectiveLimit}
+                  {sheetMods.cypherLimit.conditionalExtra > 0
+                    ? ` + ${sheetMods.cypherLimit.conditionalExtra} conditional`
+                    : ''}{' '}
+                  (
+                  {[
+                    ...sheetMods.cypherLimit.unconditionalSources,
+                    ...sheetMods.cypherLimit.conditionalSources,
+                  ]
+                    .map((s) => s.label)
+                    .join(', ')}
+                  )
+                </div>
+              )}
+              {sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus && (
+                <div>
+                  Effective Recovery Bonus: +{sheetMods.recoveries.effectiveBonus} (
+                  {sheetMods.recoveries.bonusSources.map((s) => s.label).join(', ')})
+                </div>
+              )}
+            </div>
+          )}
 
           {form.genre === 'superheroes' && (
             <div className="w-32">
@@ -518,50 +572,61 @@ export function CharacterSheetEditor({
           )}
 
           <div className="grid grid-cols-3 gap-2 pt-1">
-            {(['minor', 'moderate', 'major'] as const).map((sev) => (
-              <div key={sev} className="flex items-end gap-1">
-                <Field label={`${sev} cur`}>
-                  <input
-                    type="number"
-                    min={0}
-                    value={form.wounds[sev].current}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        wounds: {
-                          ...prev.wounds,
-                          [sev]: {
-                            ...prev.wounds[sev],
-                            current: Math.max(0, numVal(e.target.value)),
-                          },
-                        },
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="max">
-                  <input
-                    type="number"
-                    min={1}
-                    value={form.wounds[sev].max}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        wounds: {
-                          ...prev.wounds,
-                          [sev]: {
-                            ...prev.wounds[sev],
-                            max: Math.max(1, numVal(e.target.value, 3)),
-                          },
-                        },
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </Field>
-              </div>
-            ))}
+            {(['minor', 'moderate', 'major'] as const).map((sev) => {
+              const effW = sheetMods.wounds[sev];
+              return (
+                <div key={sev} className="space-y-0.5">
+                  <div className="flex items-end gap-1">
+                    <Field label={`${sev} cur`}>
+                      <input
+                        type="number"
+                        min={0}
+                        value={form.wounds[sev].current}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            wounds: {
+                              ...prev.wounds,
+                              [sev]: {
+                                ...prev.wounds[sev],
+                                current: Math.max(0, numVal(e.target.value)),
+                              },
+                            },
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="max">
+                      <input
+                        type="number"
+                        min={1}
+                        value={form.wounds[sev].max}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            wounds: {
+                              ...prev.wounds,
+                              [sev]: {
+                                ...prev.wounds[sev],
+                                max: Math.max(1, numVal(e.target.value, 3)),
+                              },
+                            },
+                          }))
+                        }
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+                  {effW.bonusMax > 0 && (
+                    <div className="text-[9px] text-violet-300 truncate" title={effW.bonusSources.map((s) => s.label).join(', ')}>
+                      +{effW.bonusMax} ({effW.bonusSources.map((s) => s.sourceName).join(', ')}) →{' '}
+                      {effW.effectiveMax}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>

@@ -57,8 +57,13 @@ import {
   undoAdvancementChoice,
 } from '../../lib/cypherProgression';
 import {
+  extractArtifactRollModifier,
   extractEnablerRollModifier,
 } from '../../lib/enablerModifiers';
+import {
+  EffectiveRecoverySlot,
+  computeCharacterSheetModifiers,
+} from '../../lib/sheetModifiers';
 import {
   classifyAbilityInteraction,
   getDefenseKindFromSkill,
@@ -125,6 +130,8 @@ export function CharacterSheetView({
   const needsLegacyCatalog =
     character.sentence.focus.sourcePack === 'csrd_2015' ||
     character.sentence.type.sourcePack === 'csrd_2015' ||
+    character.sentence.descriptor.sourcePack === 'csrd_2015' ||
+    character.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
     Boolean(character.sentence.flavor) ||
     ((showFocusTreeModal || advanceModalMode !== null) &&
       !character.sentence.focus.id?.startsWith('crd_'));
@@ -140,6 +147,7 @@ export function CharacterSheetView({
     woundSummary?: string;
     needsOneHourChoice?: boolean;
     majorTaskOffered?: boolean;
+    perStatBonusNotes?: string[];
   } | null>(null);
 
   const [statusNotice, setStatusNotice] = useState<{ id: number; message: string } | null>(
@@ -181,17 +189,18 @@ export function CharacterSheetView({
   const isAttackTaskFocused =
     focusedTask?.taskType === 'attack' || focusedTask?.taskType === 'object_damage';
 
-  const armorMods = getArmorModifiers(character);
+  const sheetMods = computeCharacterSheetModifiers(character, { crdPack, csrdPack });
+  const armorMods = getArmorModifiers(character, sheetMods);
   const weaponsWithUnarmed = ensureUnarmedWeapon(character.inventory.weapons);
   const defenseModifiersByKind = {
-    block: getDefenseModifiers(character, 'block'),
-    dodge: getDefenseModifiers(character, 'dodge'),
-    might_endure: getDefenseModifiers(character, 'might_endure'),
-    intellect_resist: getDefenseModifiers(character, 'intellect_resist'),
+    block: getDefenseModifiers(character, 'block', sheetMods),
+    dodge: getDefenseModifiers(character, 'dodge', sheetMods),
+    might_endure: getDefenseModifiers(character, 'might_endure', sheetMods),
+    intellect_resist: getDefenseModifiers(character, 'intellect_resist', sheetMods),
   };
 
-  const dead = isCharacterDead(character.wounds);
-  const majorPenalty = character.wounds.major.current;
+  const dead = isCharacterDead(sheetMods.wounds.effectiveTrack);
+  const majorPenalty = sheetMods.wounds.effectiveMajorWoundPenalty;
 
   const flashNotice = (message: string) => {
     noticeIdRef.current += 1;
@@ -201,7 +210,8 @@ export function CharacterSheetView({
   // --- Stat Pool Adjusters ---
   const adjustPool = (stat: StatName, delta: number) => {
     const block = character.stats[stat];
-    const nextVal = Math.max(0, Math.min(block.maxPool, block.currentPool + delta));
+    const effectiveMax = sheetMods.stats[stat].effectiveMaxPool;
+    const nextVal = Math.max(0, Math.min(effectiveMax, block.currentPool + delta));
     onUpdate({
       ...character,
       stats: {
@@ -213,8 +223,18 @@ export function CharacterSheetView({
 
   // --- Wounds & Direct Pool Damage ---
   const handleAddWound = (severity: WoundSeverity) => {
-    const res = applyWound(character.wounds, severity);
-    onUpdate({ ...character, wounds: res.wounds });
+    // Overflow & death checks use effective max (including ability bonus slots),
+    // while persisted character.wounds retains stored base max values cleanly.
+    const res = applyWound(sheetMods.wounds.effectiveTrack, severity);
+    onUpdate({
+      ...character,
+      wounds: {
+        ...character.wounds,
+        minor: { ...character.wounds.minor, current: res.wounds.minor.current },
+        moderate: { ...character.wounds.moderate, current: res.wounds.moderate.current },
+        major: { ...character.wounds.major, current: res.wounds.major.current },
+      },
+    });
     if (res.died) {
       flashNotice(`DEAD — Last Major wound slot filled!`);
     } else if (res.appliedChain.length > 0 && res.appliedChain[0] !== severity) {
@@ -237,9 +257,13 @@ export function CharacterSheetView({
     if (!spec) return;
     const slot = character.wounds[severity];
     if (slot.current <= 0) return;
-    if (character.stats.might.currentPool < spec.mightCost) {
+    const effectiveCost = Math.max(
+      0,
+      spec.mightCost - sheetMods.wounds.rallyMightCostReduction
+    );
+    if (character.stats.might.currentPool < effectiveCost) {
       flashNotice(
-        `Need ${spec.mightCost} Might to rally a ${severity} wound (Edge does not reduce this cost).`
+        `Need ${effectiveCost} Might to rally a ${severity} wound (Edge does not reduce this cost).`
       );
       return;
     }
@@ -251,13 +275,17 @@ export function CharacterSheetView({
         ...character.stats,
         might: {
           ...character.stats.might,
-          currentPool: character.stats.might.currentPool - spec.mightCost,
+          currentPool: character.stats.might.currentPool - effectiveCost,
         },
       },
     });
     const sevLabel = severity.charAt(0).toUpperCase() + severity.slice(1);
+    const reductionSuffix =
+      sheetMods.wounds.rallyMightCostReduction > 0
+        ? ` (${sheetMods.wounds.rallyReductionSources.map((s) => s.sourceName).join(', ')})`
+        : '';
     flashNotice(
-      `Rallied ${sevLabel} wound (−${spec.mightCost} Might, Edge ignored).`
+      `Rallied ${sevLabel} wound (−${effectiveCost} Might, Edge ignored${reductionSuffix}).`
     );
     onLogRoll({
       id: makeId('roll'),
@@ -267,9 +295,9 @@ export function CharacterSheetView({
       kind: 'rally',
       label: `Rally ${sevLabel} Wound`,
       stat: 'might',
-      poolSpent: spec.mightCost,
+      poolSpent: effectiveCost,
       succeeded: true,
-      summary: `Removed 1 ${severity} wound for ${spec.mightCost} Might (Edge does not apply)`,
+      summary: `Removed 1 ${severity} wound for ${effectiveCost} Might (Edge does not apply${reductionSuffix})`,
     });
   };
 
@@ -285,7 +313,11 @@ export function CharacterSheetView({
       baseDifficulty: spec.difficulty,
       skillSteps: matchingSkill ? getSkillSteps(matchingSkill.level) : 0,
       treatmentSeverity: severity,
-      situationalNotes: [spec.note, `Time: ${spec.time}`],
+      situationalNotes: [
+        spec.note,
+        `Time: ${spec.time}`,
+        ...sheetMods.wounds.treatmentNotes.map((n) => n.label),
+      ],
     });
   };
 
@@ -293,9 +325,10 @@ export function CharacterSheetView({
   const handleUseAbility = (ability: CharacterAbility) => {
     const costStat = ability.cost?.stat;
     const rawCost = ability.cost?.amount ?? 0;
+    const effectiveEdge = costStat ? sheetMods.stats[costStat].effectiveEdge : 0;
     const netCost =
       costStat && rawCost > 0
-        ? getEffectivePoolCost(rawCost, 0, character.stats[costStat].edge)
+        ? getEffectivePoolCost(rawCost, 0, effectiveEdge)
         : 0;
 
     if (costStat && netCost > 0) {
@@ -317,7 +350,7 @@ export function CharacterSheetView({
 
     const costSummary =
       costStat && rawCost > 0
-        ? `−${netCost} ${STAT_CONFIG[costStat].label}${netCost !== rawCost ? ` (raw ${rawCost}, Edge ${character.stats[costStat].edge})` : ''}`
+        ? `−${netCost} ${STAT_CONFIG[costStat].label}${netCost !== rawCost ? ` (raw ${rawCost}, Edge ${effectiveEdge})` : ''}`
         : 'No Pool cost';
 
     flashNotice(`Used ${ability.name} (${costSummary}).`);
@@ -357,6 +390,7 @@ export function CharacterSheetView({
       stat: def.stat,
       baseDifficulty: 3,
       skillSteps: def.skillSteps,
+      assetSteps: def.assetSteps,
       situationalSteps: def.situationalSteps,
       situationalNotes: def.notes,
       defenseKind: kind,
@@ -364,18 +398,46 @@ export function CharacterSheetView({
   };
 
   // --- Recovery Rolls ---
-  const handleUseRecovery = (slot: RecoveryRollSlot) => {
-    if (slot.used) return;
+  const handleUseRecovery = (slot: EffectiveRecoverySlot) => {
+    if (slot.used || slot.disabledBySource) return;
     const d6 = rollD6();
-    const total = d6 + character.tier + (character.recoveries.bonus || 0);
+    const recBonus = sheetMods.recoveries.effectiveBonus;
+    const total = d6 + character.tier + recBonus;
     const { remaining: remainingEffects, expired } = expireActiveEffectsForRecovery(
       character.activeEffects,
       slot.duration
     );
 
-    const nextSlots = character.recoveries.slots.map((s) =>
-      s.id === slot.id ? { ...s, used: true } : s
-    );
+    const hasStoredSlot = character.recoveries.slots.some((s) => s.id === slot.id);
+    const nextSlots: RecoveryRollSlot[] = hasStoredSlot
+      ? character.recoveries.slots.map((s) =>
+          s.id === slot.id ? { ...s, used: true } : s
+        )
+      : [
+          ...character.recoveries.slots,
+          { id: slot.id, duration: slot.duration, used: true, label: slot.label },
+        ];
+
+    // Apply per-stat automatic recovery extras (Always Mighty/Speedy/Witty, D'nec, Superheroics)
+    const nextStats = {
+      might: { ...character.stats.might },
+      speed: { ...character.stats.speed },
+      intellect: { ...character.stats.intellect },
+    };
+    const perStatBonusNotes: string[] = [];
+    for (const st of ['might', 'speed', 'intellect'] as StatName[]) {
+      const extra = sheetMods.recoveries.perStatExtra[st];
+      if (extra.amount > 0) {
+        const effMax = sheetMods.stats[st].effectiveMaxPool;
+        const missing = Math.max(0, effMax - nextStats[st].currentPool);
+        const restored = Math.min(missing, extra.amount);
+        nextStats[st].currentPool += restored;
+        const names = extra.sources.map((s) => s.sourceName).join(', ');
+        perStatBonusNotes.push(
+          `+${restored}/${extra.amount} ${STAT_CONFIG[st].label} (${names})`
+        );
+      }
+    }
 
     let nextWounds = character.wounds;
     let woundSummary: string | undefined;
@@ -414,6 +476,7 @@ export function CharacterSheetView({
 
     onUpdate({
       ...character,
+      stats: nextStats,
       wounds: nextWounds,
       recoveries: { ...character.recoveries, slots: nextSlots },
       activeEffects: remainingEffects,
@@ -431,6 +494,7 @@ export function CharacterSheetView({
       woundSummary,
       needsOneHourChoice,
       majorTaskOffered,
+      perStatBonusNotes: perStatBonusNotes.length > 0 ? perStatBonusNotes : undefined,
     });
 
     onLogRoll({
@@ -442,7 +506,7 @@ export function CharacterSheetView({
       label: `Recovery Roll (${slotLabel})`,
       dieLabel: '1d6',
       dieValue: d6,
-      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${character.recoveries.bonus ? ` + ${character.recoveries.bonus}` : ''})${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
+      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${recBonus ? ` + ${recBonus}` : ''})${perStatBonusNotes.length > 0 ? ` · Auto: ${perStatBonusNotes.join(', ')}` : ''}${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
     });
   };
 
@@ -491,7 +555,8 @@ export function CharacterSheetView({
   const allocateRecoveryPoint = (stat: StatName) => {
     if (!pendingRecovery || pendingRecovery.remaining <= 0) return;
     const block = character.stats[stat];
-    if (block.currentPool >= block.maxPool) return;
+    const effectiveMax = sheetMods.stats[stat].effectiveMaxPool;
+    if (block.currentPool >= effectiveMax) return;
     onUpdate({
       ...character,
       stats: {
@@ -514,7 +579,9 @@ export function CharacterSheetView({
       ...character,
       recoveries: {
         ...character.recoveries,
-        slots: character.recoveries.slots.map((s) => ({ ...s, used: false })),
+        slots: character.recoveries.slots
+          .filter((s) => !s.id.startsWith('rec_extra_'))
+          .map((s) => ({ ...s, used: false })),
       },
     });
     setPendingRecovery(null);
@@ -710,9 +777,27 @@ export function CharacterSheetView({
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Stats, Pools & Edge
               </h3>
-              {majorPenalty > 0 && (
-                <span className="text-[10px] text-red-400 font-bold">
-                  Major Wounds: −{majorPenalty} step{majorPenalty > 1 ? 's' : ''}
+              {character.wounds.major.current > 0 && (
+                <span
+                  className={`text-[10px] font-bold ${
+                    majorPenalty > 0 ? 'text-red-400' : 'text-emerald-400'
+                  }`}
+                  title={
+                    sheetMods.wounds.ignoredHindranceSources.length > 0
+                      ? `Base major wounds: ${character.wounds.major.current}. Reduced by: ${sheetMods.wounds.ignoredHindranceSources.map((s) => s.label).join(', ')}`
+                      : undefined
+                  }
+                >
+                  Major Wounds:{' '}
+                  {majorPenalty > 0
+                    ? `−${majorPenalty} step${majorPenalty > 1 ? 's' : ''}`
+                    : '0 penalty'}
+                  {sheetMods.wounds.ignoredMajorWoundHindrance > 0 && (
+                    <span className="text-emerald-300 font-normal ml-1">
+                      ({Math.min(character.wounds.major.current, sheetMods.wounds.ignoredMajorWoundHindrance)} ignored ·{' '}
+                      {sheetMods.wounds.ignoredHindranceSources.map((s) => s.sourceName).join(', ')})
+                    </span>
+                  )}
                 </span>
               )}
             </div>
@@ -720,9 +805,10 @@ export function CharacterSheetView({
               {(['might', 'speed', 'intellect'] as StatName[]).map((stat) => {
                 const cfg = STAT_CONFIG[stat];
                 const block = character.stats[stat];
+                const effStat = sheetMods.stats[stat];
                 const pct =
-                  block.maxPool > 0
-                    ? Math.min(100, (block.currentPool / block.maxPool) * 100)
+                  effStat.effectiveMaxPool > 0
+                    ? Math.min(100, (block.currentPool / effStat.effectiveMaxPool) * 100)
                     : 0;
                 const speedArmorPen =
                   stat === 'speed' && armorMods.unproficientSpeedPenalty > 0;
@@ -738,10 +824,21 @@ export function CharacterSheetView({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-bold text-zinc-100">{cfg.label}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                          Edge {block.edge}
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded ${
+                            effStat.edgeBonus > 0
+                              ? 'bg-violet-950/70 border border-violet-700/70 text-violet-200 font-semibold'
+                              : 'bg-zinc-800 text-zinc-300'
+                          }`}
+                          title={
+                            effStat.edgeSources.length > 0
+                              ? `Base Edge ${effStat.baseEdge} + ${effStat.edgeSources.map((s) => `${s.label}${s.qualifier ? ` (${s.qualifier})` : ''}`).join(', ')}`
+                              : undefined
+                          }
+                        >
+                          Edge {effStat.effectiveEdge}
                         </span>
                         {isStatHighlighted && (
                           <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/60 text-amber-200 font-bold uppercase tracking-wider">
@@ -762,9 +859,22 @@ export function CharacterSheetView({
                         >
                           −
                         </button>
-                        <span className={`min-w-[3.5rem] text-center text-base font-bold ${cfg.color}`}>
+                        <span
+                          className={`min-w-[3.5rem] text-center text-base font-bold ${cfg.color}`}
+                          title={
+                            effStat.poolSources.length > 0
+                              ? `Base max ${effStat.baseMaxPool} + ${effStat.poolSources.map((s) => s.label).join(', ')}`
+                              : undefined
+                          }
+                        >
                           {block.currentPool}
-                          <span className="text-zinc-600 text-xs">/{block.maxPool}</span>
+                          <span
+                            className={`text-xs ${
+                              effStat.poolBonus > 0 ? 'text-violet-300' : 'text-zinc-600'
+                            }`}
+                          >
+                            /{effStat.effectiveMaxPool}
+                          </span>
                         </span>
                         <button
                           onClick={() => adjustPool(stat, 1)}
@@ -802,6 +912,30 @@ export function CharacterSheetView({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
+                    {(effStat.poolSources.length > 0 || effStat.edgeSources.length > 0) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {effStat.poolSources.map((src, idx) => (
+                          <span
+                            key={`pool-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
+                            title={`Pool max bonus from ${src.sourceKind}: ${src.sourceName}`}
+                          >
+                            +{src.value} Pool · {src.sourceName}
+                            {src.sourceKind === 'artifact' ? ' (Artifact)' : ''}
+                          </span>
+                        ))}
+                        {effStat.edgeSources.map((src, idx) => (
+                          <span
+                            key={`edge-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-800/60 text-sky-200"
+                            title={`Edge bonus from ${src.sourceKind}: ${src.sourceName}`}
+                          >
+                            +{src.value} Edge · {src.sourceName}
+                            {src.qualifier ? ` (${src.qualifier})` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -811,7 +945,15 @@ export function CharacterSheetView({
           {/* Core Counters */}
           <div className="grid grid-cols-4 gap-2">
             <CounterBox label="Tier" value={character.tier} />
-            <CounterBox label="Max Effort" value={character.maxEffort} />
+            <CounterBox
+              label="Max Effort"
+              value={character.maxEffort}
+              sublabel={
+                sheetMods.effortBonuses.length > 0
+                  ? sheetMods.effortBonuses.map((e) => e.label).join('; ')
+                  : undefined
+              }
+            />
             <div className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center">
               <p className="text-[9px] text-zinc-500 uppercase tracking-wider">XP</p>
               <div className="flex items-center justify-center gap-1.5 mt-0.5">
@@ -861,25 +1003,46 @@ export function CharacterSheetView({
             </div>
           )}
 
+          {sheetMods.unconfiguredChoices.length > 0 && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-amber-950/25 border border-amber-800/50 text-[10px] text-amber-200/90 space-y-0.5">
+              <div className="font-bold text-amber-300">Ability Choices Needed (Edit Sheet)</div>
+              {sheetMods.unconfiguredChoices.map((c) => (
+                <div key={c.sourceId}>• {c.label}</div>
+              ))}
+            </div>
+          )}
+
         </div>
 
         {/* Column 2: Wounds Track, Defense Split & Recoveries */}
         <div className="space-y-4">
           {/* Wounds Track (2026) */}
           <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Wounds (Overflow: Minor → Moderate → Major)
               </h3>
+              {sheetMods.wounds.freeRallySources.length > 0 && (
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 font-semibold"
+                  title={sheetMods.wounds.freeRallySources.map((s) => s.label).join('; ')}
+                >
+                  {sheetMods.wounds.freeRallySources[0].label}
+                </span>
+              )}
             </div>
 
             {(['minor', 'moderate', 'major'] as WoundSeverity[]).map((sev) => {
               const slot = character.wounds[sev];
+              const effWound = sheetMods.wounds[sev];
               const spec = TREATMENT_SPECS[sev];
               const rally = RALLY_SPECS[sev];
+              const effectiveRallyCost = rally
+                ? Math.max(0, rally.mightCost - sheetMods.wounds.rallyMightCostReduction)
+                : 0;
               const hasWound = slot.current > 0;
               const canAffordRally = rally
-                ? character.stats.might.currentPool >= rally.mightCost
+                ? character.stats.might.currentPool >= effectiveRallyCost
                 : false;
               const pipActive =
                 sev === 'minor'
@@ -888,71 +1051,169 @@ export function CharacterSheetView({
                     ? 'bg-orange-500 border-orange-400'
                     : 'bg-red-600 border-red-400';
 
+              // Map each bonus slot index (>= effWound.baseMax) to the ability/source granting it
+              const bonusSlotOwners: string[] = [];
+              for (const src of effWound.bonusSources) {
+                for (let k = 0; k < src.value; k++) {
+                  bonusSlotOwners.push(src.sourceName);
+                }
+              }
+
+              const showIgnoredMinor =
+                sev === 'minor' && sheetMods.wounds.ignoresMinorWounds.length > 0;
+              const hasAttribution =
+                effWound.bonusSources.length > 0 ||
+                effWound.baseBreakdown.length > 0 ||
+                showIgnoredMinor;
+
               return (
-                <div key={sev} className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-16 font-bold capitalize text-zinc-200">{sev}</span>
-                    <div className="flex gap-1">
-                      {Array.from({ length: slot.max }).map((_, i) => (
-                        <button
-                          key={i}
-                          onClick={() =>
-                            i < slot.current ? handleRemoveWound(sev) : handleAddWound(sev)
-                          }
-                          className={`w-4 h-4 rounded-sm border transition-colors ${
-                            i < slot.current
-                              ? pipActive
-                              : 'bg-zinc-900 border-zinc-700 hover:border-zinc-500'
-                          }`}
-                          title={`${sev} wound slot ${i + 1}`}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-[10px] text-zinc-500 tabular-nums">
-                      {slot.current}/{slot.max}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {rally && (
-                      <button
-                        onClick={() => handleRallyWound(sev)}
-                        disabled={!hasWound || !canAffordRally}
-                        className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-orange-700/60 text-[10px] font-medium text-orange-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={`Rally: ${rally.note} (${rally.time})`}
+                <div key={sev} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-16 font-bold capitalize text-zinc-200">{sev}</span>
+                      <div className="flex flex-wrap gap-1">
+                        {Array.from({ length: effWound.effectiveMax }).map((_, i) => {
+                          const isBonusSlot = i >= effWound.baseMax;
+                          const ownerName = isBonusSlot
+                            ? bonusSlotOwners[i - effWound.baseMax]
+                            : undefined;
+                          return (
+                            <button
+                              key={i}
+                              onClick={() =>
+                                i < slot.current ? handleRemoveWound(sev) : handleAddWound(sev)
+                              }
+                              className={`w-4 h-4 rounded-sm border transition-colors ${
+                                i < slot.current
+                                  ? pipActive
+                                  : isBonusSlot
+                                    ? 'bg-violet-950/40 border-violet-500/80 hover:border-violet-300'
+                                    : 'bg-zinc-900 border-zinc-700 hover:border-zinc-500'
+                              }`}
+                              title={
+                                isBonusSlot && ownerName
+                                  ? `Bonus ${sev} wound slot ${i + 1} (from ${ownerName})`
+                                  : `${sev} wound slot ${i + 1}`
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                      <span
+                        className={`text-[10px] tabular-nums ${
+                          effWound.bonusMax > 0 ? 'text-violet-300 font-semibold' : 'text-zinc-500'
+                        }`}
+                        title={
+                          effWound.bonusMax > 0
+                            ? `Base ${effWound.baseMax} + ${effWound.bonusSources.map((s) => s.label).join(', ')}`
+                            : undefined
+                        }
                       >
-                        Rally {rally.mightCost}M
+                        {slot.current}/{effWound.effectiveMax}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {rally && (
+                        <button
+                          onClick={() => handleRallyWound(sev)}
+                          disabled={!hasWound || !canAffordRally}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                            sheetMods.wounds.rallyMightCostReduction > 0
+                              ? 'bg-emerald-950/60 border border-emerald-700/60 hover:bg-emerald-900/60 text-emerald-300'
+                              : 'bg-zinc-800 hover:bg-orange-700/60 text-orange-300'
+                          }`}
+                          title={`Rally: ${effectiveRallyCost} Might (Edge ignored · ${rally.time})${
+                            sheetMods.wounds.rallyMightCostReduction > 0
+                              ? ` · Reduced by ${sheetMods.wounds.rallyMightCostReduction} (${sheetMods.wounds.rallyReductionSources.map((s) => s.sourceName).join(', ')})`
+                              : ''
+                          }`}
+                        >
+                          Rally {effectiveRallyCost}M
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleTreatRoll(sev)}
+                        disabled={!hasWound}
+                        className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] font-medium text-violet-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={`Treat: Diff ${spec.difficulty} Intellect · ${spec.time}${
+                          sheetMods.wounds.treatmentNotes.length > 0
+                            ? ` · ${sheetMods.wounds.treatmentNotes.map((n) => n.label).join('; ')}`
+                            : ''
+                        }`}
+                      >
+                        Treat D{spec.difficulty}
                       </button>
-                    )}
-                    <button
-                      onClick={() => handleTreatRoll(sev)}
-                      disabled={!hasWound}
-                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-violet-700/60 text-[10px] font-medium text-violet-300 disabled:opacity-40 disabled:cursor-not-allowed"
-                      title={`Treat: Diff ${spec.difficulty} Intellect · ${spec.time}`}
-                    >
-                      Treat D{spec.difficulty}
-                    </button>
+                    </div>
                   </div>
+                  {hasAttribution && (
+                    <div className="pl-[4.5rem] flex flex-wrap gap-1">
+                      {effWound.baseBreakdown.map((src, idx) => (
+                        <span
+                          key={`base-${src.sourceId}-${idx}`}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-zinc-400"
+                          title={`Included in base ${sev} wounds`}
+                        >
+                          {src.label}
+                        </span>
+                      ))}
+                      {effWound.bonusSources.map((src, idx) => (
+                        <span
+                          key={`bonus-${src.sourceId}-${idx}`}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/70 text-violet-200 font-medium"
+                          title={`Added ${sev} wound slot(s) from ${src.sourceKind}: ${src.sourceName}`}
+                        >
+                          +{src.value} {src.sourceName}
+                        </span>
+                      ))}
+                      {showIgnoredMinor &&
+                        sheetMods.wounds.ignoresMinorWounds.map((note) => (
+                          <span
+                            key={note.sourceId}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/70 text-emerald-300 font-semibold"
+                          >
+                            {note.label}
+                          </span>
+                        ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
 
+            {sheetMods.wounds.rallyReductionSources.length > 0 && (
+              <div className="pt-1 border-t border-zinc-800/70 flex flex-wrap gap-1">
+                {sheetMods.wounds.rallyReductionSources.map((s) => (
+                  <span
+                    key={s.sourceId}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300"
+                  >
+                    {s.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
           </div>
 
           {/* Defense Split Quick-Roll Strip */}
-          <div>
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">
+          <div className="space-y-2">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
               Defense Rolls
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {DEFENSE_KINDS.map((kind) => {
                 const def = defenseModifiersByKind[kind];
-                const totalMod = def.skillSteps + def.situationalSteps;
+                const totalMod = def.skillSteps + def.situationalSteps + def.assetSteps;
                 const isHighlighted = focusedDefenseKind === kind;
+                const nonArmorSources = def.sources.filter(
+                  (s) => s.sourceId !== 'equipped_armor'
+                );
                 return (
                   <button
                     key={kind}
                     type="button"
                     onClick={() => handleDefenseRoll(kind)}
+                    title={def.notes.length > 0 ? def.notes.join(' · ') : undefined}
                     className={`p-2 rounded-lg text-left transition-all border ${
                       isHighlighted
                         ? 'bg-amber-950/40 border-amber-400 ring-2 ring-amber-500/40 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
@@ -978,19 +1239,38 @@ export function CharacterSheetView({
                       <span
                         className={
                           totalMod > 0
-                            ? 'text-emerald-400'
+                            ? 'text-emerald-400 font-semibold'
                             : totalMod < 0
-                              ? 'text-red-400'
+                              ? 'text-red-400 font-semibold'
                               : 'text-zinc-400'
                         }
                       >
                         {totalMod > 0 ? `+${totalMod}` : totalMod === 0 ? '±0' : totalMod}
                       </span>
                     </div>
+                    {nonArmorSources.length > 0 && (
+                      <div className="mt-1 text-[8px] leading-tight text-violet-300/90 truncate">
+                        {nonArmorSources.map((s) => s.sourceName).join(', ')}
+                      </div>
+                    )}
                   </button>
                 );
               })}
             </div>
+            {sheetMods.resistances.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {sheetMods.resistances.map((res, idx) => (
+                  <span
+                    key={`${res.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/40 border border-sky-800/60 text-sky-200"
+                    title={`From ${res.sourceKind}: ${res.sourceName}`}
+                  >
+                    {res.label}
+                    {res.detail ? ` · ${res.detail}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Recoveries (any order, 1d6 + Tier + bonus) */}
@@ -998,7 +1278,10 @@ export function CharacterSheetView({
             <div className="flex items-center justify-between">
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Recoveries (1d6 + {character.tier}
-                {character.recoveries.bonus ? ` + ${character.recoveries.bonus}` : ''}, Any Order)
+                {sheetMods.recoveries.effectiveBonus
+                  ? ` + ${sheetMods.recoveries.effectiveBonus}`
+                  : ''}
+                , Any Order)
               </h3>
               <button
                 onClick={handleResetRecoveries}
@@ -1007,28 +1290,79 @@ export function CharacterSheetView({
                 Reset All
               </button>
             </div>
+            {(sheetMods.recoveries.bonusSources.length > 0 ||
+              sheetMods.recoveries.perStatExtra.might.amount > 0 ||
+              sheetMods.recoveries.perStatExtra.speed.amount > 0 ||
+              sheetMods.recoveries.perStatExtra.intellect.amount > 0 ||
+              sheetMods.recoveries.conditionalNotes.length > 0) && (
+              <div className="flex flex-wrap gap-1">
+                {sheetMods.recoveries.bonusSources.map((src, idx) => (
+                  <span
+                    key={`rec-${src.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300"
+                  >
+                    {src.label}
+                  </span>
+                ))}
+                {(['might', 'speed', 'intellect'] as StatName[]).map((st) =>
+                  sheetMods.recoveries.perStatExtra[st].sources.map((src, idx) => (
+                    <span
+                      key={`rec-stat-${st}-${src.sourceId}-${idx}`}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
+                    >
+                      {src.label}
+                    </span>
+                  ))
+                )}
+                {sheetMods.recoveries.conditionalNotes.map((note, idx) => (
+                  <span
+                    key={`rec-cond-${note.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-zinc-300"
+                  >
+                    {note.label}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {character.recoveries.slots.map((slot) => {
+              {sheetMods.recoveries.slots.map((slot) => {
                 const label = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
                 const woundNote = RECOVERY_WOUND_NOTES[slot.duration];
+                const isDisabled = slot.used || Boolean(slot.disabledBySource);
                 return (
                   <button
                     key={slot.id}
                     onClick={() => handleUseRecovery(slot)}
-                    disabled={slot.used}
-                    title={woundNote}
+                    disabled={isDisabled}
+                    title={
+                      slot.sourceNote
+                        ? `${slot.sourceNote} · ${woundNote}`
+                        : woundNote
+                    }
                     className={`p-2 rounded-lg border text-center text-xs transition-all ${
-                      slot.used
-                        ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 line-through cursor-not-allowed'
-                        : 'bg-zinc-900 border-emerald-700/50 text-emerald-300 hover:bg-emerald-950/40 font-bold'
+                      slot.disabledBySource
+                        ? 'bg-zinc-900/40 border-red-900/50 text-zinc-600 line-through cursor-not-allowed'
+                        : slot.used
+                          ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 line-through cursor-not-allowed'
+                          : slot.sourceName
+                            ? 'bg-zinc-900 border-violet-600/70 text-emerald-200 hover:bg-violet-950/40 font-bold'
+                            : 'bg-zinc-900 border-emerald-700/50 text-emerald-300 hover:bg-emerald-950/40 font-bold'
                     }`}
                   >
                     <div>{label}</div>
-                    {slot.used && (
+                    {slot.disabledBySource ? (
+                      <div className="text-[8px] font-normal text-red-400/90 truncate">
+                        {slot.disabledBySource}
+                      </div>
+                    ) : slot.used ? (
                       <div className="text-[9px] font-normal text-zinc-500">
                         Used
                       </div>
-                    )}
+                    ) : slot.sourceName ? (
+                      <div className="text-[8px] font-normal text-violet-300 truncate">
+                        {slot.sourceName}
+                      </div>
+                    ) : null}
                   </button>
                 );
               })}
@@ -1041,7 +1375,10 @@ export function CharacterSheetView({
                     {pendingRecovery.label}: Rolled {pendingRecovery.total}{' '}
                     <span className="text-[10px] text-emerald-400/80 font-normal">
                       (d6:{pendingRecovery.rolledDie} + T{character.tier}
-                      {character.recoveries.bonus ? ` + ${character.recoveries.bonus}` : ''})
+                      {sheetMods.recoveries.effectiveBonus
+                        ? ` + ${sheetMods.recoveries.effectiveBonus}`
+                        : ''}
+                      )
                     </span>
                   </span>
                   <button
@@ -1051,6 +1388,11 @@ export function CharacterSheetView({
                     Done
                   </button>
                 </div>
+                {pendingRecovery.perStatBonusNotes && pendingRecovery.perStatBonusNotes.length > 0 && (
+                  <div className="text-[10px] text-violet-300 font-medium">
+                    Auto-restored: {pendingRecovery.perStatBonusNotes.join(' · ')}
+                  </div>
+                )}
                 {pendingRecovery.woundSummary && (
                   <div className="text-[10px] text-emerald-300 font-medium">
                     Wounds: {pendingRecovery.woundSummary}
@@ -1101,12 +1443,12 @@ export function CharacterSheetView({
                       onClick={() => allocateRecoveryPoint(s)}
                       disabled={
                         pendingRecovery.remaining <= 0 ||
-                        character.stats[s].currentPool >= character.stats[s].maxPool
+                        character.stats[s].currentPool >= sheetMods.stats[s].effectiveMaxPool
                       }
                       className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:border-emerald-500 disabled:opacity-40 text-[10px] font-bold"
                     >
                       +1 {STAT_CONFIG[s].label} ({character.stats[s].currentPool}/
-                      {character.stats[s].maxPool})
+                      {sheetMods.stats[s].effectiveMaxPool})
                     </button>
                   ))}
                 </div>
@@ -1125,17 +1467,46 @@ export function CharacterSheetView({
               Proficiencies (&ldquo;Freely Use&rdquo;)
             </h3>
             <div className="flex flex-wrap gap-1">
-              {character.proficiencies.map((p) => (
+              {sheetMods.proficiencies.effective.map((p) => {
+                const grantedBy = sheetMods.proficiencies.addedBySource[p];
+                const isDerivedOnly = !character.proficiencies.includes(p);
+                return (
+                  <span
+                    key={p}
+                    className={`px-2 py-0.5 rounded border text-[10px] ${
+                      isDerivedOnly
+                        ? 'bg-violet-950/50 border-violet-700/60 text-violet-200'
+                        : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-300'
+                    }`}
+                    title={
+                      grantedBy?.length
+                        ? `Granted by: ${grantedBy.map((g) => g.sourceName).join(', ')}`
+                        : undefined
+                    }
+                  >
+                    {PROFICIENCY_LABELS[p] ?? p}
+                    {isDerivedOnly && grantedBy?.[0] && (
+                      <span className="ml-1 text-[9px] text-violet-300/80">
+                        · {grantedBy[0].sourceName}
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+              {sheetMods.proficiencies.customWeapons.map((cw) => (
                 <span
-                  key={p}
-                  className="px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/50 text-[10px] text-emerald-300"
+                  key={`${cw.sourceId}-${cw.label}`}
+                  className="px-2 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-[10px] text-violet-200"
+                  title={`Weapon group proficiency from ${cw.sourceKind}: ${cw.sourceName}`}
                 >
-                  {PROFICIENCY_LABELS[p] ?? p}
+                  {cw.label}
+                  <span className="ml-1 text-[9px] text-violet-300/80">· {cw.sourceName}</span>
                 </span>
               ))}
-              {character.proficiencies.length === 0 && (
-                <span className="text-xs italic text-zinc-600">None listed.</span>
-              )}
+              {sheetMods.proficiencies.effective.length === 0 &&
+                sheetMods.proficiencies.customWeapons.length === 0 && (
+                  <span className="text-xs italic text-zinc-600">None listed.</span>
+                )}
             </div>
           </div>
 
@@ -1289,10 +1660,15 @@ export function CharacterSheetView({
           <div className="space-y-2">
             {character.abilities.map((a) => {
               const effectiveCost = a.cost
-                ? getEffectivePoolCost(a.cost.amount, 0, character.stats[a.cost.stat].edge)
+                ? getEffectivePoolCost(
+                    a.cost.amount,
+                    0,
+                    sheetMods.stats[a.cost.stat].effectiveEdge
+                  )
                 : 0;
               const interaction = classifyAbilityInteraction(a);
               const enablerMod = extractEnablerRollModifier(a);
+              const sheetBadges = sheetMods.abilityBadges[a.id] ?? [];
               return (
                 <div
                   key={a.id}
@@ -1341,7 +1717,7 @@ export function CharacterSheetView({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {a.cost && a.cost.amount > 0 && (
                         <span className="text-[10px] bg-zinc-800 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-300">
                           {a.cost.amount}
@@ -1349,6 +1725,15 @@ export function CharacterSheetView({
                           {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
                         </span>
                       )}
+                      {sheetBadges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-sky-950/50 border-sky-700/60 text-sky-200"
+                          title="Automatically reflected on your character sheet"
+                        >
+                          Sheet · {badge}
+                        </span>
+                      ))}
                       {enablerMod && (
                         <span
                           className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
@@ -1450,7 +1835,7 @@ export function CharacterSheetView({
           </h3>
           <div className="space-y-1.5">
             {weaponsWithUnarmed.map((w) => {
-              const mod = getWeaponAttackModifiers(character, w);
+              const mod = getWeaponAttackModifiers(character, w, sheetMods);
               const attackMode = getWeaponAttackMode(w);
               const actionReminder = getWeaponActionReminder(w.weight);
               const weightLabel = w.weight === 'unarmed' ? 'Light' : w.weight;
@@ -1477,9 +1862,24 @@ export function CharacterSheetView({
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-400 capitalize">
                         {attackMode}
                       </span>
-                      <span className="text-[10px] text-orange-300 font-bold">
+                      <span
+                        className="text-[10px] text-orange-300 font-bold"
+                        title={
+                          mod.damageBonusSources.length > 0
+                            ? `Includes ${mod.damageBonusSources.map((s) => `+${s.value} from ${s.sourceName}`).join(', ')}`
+                            : undefined
+                        }
+                      >
                         {mod.totalBaseDamage} dmg
                       </span>
+                      {mod.damageBonusSources.map((src) => (
+                        <span
+                          key={src.sourceId}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
+                        >
+                          +{src.value} {src.sourceName}
+                        </span>
+                      ))}
                       {actionReminder && (
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
@@ -1612,31 +2012,59 @@ export function CharacterSheetView({
       {/* Cyphers & Artifacts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div>
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <div className="flex items-center gap-2">
-              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                Cyphers ({character.cyphers.length} / {character.cypherLimit})
-              </h3>
-              {character.cyphers.length > character.cypherLimit && (
-                <span className="text-[9px] text-red-400 font-bold">Over Limit!</span>
-              )}
+          <div className="space-y-1 mb-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                  Cyphers ({character.cyphers.length} / {sheetMods.cypherLimit.effectiveLimit}
+                  {sheetMods.cypherLimit.conditionalExtra > 0
+                    ? ` + ${sheetMods.cypherLimit.conditionalExtra}`
+                    : ''}
+                  )
+                </h3>
+                {character.cyphers.length > sheetMods.cypherLimit.totalWithConditional && (
+                  <span className="text-[9px] text-red-400 font-bold">Over Limit!</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCypherPicker(true)}
+                  className="text-[10px] text-emerald-400 hover:text-emerald-300"
+                >
+                  Browse SRD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomCypher((v) => !v)}
+                  className="text-[10px] text-violet-400 hover:text-violet-300"
+                >
+                  {showCustomCypher ? 'Cancel' : '+ Custom'}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCypherPicker(true)}
-                className="text-[10px] text-emerald-400 hover:text-emerald-300"
-              >
-                Browse SRD
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCustomCypher((v) => !v)}
-                className="text-[10px] text-violet-400 hover:text-violet-300"
-              >
-                {showCustomCypher ? 'Cancel' : '+ Custom'}
-              </button>
-            </div>
+            {(sheetMods.cypherLimit.unconditionalSources.length > 0 ||
+              sheetMods.cypherLimit.conditionalSources.length > 0) && (
+              <div className="flex flex-wrap gap-1">
+                {sheetMods.cypherLimit.unconditionalSources.map((src, idx) => (
+                  <span
+                    key={`cyp-u-${src.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
+                  >
+                    {src.label}
+                  </span>
+                ))}
+                {sheetMods.cypherLimit.conditionalSources.map((src, idx) => (
+                  <span
+                    key={`cyp-c-${src.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-800/60 text-sky-200"
+                    title={src.qualifier}
+                  >
+                    {src.label}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {showCustomCypher && (
@@ -1926,7 +2354,10 @@ export function CharacterSheetView({
           )}
 
           <div className="space-y-2">
-            {character.artifacts.map((art) => (
+            {character.artifacts.map((art) => {
+              const artSheetBadges = sheetMods.artifactBadges[art.id] ?? [];
+              const artRollMod = extractArtifactRollModifier(art);
+              return (
               <div
                 key={art.id}
                 className={`p-2.5 bg-zinc-950/50 border rounded-lg space-y-1 ${
@@ -1950,6 +2381,32 @@ export function CharacterSheetView({
                     {art.depleted && (
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-950 text-red-300 font-bold">
                         DEPLETED
+                      </span>
+                    )}
+                    {!art.depleted &&
+                      artSheetBadges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="text-[9px] px-1.5 py-0.5 rounded border font-semibold bg-sky-950/50 border-sky-700/60 text-sky-200"
+                          title="Automatically reflected on your character sheet while not depleted"
+                        >
+                          Sheet · {badge}
+                        </span>
+                      ))}
+                    {!art.depleted && artRollMod && (
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
+                          artRollMod.isAutomatic
+                            ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
+                            : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
+                        }`}
+                        title={
+                          artRollMod.isAutomatic
+                            ? `Auto-applied in Dice Roller${artRollMod.conditionLabel ? ` (${artRollMod.conditionLabel})` : ''}`
+                            : `Optional modifier in Dice Roller${artRollMod.conditionLabel ? ` (${artRollMod.conditionLabel})` : ''}`
+                        }
+                      >
+                        {artRollMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {artRollMod.bonusLabel}
                       </span>
                     )}
                   </div>
@@ -1999,7 +2456,8 @@ export function CharacterSheetView({
                   <p className="text-[10px] text-zinc-500">Note: {art.notes}</p>
                 )}
               </div>
-            ))}
+              );
+            })}
             {character.artifacts.length === 0 && (
               <p className="text-zinc-600 italic text-xs">No artifacts listed.</p>
             )}
@@ -2341,11 +2799,25 @@ export function CharacterSheetView({
   );
 }
 
-function CounterBox({ label, value }: { label: string; value: string | number }) {
+function CounterBox({
+  label,
+  value,
+  sublabel,
+}: {
+  label: string;
+  value: string | number;
+  sublabel?: string;
+}) {
   return (
-    <div className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center">
+    <div
+      className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center"
+      title={sublabel}
+    >
       <p className="text-[9px] text-zinc-500 uppercase tracking-wider">{label}</p>
       <p className="text-base font-bold text-zinc-100 mt-0.5">{value}</p>
+      {sublabel && (
+        <p className="text-[8px] text-violet-300 truncate mt-0.5">{sublabel}</p>
+      )}
     </div>
   );
 }

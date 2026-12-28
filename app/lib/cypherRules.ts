@@ -34,6 +34,12 @@ import {
   WoundSeverity,
   WoundTrack,
 } from '../types/cypher';
+import {
+  ComputedSheetModifiers,
+  computeCharacterSheetModifiers,
+  doesWeaponMatchCustomProficiency,
+  getMatchingWeaponDamageBonuses,
+} from './sheetModifiers';
 
 export function makeId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -463,18 +469,27 @@ export function getEquippedArmor(char: CypherCharacter): ArmorItem[] {
   return (char.inventory?.armor ?? []).filter((a) => a.equipped && a.weight !== 'none');
 }
 
-export function isProficientWithArmor(char: CypherCharacter, armor: ArmorItem): boolean {
+export function isProficientWithArmor(
+  char: CypherCharacter,
+  armor: ArmorItem,
+  sheetMods?: ComputedSheetModifiers
+): boolean {
   if (armor.weight === 'none') return true;
   const key = `${armor.weight}_armor` as ProficiencyCategory;
-  return char.proficiencies.includes(key);
+  const profs = sheetMods?.proficiencies.effective ?? char.proficiencies;
+  return profs.includes(key);
 }
 
-export function getArmorModifiers(char: CypherCharacter): {
+export function getArmorModifiers(
+  char: CypherCharacter,
+  sheetMods?: ComputedSheetModifiers
+): {
   blockModifier: number;
   dodgePenalty: number;
   unproficientSpeedPenalty: number;
   unproficientArmorNames: string[];
 } {
+  const mods = sheetMods ?? computeCharacterSheetModifiers(char);
   const equipped = getEquippedArmor(char);
   let blockModifier = 0;
   let dodgePenalty = 0;
@@ -485,10 +500,14 @@ export function getArmorModifiers(char: CypherCharacter): {
     blockModifier += armor.blockModifier || 0;
     const dPen = Math.abs(armor.dodgePenalty || 0);
     dodgePenalty += dPen;
-    if (!isProficientWithArmor(char, armor)) {
+    if (!isProficientWithArmor(char, armor, mods)) {
       unproficientSpeedPenalty += dPen;
       unproficientArmorNames.push(armor.name);
     }
+  }
+
+  if (dodgePenalty > 0 && mods.proficiencies.armorDodgePenaltyReduction > 0) {
+    dodgePenalty = Math.max(0, dodgePenalty - mods.proficiencies.armorDodgePenaltyReduction);
   }
 
   return {
@@ -558,17 +577,30 @@ export function ensureUnarmedWeapon(weapons: WeaponItem[]): WeaponItem[] {
   return hasUnarmed ? weapons : [createUnarmedWeapon(), ...weapons];
 }
 
-export function isProficientWithWeapon(char: CypherCharacter, weight: WeaponWeight): boolean {
+export function isProficientWithWeapon(
+  char: CypherCharacter,
+  weight: WeaponWeight,
+  sheetMods?: ComputedSheetModifiers,
+  weapon?: WeaponItem
+): boolean {
   if (weight === 'unarmed') {
     return true;
   }
   const key = `${weight}_weapon` as ProficiencyCategory;
-  return char.proficiencies.includes(key);
+  const profs = sheetMods?.proficiencies.effective ?? char.proficiencies;
+  if (profs.includes(key)) return true;
+  if (weapon && sheetMods?.proficiencies.customWeapons.length) {
+    return sheetMods.proficiencies.customWeapons.some((cw) =>
+      doesWeaponMatchCustomProficiency(weapon, cw)
+    );
+  }
+  return false;
 }
 
 export function getWeaponAttackModifiers(
   char: CypherCharacter,
-  weapon: WeaponItem
+  weapon: WeaponItem,
+  sheetMods?: ComputedSheetModifiers
 ): {
   steps: number;
   notes: string[];
@@ -576,7 +608,9 @@ export function getWeaponAttackModifiers(
   stat: StatName;
   proficient: boolean;
   totalBaseDamage: number;
+  damageBonusSources: Array<{ sourceId: string; sourceName: string; value: number }>;
 } {
+  const mods = sheetMods ?? computeCharacterSheetModifiers(char);
   const notes: string[] = [];
   let steps = 0;
 
@@ -585,7 +619,7 @@ export function getWeaponAttackModifiers(
     notes.push('Light weapon (+1 eased)');
   }
 
-  const proficient = isProficientWithWeapon(char, weapon.weight);
+  const proficient = isProficientWithWeapon(char, weapon.weight, mods, weapon);
   if (!proficient) {
     steps -= 1;
     notes.push(`Unproficient with ${weapon.weight} weapon (-1 hindered)`);
@@ -613,19 +647,14 @@ export function getWeaponAttackModifiers(
     skillSteps = Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)));
   }
 
-  // Ability weapon damage bonuses
-  let bonusDmg = 0;
-  for (const ab of char.abilities) {
-    const db = ab.mechanics?.weaponDamageBonus;
-    if (!db) continue;
-    if (
-      !db.filterTraits ||
-      db.filterTraits.length === 0 ||
-      db.filterTraits.some((t) => weaponTraits.includes(t.toLowerCase()))
-    ) {
-      bonusDmg += db.value;
-    }
-  }
+  // Passive weapon/unarmed damage bonuses from abilities & descriptors (deduplicated via sheetMods)
+  const matchingDmgBonuses = getMatchingWeaponDamageBonuses(weapon, mods.weaponDamageBonuses);
+  const bonusDmg = matchingDmgBonuses.reduce((sum, b) => sum + b.value, 0);
+  const damageBonusSources = matchingDmgBonuses.map((b) => ({
+    sourceId: b.sourceId,
+    sourceName: b.sourceName,
+    value: b.value,
+  }));
 
   const isRanged = getWeaponAttackMode(weapon) === 'ranged';
 
@@ -636,20 +665,39 @@ export function getWeaponAttackModifiers(
     stat: isRanged ? 'speed' : 'might',
     proficient,
     totalBaseDamage: getWeaponBaseDamage(weapon.weight) + bonusDmg,
+    damageBonusSources,
   };
+}
+
+function matchDefenseKindBySkillName(skill: SkillEntry): DefenseKind | undefined {
+  if (skill.specialization?.kind === 'defense') {
+    return skill.specialization.target;
+  }
+  const lower = skill.name.toLowerCase();
+  if (/\bblock(?:ing)?\b/.test(lower)) return 'block';
+  if (/\bdodg(?:e|ing)\b|\bspeed\s+defense\b/.test(lower)) return 'dodge';
+  if (/\bmight\s+defense\b|\bmight\s+endur/.test(lower)) return 'might_endure';
+  if (/\bintellect\s+defense\b|\bintellect\s+resist/.test(lower)) return 'intellect_resist';
+  return undefined;
 }
 
 export function getDefenseModifiers(
   char: CypherCharacter,
-  kind: DefenseKind
+  kind: DefenseKind,
+  sheetMods?: ComputedSheetModifiers
 ): {
   stat: StatName;
   skillSteps: number;
   situationalSteps: number;
+  assetSteps: number;
   notes: string[];
+  sources: Array<{ sourceId: string; sourceName: string; label: string; value: number }>;
+  appliedSourceIds: string[];
 } {
-  const armorMods = getArmorModifiers(char);
+  const mods = sheetMods ?? computeCharacterSheetModifiers(char);
+  const armorMods = getArmorModifiers(char, mods);
   const notes: string[] = [];
+  const sources: Array<{ sourceId: string; sourceName: string; label: string; value: number }> = [];
   let situationalSteps = 0;
   let stat: StatName = 'speed';
 
@@ -660,6 +708,12 @@ export function getDefenseModifiers(
       notes.push(
         `Armor Block ${armorMods.blockModifier > 0 ? '+' : ''}${armorMods.blockModifier}`
       );
+      sources.push({
+        sourceId: 'equipped_armor',
+        sourceName: 'Armor',
+        label: `Armor ${armorMods.blockModifier > 0 ? '+' : ''}${armorMods.blockModifier}`,
+        value: armorMods.blockModifier,
+      });
     }
     const intactShield = char.inventory.shields.find(
       (s) => s.equipped && s.status !== 'broken'
@@ -672,6 +726,12 @@ export function getDefenseModifiers(
     if (armorMods.dodgePenalty > 0) {
       situationalSteps -= armorMods.dodgePenalty;
       notes.push(`Armor Dodge penalty (-${armorMods.dodgePenalty})`);
+      sources.push({
+        sourceId: 'equipped_armor',
+        sourceName: 'Armor',
+        label: `Armor −${armorMods.dodgePenalty}`,
+        value: -armorMods.dodgePenalty,
+      });
     }
   } else if (kind === 'might_endure') {
     stat = 'might';
@@ -679,15 +739,40 @@ export function getDefenseModifiers(
     stat = 'intellect';
   }
 
+  // Passive defense modifiers from abilities, descriptors, and non-depleted artifacts
+  const sheetDef = mods.defenses[kind];
+  const netSheetEase = sheetDef.easeSteps - sheetDef.hinderSteps;
+  if (netSheetEase !== 0) {
+    situationalSteps += netSheetEase;
+  }
+  const assetSteps = Math.min(2, sheetDef.assetSteps);
+  for (const s of sheetDef.sources) {
+    notes.push(s.label);
+    sources.push({
+      sourceId: s.sourceId,
+      sourceName: s.sourceName,
+      label: s.label,
+      value: s.value,
+    });
+  }
+
   const matchingSkills = char.skills.filter(
-    (s) => s.specialization?.kind === 'defense' && s.specialization.target === kind
+    (s) => matchDefenseKindBySkillName(s) === kind
   );
   const skillSteps =
     matchingSkills.length > 0
       ? Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)))
       : 0;
 
-  return { stat, skillSteps, situationalSteps, notes };
+  return {
+    stat,
+    skillSteps,
+    situationalSteps,
+    assetSteps,
+    notes,
+    sources,
+    appliedSourceIds: [...sheetDef.appliedSourceIds],
+  };
 }
 
 // ============================================================================
@@ -1551,6 +1636,7 @@ export function buildGmTaskPreset(
 
   let defSkillSteps = 0;
   let defSitSteps = 0;
+  let defAssetSteps = 0;
   let defStat: StatName | undefined;
   const defNotes: string[] = [];
 
@@ -1559,6 +1645,7 @@ export function buildGmTaskPreset(
     defStat = defMod.stat;
     defSkillSteps = defMod.skillSteps;
     defSitSteps = defMod.situationalSteps;
+    defAssetSteps = defMod.assetSteps;
     defNotes.push(...defMod.notes);
   } else if (defKind) {
     defStat =
@@ -1584,7 +1671,7 @@ export function buildGmTaskPreset(
     stat: overrides?.stat ?? defStat ?? task.stat,
     baseDifficulty: task.baseDifficulty,
     skillSteps: overrides?.skillSteps ?? defSkillSteps,
-    assetSteps: Math.min(2, coopAssetBonus),
+    assetSteps: Math.min(2, coopAssetBonus + defAssetSteps),
     situationalSteps: gmEaseSteps + defSitSteps + (overrides?.situationalSteps ?? 0),
     situationalNotes: [...gmNotes, ...defNotes, ...(overrides?.situationalNotes ?? [])],
     abilityCost: overrides?.abilityCost ?? task.abilityCost ?? 0,
