@@ -1,6 +1,7 @@
 import {
   AbilityActionTiming,
   AbilityActionType,
+  ArtifactItem,
   CharacterAbility,
   CypherCharacter,
   CypherItem,
@@ -13,7 +14,9 @@ import {
   Tier,
 } from '../types/cypher';
 import {
+  ArtifactQuirkEntry,
   CatalogAbility,
+  CatalogArtifact,
   CatalogCypher,
   CatalogCypherCategory,
   CatalogDescriptor,
@@ -926,5 +929,65 @@ export function catalogCypherToCypherItem(
     ...(cypher.explanation ? { explanation: cypher.explanation } : {}),
     ...(cypher.notes ? { notes: cypher.notes } : {}),
     ...(cypher.sourceRef ? { sourceRef: cypher.sourceRef } : {}),
+  };
+}
+
+// ============================================================================
+// Artifact Catalog Helpers (OG-CSRD 2015–2025 Legacy)
+// ============================================================================
+
+export function getDefaultArtifactLevel(artifact: CatalogArtifact): number {
+  const formula = artifact.levelFormula.trim();
+  const fixed = formula.match(/^(\d+)$/);
+  if (fixed) return Math.max(1, Number(fixed[1]));
+  const dice = formula.match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
+  if (dice) {
+    const count = Number(dice[1]);
+    const sides = Number(dice[2]);
+    const bonus = Number(dice[3] ?? 0);
+    return Math.max(1, Math.round((count * (sides + 1)) / 2) + bonus);
+  }
+  return 1;
+}
+
+export function rollArtifactQuirk(
+  entries: ArtifactQuirkEntry[],
+  dieLabel: 'd10' | 'd20'
+): string | undefined {
+  if (entries.length === 0) return undefined;
+  const idx = Math.floor(Math.random() * entries.length);
+  const picked = entries[idx];
+  return `(${dieLabel} #${picked.roll}) ${picked.text}`;
+}
+
+export function catalogArtifactToArtifactItem(
+  artifact: CatalogArtifact,
+  options?: {
+    level?: number;
+    rollLevel?: boolean;
+    quirk?: string;
+  }
+): ArtifactItem {
+  const level =
+    options?.level ??
+    (options?.rollLevel
+      ? rollCypherLevelFormula(artifact.levelFormula)
+      : getDefaultArtifactLevel(artifact));
+
+  return {
+    id: makeId('art'),
+    name: artifact.name,
+    level,
+    depletion: artifact.depletion,
+    form: artifact.form,
+    effect: artifact.effect,
+    depleted: false,
+    ...(artifact.levelFormula ? { levelFormula: artifact.levelFormula } : {}),
+    ...(artifact.genrePack ? { genrePack: artifact.genrePack } : {}),
+    ...(artifact.subcategory ? { subcategory: artifact.subcategory } : {}),
+    sourcePack: artifact.sourcePack,
+    ...(artifact.notes ? { notes: artifact.notes } : {}),
+    ...(artifact.sourceRef ? { sourceRef: artifact.sourceRef } : {}),
+    ...(options?.quirk ? { quirk: options.quirk } : {}),
   };
 }

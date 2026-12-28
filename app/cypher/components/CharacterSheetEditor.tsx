@@ -36,6 +36,7 @@ import {
 import {
   applyDescriptorToCharacter,
   catalogAbilityToCharacterAbility,
+  catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
   catalogSkillToSkillEntry,
 } from '../../lib/cypherCatalog';
@@ -1411,28 +1412,37 @@ export function CharacterSheetEditor({
             <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
               Artifacts
             </h3>
-            <button
-              type="button"
-              onClick={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  artifacts: [
-                    ...prev.artifacts,
-                    {
-                      id: makeId('art'),
-                      name: '',
-                      level: 1,
-                      depletion: '1 in 1d20',
-                      form: '',
-                      effect: '',
-                    },
-                  ],
-                }))
-              }
-              className="text-[10px] text-violet-400 hover:text-violet-300"
-            >
-              + Add Artifact
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPickerKind('artifact')}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    artifacts: [
+                      ...prev.artifacts,
+                      {
+                        id: makeId('art'),
+                        name: '',
+                        level: 1,
+                        depletion: '1 in 1d20',
+                        form: '',
+                        effect: '',
+                      },
+                    ],
+                  }))
+                }
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                + Add Custom
+              </button>
+            </div>
           </div>
           {form.artifacts.map((art, i) => (
             <div key={art.id} className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1">
@@ -1455,6 +1465,7 @@ export function CharacterSheetEditor({
                       level: numVal(e.target.value, 1),
                     }))
                   }
+                  title="Level"
                   className="w-12 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
                 />
                 <input
@@ -1463,6 +1474,7 @@ export function CharacterSheetEditor({
                     updateArtifactAt(i, (item) => ({ ...item, depletion: e.target.value }))
                   }
                   placeholder="1 in 1d20"
+                  title="Depletion"
                   className="w-24 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
                 />
                 <button
@@ -1475,13 +1487,32 @@ export function CharacterSheetEditor({
                   &times;
                 </button>
               </div>
+              <input
+                value={art.form}
+                onChange={(e) =>
+                  updateArtifactAt(i, (item) => ({ ...item, form: e.target.value }))
+                }
+                placeholder="Form / appearance (optional)"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+              />
               <textarea
                 value={art.effect}
                 onChange={(e) =>
                   updateArtifactAt(i, (item) => ({ ...item, effect: e.target.value }))
                 }
                 placeholder="Effect"
-                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-10 resize-none"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[11px] h-14 resize-y"
+              />
+              <input
+                value={art.quirk ?? ''}
+                onChange={(e) =>
+                  updateArtifactAt(i, (item) => ({
+                    ...item,
+                    quirk: e.target.value || undefined,
+                  }))
+                }
+                placeholder="Quirk (optional)"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-[10px] text-amber-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
               />
             </div>
           ))}
@@ -1784,6 +1815,15 @@ export function CharacterSheetEditor({
               cyphers: [
                 ...prev.cyphers,
                 catalogCypherToCypherItem(cyp, { genre: prev.genre, rollLevel }),
+              ],
+            }));
+          }}
+          onSelectArtifact={(art, { rollLevel, quirk }) => {
+            setForm((prev) => ({
+              ...prev,
+              artifacts: [
+                ...prev.artifacts,
+                catalogArtifactToArtifactItem(art, { rollLevel, quirk }),
               ],
             }));
           }}

@@ -1,7 +1,8 @@
-import type { CypherCatalogPack } from '../types/cypherCatalog';
+import type { ArtifactCatalogPack, CypherCatalogPack } from '../types/cypherCatalog';
 
 let crdPromise: Promise<CypherCatalogPack> | null = null;
 let csrdPromise: Promise<CypherCatalogPack> | null = null;
+let artifactsPromise: Promise<ArtifactCatalogPack> | null = null;
 
 /**
  * Lazily loads the OG-CRD (2026 Core) catalog JSON bundle.
@@ -27,4 +28,17 @@ export function loadOgCsrdCatalog(): Promise<CypherCatalogPack> {
     );
   }
   return csrdPromise;
+}
+
+/**
+ * Lazily loads the OG-CSRD (2015–2025 Legacy) artifact catalog JSON bundle.
+ * OG-CRD (2026) does not include an artifact catalog.
+ */
+export function loadOgCsrdArtifacts(): Promise<ArtifactCatalogPack> {
+  if (!artifactsPromise) {
+    artifactsPromise = import('@/app/data/cypherCatalog/artifacts-og-csrd.json').then(
+      (mod) => (mod.default ?? mod) as unknown as ArtifactCatalogPack
+    );
+  }
+  return artifactsPromise;
 }

@@ -45,6 +45,7 @@ import {
   taskTypeToDefenseKind,
 } from '../../lib/cypherRules';
 import {
+  catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
   collectCharacterConversionNotes,
   findSkillByName,
@@ -163,6 +164,16 @@ export function CharacterSheetView({
     form: string;
     effect: string;
   }>({ name: '', kind: 'subtle', powerTier: '', level: 1, form: '', effect: '' });
+  const [showArtifactPicker, setShowArtifactPicker] = useState(false);
+  const [showCustomArtifact, setShowCustomArtifact] = useState(false);
+  const [customArtifact, setCustomArtifact] = useState<{
+    name: string;
+    level: number;
+    depletion: string;
+    form: string;
+    effect: string;
+    quirk: string;
+  }>({ name: '', level: 1, depletion: '1 in 1d20', form: '', effect: '', quirk: '' });
 
   const focusedTask =
     pendingTasks.find((t) => t.id === focusedTaskId) ?? pendingTasks[0] ?? null;
@@ -1793,9 +1804,127 @@ export function CharacterSheetView({
         </div>
 
         <div>
-          <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5">
-            Artifacts
-          </h3>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Artifacts ({character.artifacts.length})
+            </h3>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowArtifactPicker(true)}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300"
+              >
+                Browse SRD
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCustomArtifact((v) => !v)}
+                className="text-[10px] text-violet-400 hover:text-violet-300"
+              >
+                {showCustomArtifact ? 'Cancel' : '+ Custom'}
+              </button>
+            </div>
+          </div>
+
+          {showCustomArtifact && (
+            <div className="mb-2 p-2.5 bg-zinc-950/70 border border-violet-800/60 rounded-lg space-y-1.5 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                <input
+                  value={customArtifact.name}
+                  onChange={(e) =>
+                    setCustomArtifact((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  placeholder="Artifact name"
+                  className="flex-1 min-w-[140px] bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={customArtifact.level}
+                  onChange={(e) =>
+                    setCustomArtifact((prev) => ({
+                      ...prev,
+                      level: Math.max(1, Number(e.target.value) || 1),
+                    }))
+                  }
+                  title="Level"
+                  className="w-12 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-xs text-zinc-100"
+                />
+                <input
+                  value={customArtifact.depletion}
+                  onChange={(e) =>
+                    setCustomArtifact((prev) => ({ ...prev, depletion: e.target.value }))
+                  }
+                  placeholder="1 in 1d20"
+                  title="Depletion"
+                  className="w-28 bg-zinc-900 border border-zinc-700 rounded px-1.5 py-1 text-[10px] text-zinc-200 focus:outline-none focus:border-violet-500"
+                />
+              </div>
+              <input
+                value={customArtifact.form}
+                onChange={(e) =>
+                  setCustomArtifact((prev) => ({ ...prev, form: e.target.value }))
+                }
+                placeholder="Form / appearance (optional)"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+              />
+              <textarea
+                value={customArtifact.effect}
+                onChange={(e) =>
+                  setCustomArtifact((prev) => ({ ...prev, effect: e.target.value }))
+                }
+                placeholder="Effect description"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-100 placeholder-zinc-600 h-14 resize-y focus:outline-none focus:border-violet-500"
+              />
+              <input
+                value={customArtifact.quirk}
+                onChange={(e) =>
+                  setCustomArtifact((prev) => ({ ...prev, quirk: e.target.value }))
+                }
+                placeholder="Quirk (optional)"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-[10px] text-amber-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={!customArtifact.name.trim()}
+                  onClick={() => {
+                    onUpdate({
+                      ...character,
+                      artifacts: [
+                        ...character.artifacts,
+                        {
+                          id: makeId('art'),
+                          name: customArtifact.name.trim(),
+                          level: customArtifact.level,
+                          depletion: customArtifact.depletion.trim() || '—',
+                          form: customArtifact.form.trim(),
+                          effect: customArtifact.effect.trim(),
+                          depleted: false,
+                          ...(customArtifact.quirk.trim()
+                            ? { quirk: customArtifact.quirk.trim() }
+                            : {}),
+                        },
+                      ],
+                    });
+                    setCustomArtifact({
+                      name: '',
+                      level: 1,
+                      depletion: '1 in 1d20',
+                      form: '',
+                      effect: '',
+                      quirk: '',
+                    });
+                    setShowCustomArtifact(false);
+                  }}
+                  className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold text-[11px]"
+                >
+                  Add Artifact
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             {character.artifacts.map((art) => (
               <div
@@ -1808,20 +1937,49 @@ export function CharacterSheetView({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h4 className="font-bold text-xs text-zinc-100">{art.name}</h4>
                     <span className="text-[10px] text-zinc-500">Lvl {art.level}</span>
+                    {art.sourcePack === 'csrd_2015' && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800 text-amber-300">
+                        Legacy{art.genrePack ? ` · ${art.genrePack}` : ''}
+                      </span>
+                    )}
+                    {art.subcategory && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 border border-zinc-700 text-zinc-400">
+                        {art.subcategory}
+                      </span>
+                    )}
                     {art.depleted && (
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-red-950 text-red-300 font-bold">
                         DEPLETED
                       </span>
                     )}
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex gap-1 shrink-0">
+                    {art.depleted ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate({
+                            ...character,
+                            artifacts: character.artifacts.map((a) =>
+                              a.id === art.id ? { ...a, depleted: false } : a
+                            ),
+                          })
+                        }
+                        className="text-[10px] bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-800/60 px-1.5 py-0.5 rounded text-emerald-300"
+                      >
+                        Restore
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleRollDepletion(art.id)}
+                        className="text-[10px] bg-amber-950/50 hover:bg-amber-900/60 border border-amber-800/60 px-1.5 py-0.5 rounded text-amber-300"
+                      >
+                        Roll Depletion
+                      </button>
+                    )}
                     <button
-                      onClick={() => handleRollDepletion(art.id)}
-                      className="text-[10px] bg-amber-950/50 hover:bg-amber-900/60 border border-amber-800/60 px-1.5 py-0.5 rounded text-amber-300"
-                    >
-                      Roll Depletion
-                    </button>
-                    <button
+                      type="button"
                       onClick={() => removeArtifact(art.id)}
                       className="text-[10px] bg-zinc-800 hover:bg-red-950/60 px-1.5 py-0.5 rounded text-zinc-400 hover:text-red-300"
                     >
@@ -1834,6 +1992,12 @@ export function CharacterSheetView({
                   {art.form && <span className="text-zinc-500">Form: {art.form}</span>}
                 </div>
                 <p className="text-xs text-zinc-400">{art.effect}</p>
+                {art.quirk && (
+                  <p className="text-[10px] text-amber-300/90 italic">Quirk: {art.quirk}</p>
+                )}
+                {art.notes && (
+                  <p className="text-[10px] text-zinc-500">Note: {art.notes}</p>
+                )}
               </div>
             ))}
             {character.artifacts.length === 0 && (
@@ -2152,6 +2316,24 @@ export function CharacterSheetView({
               ],
             });
             flashNotice(`Added cypher: ${cyp.name}`);
+          }}
+        />
+      )}
+
+      {showArtifactPicker && (
+        <CatalogPickerModal
+          kind="artifact"
+          characterGenre={character.genre}
+          onClose={() => setShowArtifactPicker(false)}
+          onSelectArtifact={(art, { rollLevel, quirk }) => {
+            onUpdate({
+              ...character,
+              artifacts: [
+                ...character.artifacts,
+                catalogArtifactToArtifactItem(art, { rollLevel, quirk }),
+              ],
+            });
+            flashNotice(`Added artifact: ${art.name}`);
           }}
         />
       )}
