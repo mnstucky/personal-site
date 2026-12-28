@@ -9,7 +9,10 @@ import { createDefaultCypherCharacter, createUnarmedWeapon } from './cypherRules
 import {
   canAbilityBeRolled,
   extractEnablerRollModifier,
+  extractEnablerRollModifiers,
   getApplicableEnablerModifiers,
+  getInitiativeSummary,
+  isAbilityRelevantToInitiative,
 } from './enablerModifiers';
 
 const crdPack = crdPackJson as unknown as CypherCatalogPack;
@@ -269,5 +272,290 @@ describe('enablerModifiers: getApplicableEnablerModifiers', () => {
     });
     assert.equal(mods.length, 1);
     assert.equal(mods[0].damageAlreadyInWeaponBase, true);
+  });
+});
+
+describe('enablerModifiers: Initiative linking (abilities, traits, artifacts, gear, cyphers)', () => {
+  const initCtx = {
+    kind: 'task' as const,
+    stat: 'speed' as const,
+    label: 'Ambush in the Ruins',
+    isAttack: false,
+    isInitiative: true,
+    taskType: 'initiative' as const,
+  };
+
+  it('extracts multi-modifier OG-CRD Initiative abilities (Beast Senses, Combat Enhancement, Incredible Instinct, Awareness)', () => {
+    const beastMods = extractEnablerRollModifiers(getCrdAbility('Beast Senses'));
+    assert.equal(beastMods.length, 2);
+    assert.equal(beastMods[0].effect.assetSteps, 1);
+    assert.equal(beastMods[0].isAutomatic, true);
+    assert.ok(beastMods[0].scopes.includes('initiative'));
+    assert.equal(beastMods[1].effect.assetSteps, 1);
+    assert.equal(beastMods[1].isAutomatic, false);
+
+    const combatEnh = extractEnablerRollModifier(getCrdAbility('Combat Enhancement'));
+    assert.ok(combatEnh);
+    assert.equal(combatEnh.effect.minRoll, 15);
+    assert.equal(combatEnh.effect.minRollTierScaling?.minTier, 3);
+    assert.equal(combatEnh.effect.minRollTierScaling?.minRoll, 18);
+    assert.equal(combatEnh.effect.preventsNat1Gmi, true);
+    assert.equal(combatEnh.effect.poolCost?.stat, 'speed');
+    assert.equal(combatEnh.effect.poolCost?.amount, 2);
+    assert.equal(combatEnh.isAutomatic, false);
+
+    const instinctMods = extractEnablerRollModifiers(getCrdAbility('Incredible Instinct'));
+    assert.equal(instinctMods.length, 2);
+    assert.equal(instinctMods[0].effect.minRoll, 9);
+    assert.equal(instinctMods[0].effect.minRollTierScaling?.minTier, 3);
+    assert.equal(instinctMods[0].effect.minRollTierScaling?.minRoll, 12);
+    assert.equal(instinctMods[0].isAutomatic, true);
+    assert.ok(instinctMods[0].scopes.includes('initiative'));
+    assert.equal(instinctMods[1].effect.easeSteps, 1);
+    assert.equal(instinctMods[1].isAutomatic, false);
+
+    const expAwareness = extractEnablerRollModifier(getCrdAbility("Explorer's Awareness"));
+    assert.ok(expAwareness);
+    assert.equal(expAwareness.effect.freeEffortLevels, 2);
+    assert.equal(expAwareness.effect.requiresEffort, true);
+    assert.equal(expAwareness.isAutomatic, true);
+
+    const totalAwarenessCrd = extractEnablerRollModifier(getCrdAbility('Total Awareness'));
+    assert.ok(totalAwarenessCrd);
+    assert.equal(totalAwarenessCrd.effect.freeEffortLevels, 2);
+    assert.equal(totalAwarenessCrd.effect.requiresEffort, true);
+    assert.equal(totalAwarenessCrd.isAutomatic, true);
+
+    const risingCourage = extractEnablerRollModifier(getCrdAbility('Rising Courage'));
+    assert.ok(risingCourage);
+    assert.equal(risingCourage.effect.assetSteps, 1);
+    assert.ok(risingCourage.scopes.includes('initiative'));
+    assert.equal(risingCourage.isAutomatic, false);
+  });
+
+  it('extracts OG-CSRD Initiative abilities including mutations, free Effort, and choice-based skills', () => {
+    const hairTrigger = extractEnablerRollModifier(getCsrdAbility('Hair-Trigger Reflexes'));
+    assert.ok(hairTrigger);
+    assert.equal(hairTrigger.effect.freeEffortLevels, 1);
+    assert.ok(!hairTrigger.effect.requiresEffort);
+    assert.equal(hairTrigger.isAutomatic, true);
+
+    const dangerSense = extractEnablerRollModifier(getCsrdAbility('Danger Sense'));
+    assert.ok(dangerSense);
+    assert.equal(dangerSense.effect.easeSteps, 1);
+    assert.equal(dangerSense.effect.poolCost?.stat, 'speed');
+    assert.equal(dangerSense.effect.poolCost?.amount, 1);
+    assert.equal(dangerSense.isAutomatic, false);
+
+    const curious = extractEnablerRollModifier(getCsrdAbility('Curious'));
+    assert.ok(curious);
+    assert.equal(curious.effect.freeEffortLevels, 1);
+    assert.equal(curious.effect.requiresEffort, true);
+    assert.equal(curious.isAutomatic, false);
+
+    const silentSpace = extractEnablerRollModifier(getCsrdAbility('Silent As Space'));
+    assert.ok(silentSpace);
+    assert.equal(silentSpace.effect.assetSteps, 1);
+    assert.equal(silentSpace.isAutomatic, false);
+    assert.equal(silentSpace.conditionLabel, 'In zero/low gravity');
+
+    for (const mutName of ['Extra Eyes on Hands/Fingers', 'Eyes on Stalks', 'Spider Eyes']) {
+      const mut = extractEnablerRollModifier(getCsrdAbility(mutName));
+      assert.ok(mut, `Expected ${mutName} to extract`);
+      assert.equal(mut.effect.assetSteps, 1);
+      assert.equal(mut.isAutomatic, true);
+      assert.ok(mut.scopes.includes('initiative'));
+    }
+
+    const pathfinderUnchosen = extractEnablerRollModifier(getCsrdAbility('Pathfinder Skills'));
+    assert.ok(pathfinderUnchosen);
+    assert.equal(pathfinderUnchosen.isAutomatic, false);
+    assert.equal(pathfinderUnchosen.conditionLabel, 'Chosen skill/option');
+
+    const pathfinderChosenAb: CharacterAbility = {
+      ...getCsrdAbility('Pathfinder Skills'),
+      selectedChoice: 'Initiative',
+    };
+    const pathfinderChosen = extractEnablerRollModifier(pathfinderChosenAb);
+    assert.ok(pathfinderChosen);
+    assert.equal(pathfinderChosen.conditionLabel, 'Initiative');
+    assert.ok(pathfinderChosen.scopes.includes('initiative'));
+    const pathfinderPc = createDefaultCypherCharacter({ abilities: [pathfinderChosenAb] });
+    const pathfinderMods = getApplicableEnablerModifiers(pathfinderPc, initCtx);
+    assert.equal(pathfinderMods.length, 1);
+    assert.equal(pathfinderMods[0].defaultEnabled, true);
+  });
+
+  it('auto-enables training-granting Initiative abilities only when PC lacks an Initiative skill, otherwise offers opt-in stacking', () => {
+    for (const name of ['Sneak', 'Courageous', 'Preternatural Senses', 'Quicker Than Most']) {
+      const ab = getCsrdAbility(name);
+      assert.equal(isAbilityRelevantToInitiative(ab), true);
+
+      const pcWithoutSkill = createDefaultCypherCharacter({ abilities: [ab] });
+      const modsNoSkill = getApplicableEnablerModifiers(pcWithoutSkill, initCtx);
+      const matchNoSkill = modsNoSkill.find((m) => m.abilityName === name);
+      assert.ok(matchNoSkill, `Expected ${name} to apply on Initiative`);
+      assert.equal(matchNoSkill.defaultEnabled, true, `Expected ${name} to auto-enable without Initiative skill`);
+      assert.equal(matchNoSkill.effect.easeSteps, 1);
+
+      const pcWithSkill = createDefaultCypherCharacter({
+        abilities: [ab],
+        skills: [
+          {
+            id: 'sk_init',
+            name: 'Initiative',
+            level: 'trained',
+            isTierRestricted: false,
+            isCombatSkill: false,
+          },
+        ],
+      });
+      const modsWithSkill = getApplicableEnablerModifiers(pcWithSkill, initCtx);
+      const matchWithSkill = modsWithSkill.find((m) => m.abilityName === name);
+      assert.ok(matchWithSkill, `Expected ${name} to remain available for stacking`);
+      assert.equal(matchWithSkill.defaultEnabled, false, `Expected ${name} to be opt-in when PC already has Initiative skill`);
+    }
+  });
+
+  it('links custom species traits and descriptor traits to Initiative without double-counting character.skills', () => {
+    const pcWithSpeciesAndDescriptor = createDefaultCypherCharacter({
+      sentence: {
+        descriptor: { id: 'desc_swift', name: 'Swift', sourcePack: 'csrd_2015' },
+        type: { id: 'type_warrior', name: 'Warrior' },
+        focus: { id: 'focus_test', name: 'Tests Things' },
+        species: {
+          id: 'sp_feline',
+          name: 'Feline',
+          summary: 'Keen reflexes give you an asset to initiative tasks.',
+        },
+      },
+      notes: 'Species benefit: You have an asset to initiative rolls.',
+    });
+
+    const mods = getApplicableEnablerModifiers(pcWithSpeciesAndDescriptor, initCtx);
+    const speciesMod = mods.find((m) => m.sourceKind === 'species');
+    assert.ok(speciesMod, 'Expected custom species initiative asset to be linked');
+    assert.equal(speciesMod.effect.assetSteps, 1);
+    assert.equal(speciesMod.defaultEnabled, true);
+
+    const descMod = mods.find((m) => m.sourceKind === 'descriptor');
+    assert.ok(descMod, 'Expected Swift descriptor initiative training to be linked when missing from skills');
+    assert.equal(descMod.effect.easeSteps, 1);
+    assert.equal(descMod.defaultEnabled, true);
+
+    // If Initiative skill is already present on character.skills, Swift descriptor does NOT double-count
+    const pcWithSkill = {
+      ...pcWithSpeciesAndDescriptor,
+      skills: [
+        {
+          id: 'sk_init',
+          name: 'Initiative',
+          level: 'trained' as const,
+          isTierRestricted: false,
+          isCombatSkill: false,
+        },
+      ],
+    };
+    const modsWithSkill = getApplicableEnablerModifiers(pcWithSkill, initCtx);
+    assert.ok(
+      !modsWithSkill.some((m) => m.sourceKind === 'descriptor'),
+      'Expected Swift descriptor NOT to double-count when Initiative skill is already on character.skills'
+    );
+  });
+
+  it('links artifacts (Crown of Eyes), gear (isAssetFor), and cyphers (Improved Initiative 3-asset cap)', () => {
+    const pc = createDefaultCypherCharacter({
+      artifacts: [
+        {
+          id: 'art_crown',
+          name: 'Crown of Eyes',
+          level: 5,
+          depletion: '1 in 1d20',
+          form: 'Circlet',
+          effect: 'While worn and activated, grants an asset to perception and initiative tasks.',
+        },
+      ],
+      cyphers: [
+        {
+          id: 'cyp_init',
+          name: 'Improved Initiative',
+          kind: 'subtle',
+          level: 4,
+          form: 'Injector',
+          effect: 'Grants three assets to your next initiative task.',
+        },
+      ],
+      inventory: {
+        weapons: [],
+        armor: [],
+        shields: [],
+        currency: { unitName: 'Shins', amount: 0 },
+        gear: [
+          {
+            id: 'gear_sensor',
+            name: 'Tactical Motion Sensor',
+            quantity: 1,
+            isAssetFor: ['initiative', 'perception'],
+          },
+        ],
+      },
+    });
+
+    const mods = getApplicableEnablerModifiers(pc, initCtx);
+
+    const crown = mods.find((m) => m.sourceKind === 'artifact' && m.abilityName === 'Crown of Eyes');
+    assert.ok(crown, 'Expected Crown of Eyes artifact to link');
+    assert.equal(crown.effect.assetSteps, 1);
+    assert.equal(crown.defaultEnabled, false);
+
+    const sensor = mods.find((m) => m.sourceKind === 'gear' && m.abilityName === 'Tactical Motion Sensor');
+    assert.ok(sensor, 'Expected Tactical Motion Sensor gear to link');
+    assert.equal(sensor.effect.assetSteps, 1);
+    assert.equal(sensor.defaultEnabled, true);
+
+    const cypher = mods.find((m) => m.sourceKind === 'cypher' && m.abilityName === 'Improved Initiative');
+    assert.ok(cypher, 'Expected Improved Initiative cypher to link');
+    assert.equal(cypher.effect.assetSteps, 3);
+    assert.equal(cypher.effect.assetCapOverride, 3);
+    assert.equal(cypher.defaultEnabled, false);
+  });
+
+  it('computes getInitiativeSummary combining skills, abilities, wounds, armor, and tier-scaled min-roll floor', () => {
+    const pc = createDefaultCypherCharacter({
+      tier: 3,
+      skills: [
+        {
+          id: 'sk_init',
+          name: 'Initiative',
+          level: 'trained',
+          isTierRestricted: false,
+          isCombatSkill: false,
+        },
+      ],
+      abilities: [
+        getCrdAbility('Beast Senses'),
+        getCrdAbility('Incredible Instinct'),
+        getCrdAbility('Combat Enhancement'),
+      ],
+      wounds: {
+        minor: { current: 0, max: 3 },
+        moderate: { current: 0, max: 3 },
+        major: { current: 1, max: 3 },
+      },
+    });
+
+    const summary = getInitiativeSummary(pc);
+    assert.equal(summary.skillSteps, 1);
+    assert.equal(summary.autoAssetSteps, 1);
+    assert.equal(summary.majorWoundsPenalty, 1);
+    // +1 skill + 1 asset - 1 major wound = +1 net step -> +3 convenience bonus
+    assert.equal(summary.netAutoSteps, 1);
+    assert.equal(summary.convenienceBonus, 3);
+    // Tier 3 Incredible Instinct scales minRoll from 9 to 12
+    assert.equal(summary.minRoll, 12);
+    assert.equal(summary.minRollSource, 'Incredible Instinct');
+    // Optional modifiers should include Beast Senses (beast form) and Combat Enhancement
+    assert.ok(summary.optionalSources.some((s) => s.sourceName === 'Combat Enhancement'));
+    assert.ok(summary.optionalSources.some((s) => s.sourceName.includes('Beast Senses')));
   });
 });

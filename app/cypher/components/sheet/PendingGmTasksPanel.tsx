@@ -13,6 +13,7 @@ import {
   buildGmTaskPreset,
   formatDefenseConsequence,
 } from '../../../lib/cypherRules';
+import { getInitiativeSummary } from '../../../lib/enablerModifiers';
 
 interface StatDisplayMeta {
   label: string;
@@ -42,6 +43,9 @@ export function PendingGmTasksPanel({
 }: PendingGmTasksPanelProps) {
   if (pendingTasks.length === 0) return null;
 
+  const hasInitiativeTask = pendingTasks.some((t) => t.taskType === 'initiative');
+  const initiativeSummary = hasInitiativeTask ? getInitiativeSummary(character) : null;
+
   return (
     <div className="rounded-lg border border-amber-500/70 bg-amber-950/25 shadow-[0_0_20px_rgba(245,158,11,0.12)] overflow-hidden">
       <div className="px-3 py-1.5 bg-amber-900/40 border-b border-amber-600/40 flex items-center justify-between gap-2">
@@ -62,13 +66,20 @@ export function PendingGmTasksPanel({
           const taskStatCfg = statConfig[task.stat];
           const modTotal = task.gmModifiers.reduce((sum, m) => sum + m.steps, 0);
           const isDefenseTask = task.taskType.startsWith('defense_');
+          const isInitiativeTask = task.taskType === 'initiative';
           const consequence = formatDefenseConsequence(task);
           return (
             <div
               key={task.id}
               onClick={() => onSelectFocusedTask(task.id)}
               className={`p-3 space-y-2 transition-colors cursor-pointer ${
-                isFocused ? 'bg-amber-950/35' : 'hover:bg-amber-950/20'
+                isFocused
+                  ? isInitiativeTask
+                    ? 'bg-sky-950/35'
+                    : 'bg-amber-950/35'
+                  : isInitiativeTask
+                    ? 'hover:bg-sky-950/20'
+                    : 'hover:bg-amber-950/20'
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -78,7 +89,9 @@ export function PendingGmTasksPanel({
                       className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded border font-bold ${
                         isDefenseTask
                           ? 'bg-rose-500/20 border-rose-500/60 text-rose-200'
-                          : 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                          : isInitiativeTask
+                            ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
+                            : 'bg-amber-500/20 border-amber-500/50 text-amber-200'
                       }`}
                     >
                       {task.isConventionalAttack
@@ -86,8 +99,14 @@ export function PendingGmTasksPanel({
                         : GM_TASK_TYPE_META[task.taskType].label}
                     </span>
                     {task.sourceNpcName && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-800/70 text-rose-200 font-semibold">
-                        from {task.sourceNpcName}
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${
+                          isInitiativeTask
+                            ? 'bg-sky-950/60 border-sky-800/70 text-sky-200'
+                            : 'bg-rose-950/60 border-rose-800/70 text-rose-200'
+                        }`}
+                      >
+                        {isInitiativeTask ? 'vs' : 'from'} {task.sourceNpcName}
                       </span>
                     )}
                     {!task.isConventionalAttack && (
@@ -138,12 +157,64 @@ export function PendingGmTasksPanel({
                     )}
                   </div>
                   {task.title && (
-                    <div className="text-sm font-bold text-amber-100">{task.title}</div>
+                    <div
+                      className={`text-sm font-bold ${
+                        isInitiativeTask ? 'text-sky-100' : 'text-amber-100'
+                      }`}
+                    >
+                      {task.title}
+                    </div>
                   )}
                   {task.description &&
                     task.description !== task.title &&
                     task.description !== GM_TASK_TYPE_META[task.taskType].label && (
                       <p className="text-xs text-zinc-200">{task.description}</p>
+                    )}
+                  {isInitiativeTask &&
+                    initiativeSummary &&
+                    (initiativeSummary.sources.length > 0 ||
+                      initiativeSummary.optionalSources.length > 0) && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
+                            initiativeSummary.netAutoSteps > 0
+                              ? 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200'
+                              : initiativeSummary.netAutoSteps < 0
+                                ? 'bg-red-950/50 border-red-800/70 text-red-200'
+                                : 'bg-sky-950/50 border-sky-700/60 text-sky-200'
+                          }`}
+                        >
+                          Linked Init:{' '}
+                          {initiativeSummary.netAutoSteps > 0
+                            ? `+${initiativeSummary.netAutoSteps}`
+                            : initiativeSummary.netAutoSteps}{' '}
+                          (
+                          {initiativeSummary.convenienceBonus >= 0
+                            ? `+${initiativeSummary.convenienceBonus}`
+                            : initiativeSummary.convenienceBonus}
+                          )
+                          {initiativeSummary.minRoll !== undefined &&
+                            ` · Min ${initiativeSummary.minRoll}`}
+                        </span>
+                        {initiativeSummary.sources.map((src) => (
+                          <span
+                            key={`init-src-${src.sourceId}`}
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/40 border border-sky-800/60 text-sky-200"
+                          >
+                            {src.label}
+                          </span>
+                        ))}
+                        {initiativeSummary.optionalSources.length > 0 && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950/40 border border-violet-800/60 text-violet-200"
+                            title={initiativeSummary.optionalSources
+                              .map((s) => s.label)
+                              .join(' · ')}
+                          >
+                            +{initiativeSummary.optionalSources.length} optional in roller
+                          </span>
+                        )}
+                      </div>
                     )}
                   {(task.gmModifiers.length > 0 || task.coopActions.length > 0) && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
@@ -217,10 +288,16 @@ export function PendingGmTasksPanel({
                           ? 'bg-red-700 hover:bg-red-600'
                           : isDefenseTask
                             ? 'bg-rose-600 hover:bg-rose-500'
-                            : 'bg-amber-600 hover:bg-amber-500'
+                            : isInitiativeTask
+                              ? 'bg-sky-600 hover:bg-sky-500'
+                              : 'bg-amber-600 hover:bg-amber-500'
                       }`}
                     >
-                      {task.defenseAutoHit ? 'Apply Hit' : 'Resolve Roll'}
+                      {task.defenseAutoHit
+                        ? 'Apply Hit'
+                        : isInitiativeTask
+                          ? 'Roll Initiative'
+                          : 'Resolve Roll'}
                     </button>
                   )}
                   {onCancelTask && (

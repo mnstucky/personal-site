@@ -19,6 +19,9 @@ import {
 
 export interface DiceRollOutcomeState {
   d20: number;
+  rawD20?: number;
+  minRollFloor?: number;
+  minRollSource?: string;
   succeeded: boolean;
   specialLabel?: string;
   bonusDamage: number;
@@ -149,7 +152,19 @@ export function DiceRollerResultOverlay({
               </div>
               {!lastRoll.isAutoHit && (
                 <div className="text-xs text-zinc-400">
-                  Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
+                  {lastRoll.rawD20 !== undefined ? (
+                    <>
+                      Rolled <span className="line-through text-zinc-500">{lastRoll.rawD20}</span> →{' '}
+                      <strong className="text-sky-200">{lastRoll.d20}</strong>
+                      {lastRoll.minRollSource && (
+                        <span className="text-sky-300/90"> ({lastRoll.minRollSource})</span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
+                    </>
+                  )}
                   {!hideTarget && (
                     <>
                       {' '}
@@ -163,7 +178,11 @@ export function DiceRollerResultOverlay({
               {lastRoll.initiativeTotal !== undefined && (
                 <div className="text-xs font-semibold text-sky-300 mt-0.5">
                   Initiative Convenience Total: <strong>{lastRoll.initiativeTotal}</strong>{' '}
-                  (d20 + 3×{Math.max(0, lastRoll.netSteps)} ease)
+                  {lastRoll.netSteps > 0
+                    ? `(d20 + 3×${lastRoll.netSteps} ease)`
+                    : lastRoll.netSteps < 0
+                      ? `(d20 − 3×${Math.abs(lastRoll.netSteps)} hinder)`
+                      : '(d20)'}
                 </div>
               )}
               {lastRoll.specialLabel && (

@@ -5,6 +5,7 @@ import {
   CypherCharacter,
   GmTask,
   GmTaskType,
+  NpcTarget,
   StatName,
 } from '../../types/cypher';
 import {
@@ -15,10 +16,14 @@ import {
 
 interface GmTaskModalProps {
   characters: CypherCharacter[];
+  activeCharacterIds?: string[];
+  npcs?: NpcTarget[];
   defaultSelectedIds?: string[];
+  initialTaskType?: GmTaskType;
+  initialSourceNpc?: NpcTarget;
   onClose: () => void;
   onAssignTasks: (tasks: GmTask[]) => void;
-  onTriggerIntrusion: (payload: {
+  onTriggerIntrusion?: (payload: {
     targetPcId: string;
     allyPcId?: string;
     description: string;
@@ -49,25 +54,45 @@ const STAT_META: Record<StatName, { label: string; color: string; bg: string; bo
 
 export function GmTaskModal({
   characters,
+  activeCharacterIds,
+  npcs = [],
   defaultSelectedIds,
+  initialTaskType = 'action',
+  initialSourceNpc,
   onClose,
   onAssignTasks,
   onTriggerIntrusion,
 }: GmTaskModalProps) {
   const [tab, setTab] = useState<'task' | 'intrusion'>('task');
+  const activePcIdList =
+    activeCharacterIds && activeCharacterIds.length > 0
+      ? activeCharacterIds
+      : characters.map((c) => c.id);
 
   // Task Form State
   const [selectedPcIds, setSelectedPcIds] = useState<string[]>(() => {
     if (defaultSelectedIds && defaultSelectedIds.length > 0) {
       return defaultSelectedIds;
     }
+    if (initialTaskType === 'initiative' && activePcIdList.length > 0) {
+      return activePcIdList;
+    }
     return characters.length > 0 ? [characters[0].id] : [];
   });
-  const [taskType, setTaskType] = useState<GmTaskType>('action');
-  const [stat, setStat] = useState<StatName>('intellect');
-  const [title, setTitle] = useState('');
-  const [baseDifficulty, setBaseDifficulty] = useState(3);
-  const [revealTarget, setRevealTarget] = useState(false);
+  const [hasCustomizedPcs, setHasCustomizedPcs] = useState(false);
+  const [taskType, setTaskType] = useState<GmTaskType>(initialTaskType);
+  const [previousNonInitType, setPreviousNonInitType] = useState<GmTaskType>(
+    initialTaskType === 'initiative' ? 'action' : initialTaskType
+  );
+  const [stat, setStat] = useState<StatName>(GM_TASK_TYPE_META[initialTaskType].defaultStat);
+  const [sourceNpcId, setSourceNpcId] = useState<string>(initialSourceNpc?.id ?? '');
+  const [title, setTitle] = useState<string>(
+    initialSourceNpc && initialTaskType === 'initiative'
+      ? `Initiative vs. ${initialSourceNpc.name}`
+      : ''
+  );
+  const [baseDifficulty, setBaseDifficulty] = useState<number>(initialSourceNpc?.level ?? 3);
+  const [revealTarget, setRevealTarget] = useState<boolean>(!!initialSourceNpc?.revealTarget);
   const [isRetry, setIsRetry] = useState(false);
 
   // Intrusion Form State
@@ -81,18 +106,52 @@ export function GmTaskModal({
   const [intrusionDescription, setIntrusionDescription] = useState('');
   const [intrusionAwardXp, setIntrusionAwardXp] = useState(true);
 
+  const isInitiative = taskType === 'initiative';
+  const selectableNpcs = npcs.filter((n) => n.kind === 'npc');
+  const selectedNpc =
+    selectableNpcs.find((n) => n.id === sourceNpcId) ??
+    (initialSourceNpc && initialSourceNpc.id === sourceNpcId ? initialSourceNpc : undefined);
   const selectedPcSet = new Set(selectedPcIds);
   const diffMeta = getDifficultyMeta(baseDifficulty);
 
   const togglePc = (id: string) => {
+    setHasCustomizedPcs(true);
     setSelectedPcIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
 
-  const handleTaskTypeChange = (nextType: GmTaskType) => {
+  const applyTaskType = (nextType: GmTaskType) => {
+    if (nextType !== 'initiative') {
+      setPreviousNonInitType(nextType);
+    }
     setTaskType(nextType);
     setStat(GM_TASK_TYPE_META[nextType].defaultStat);
+    if (nextType === 'initiative' && !hasCustomizedPcs && activePcIdList.length > 1) {
+      setSelectedPcIds(activePcIdList);
+    }
+  };
+
+  const handleToggleInitiative = (checked: boolean) => {
+    if (checked) {
+      applyTaskType('initiative');
+    } else {
+      applyTaskType(previousNonInitType);
+      setSourceNpcId('');
+    }
+  };
+
+  const handleSelectNpc = (npc: NpcTarget | null) => {
+    if (!npc) {
+      setSourceNpcId('');
+      return;
+    }
+    setSourceNpcId(npc.id);
+    setBaseDifficulty(npc.level);
+    setRevealTarget(!!npc.revealTarget);
+    if (isInitiative && (!title.trim() || /^Initiative vs\./i.test(title.trim()))) {
+      setTitle(`Initiative vs. ${npc.name}`);
+    }
   };
 
   const handleSubmitTask = () => {
@@ -117,6 +176,9 @@ export function GmTaskModal({
         isAreaAttack: false,
         isRetry,
         isLuckyShot: false,
+        ...(selectedNpc
+          ? { sourceNpcId: selectedNpc.id, sourceNpcName: selectedNpc.name }
+          : {}),
         status: 'pending',
         coopActions: [],
         createdAt: now,
@@ -128,7 +190,7 @@ export function GmTaskModal({
   };
 
   const handleSubmitIntrusion = () => {
-    if (!intrusionTargetId || !intrusionDescription.trim()) return;
+    if (!onTriggerIntrusion || !intrusionTargetId || !intrusionDescription.trim()) return;
     onTriggerIntrusion({
       targetPcId: intrusionTargetId,
       allyPcId: intrusionAwardXp && intrusionAllyId ? intrusionAllyId : undefined,
@@ -159,23 +221,27 @@ export function GmTaskModal({
                 onClick={() => setTab('task')}
                 className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
                   tab === 'task'
-                    ? 'bg-amber-600 text-white'
+                    ? isInitiative
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-amber-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                Request Roll
+                {isInitiative ? 'Initiative Roll' : 'Request Roll'}
               </button>
-              <button
-                type="button"
-                onClick={() => setTab('intrusion')}
-                className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
-                  tab === 'intrusion'
-                    ? 'bg-red-700 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                GM Intrusion
-              </button>
+              {onTriggerIntrusion && (
+                <button
+                  type="button"
+                  onClick={() => setTab('intrusion')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                    tab === 'intrusion'
+                      ? 'bg-red-700 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  GM Intrusion
+                </button>
+              )}
             </div>
           </div>
           <button
@@ -194,6 +260,76 @@ export function GmTaskModal({
               The player always rolls. Assign a Task to one or more PCs — each assigned character gets its own Task instance and sheet alert.
             </p>
 
+            {/* Initiative Roll Marker */}
+            <label
+              className={`flex items-start justify-between gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                isInitiative
+                  ? 'bg-sky-950/40 border-sky-500/80 text-sky-100'
+                  : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700 text-zinc-300'
+              }`}
+            >
+              <span className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={isInitiative}
+                  onChange={(e) => handleToggleInitiative(e.target.checked)}
+                  className="mt-0.5 accent-sky-500"
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-xs font-bold">
+                    Mark as Initiative Roll
+                  </span>
+                  <span className="block text-[11px] text-zinc-400">
+                    Speed task vs. NPC level. Automatically links each PC&apos;s Initiative skills, abilities, species/descriptor traits, artifacts, and computes Initiative Total (d20 + 3×net steps).
+                  </span>
+                </span>
+              </span>
+              {isInitiative && (
+                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold shrink-0">
+                  Initiative
+                </span>
+              )}
+            </label>
+
+            {/* Optional NPC Level Match (when marking Initiative or NPCs exist) */}
+            {isInitiative && selectableNpcs.length > 0 && (
+              <div className="space-y-1.5">
+                <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold block">
+                  Match NPC Level (Optional)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNpc(null)}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-bold transition-colors ${
+                      !sourceNpcId
+                        ? 'bg-sky-600/20 border-sky-500 text-sky-200'
+                        : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-600'
+                    }`}
+                  >
+                    Custom Level
+                  </button>
+                  {selectableNpcs.map((npc) => {
+                    const active = sourceNpcId === npc.id;
+                    return (
+                      <button
+                        key={npc.id}
+                        type="button"
+                        onClick={() => handleSelectNpc(npc)}
+                        className={`px-2 py-1 rounded-md border text-[11px] font-bold transition-colors ${
+                          active
+                            ? 'bg-sky-600/25 border-sky-400 text-sky-100'
+                            : 'bg-zinc-950/60 border-zinc-800 text-zinc-300 hover:border-sky-600/60'
+                        }`}
+                      >
+                        {npc.name} (Lvl {npc.level})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Target PCs */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
@@ -203,14 +339,20 @@ export function GmTaskModal({
                 <div className="flex gap-2 text-[10px]">
                   <button
                     type="button"
-                    onClick={() => setSelectedPcIds(characters.map((c) => c.id))}
+                    onClick={() => {
+                      setHasCustomizedPcs(true);
+                      setSelectedPcIds(characters.map((c) => c.id));
+                    }}
                     className="text-amber-400 hover:text-amber-300"
                   >
                     Select All
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedPcIds([])}
+                    onClick={() => {
+                      setHasCustomizedPcs(true);
+                      setSelectedPcIds([]);
+                    }}
                     className="text-zinc-500 hover:text-zinc-300"
                   >
                     Clear
@@ -230,7 +372,9 @@ export function GmTaskModal({
                         onClick={() => togglePc(pc.id)}
                         className={`px-2.5 py-1 rounded-md border text-xs font-bold transition-colors ${
                           active
-                            ? 'bg-amber-600/20 border-amber-500 text-amber-200'
+                            ? isInitiative
+                              ? 'bg-sky-600/20 border-sky-500 text-sky-200'
+                              : 'bg-amber-600/20 border-amber-500 text-amber-200'
                             : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-600'
                         }`}
                       >
@@ -251,7 +395,7 @@ export function GmTaskModal({
                 </label>
                 <select
                   value={taskType}
-                  onChange={(e) => handleTaskTypeChange(e.target.value as GmTaskType)}
+                  onChange={(e) => applyTaskType(e.target.value as GmTaskType)}
                   className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100"
                 >
                   {(Object.keys(GM_TASK_TYPE_META) as GmTaskType[]).map((t) => (
@@ -296,7 +440,11 @@ export function GmTaskModal({
             <div>
               <input
                 type="text"
-                placeholder="Short label (optional, e.g. Dodge Falling Boulder)"
+                placeholder={
+                  isInitiative
+                    ? 'Short label (optional, e.g. Initiative vs. Ambushers)'
+                    : 'Short label (optional, e.g. Dodge Falling Boulder)'
+                }
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-3 py-1.5 text-xs text-zinc-100 focus:outline-none"
@@ -307,9 +455,9 @@ export function GmTaskModal({
             <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold">
-                  Base Difficulty (0–10)
+                  {isInitiative ? 'Opponent / Encounter Level (0–10)' : 'Base Difficulty (0–10)'}
                 </label>
-                <span className="text-xs font-bold text-amber-300">
+                <span className={`text-xs font-bold ${isInitiative ? 'text-sky-300' : 'text-amber-300'}`}>
                   Lvl {baseDifficulty} · {diffMeta.label} (TN {diffMeta.tn})
                 </span>
               </div>
@@ -322,7 +470,7 @@ export function GmTaskModal({
                   const val = parseInt(e.target.value, 10);
                   setBaseDifficulty(val);
                 }}
-                className="w-full accent-amber-500"
+                className={`w-full ${isInitiative ? 'accent-sky-500' : 'accent-amber-500'}`}
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="text-zinc-400">{diffMeta.description}</span>
@@ -344,7 +492,7 @@ export function GmTaskModal({
                       type="checkbox"
                       checked={revealTarget}
                       onChange={(e) => setRevealTarget(e.target.checked)}
-                      className="accent-amber-500"
+                      className={isInitiative ? 'accent-sky-500' : 'accent-amber-500'}
                     />
                     Reveal exact Difficulty &amp; TN
                   </label>
@@ -365,9 +513,14 @@ export function GmTaskModal({
                 type="button"
                 onClick={handleSubmitTask}
                 disabled={selectedPcIds.length === 0}
-                className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-lg shadow-amber-900/20"
+                className={`px-4 py-1.5 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-lg ${
+                  isInitiative
+                    ? 'bg-sky-600 hover:bg-sky-500 shadow-sky-900/20'
+                    : 'bg-amber-600 hover:bg-amber-500 shadow-amber-900/20'
+                }`}
               >
-                Send Request{selectedPcIds.length > 1 ? ` (${selectedPcIds.length} PCs)` : ''}
+                {isInitiative ? 'Request Initiative' : 'Send Request'}
+                {selectedPcIds.length > 1 ? ` (${selectedPcIds.length} PCs)` : ''}
               </button>
             </div>
           </div>
