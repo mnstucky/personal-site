@@ -29,6 +29,7 @@ import {
   CypherCatalogPack,
 } from '../types/cypherCatalog';
 import { createDefaultCypherCharacter, makeId } from './cypherRules';
+import { extractAbilityMechanicsFromText } from './sheetModifiers';
 
 // ============================================================================
 // Genre Mapping Helpers
@@ -246,6 +247,10 @@ export function catalogAbilityToCharacterAbility(
         }
       : undefined;
 
+  const mechanics = extractAbilityMechanicsFromText(ability.name, ability.summary, {
+    cost,
+  });
+
   return {
     id: makeId('ab'),
     name: ability.name,
@@ -260,6 +265,7 @@ export function catalogAbilityToCharacterAbility(
       ? { conversionNotes: [...ability.conversionNotes] }
       : {}),
     ...(options?.grantedBy ? { grantedBy: options.grantedBy } : {}),
+    ...(mechanics ? { mechanics } : {}),
   };
 }
 

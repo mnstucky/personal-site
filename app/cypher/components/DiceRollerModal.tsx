@@ -31,6 +31,7 @@ import {
   ApplicableEnablerModifier,
   getApplicableEnablerModifiers,
 } from '../../lib/enablerModifiers';
+import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { getMatchingSkillsForRoll } from '../../lib/skillAndAbilityRules';
 import {
   DiceRollOutcomeState,
@@ -174,8 +175,9 @@ export function DiceRollerModal({
     hasGmTask: !!gmTask,
   };
 
+  const sheetMods = computeCharacterSheetModifiers(character);
   const matchedSkills = getMatchingSkillsForRoll(character, rollContext);
-  const applicableEnablers = getApplicableEnablerModifiers(character, rollContext);
+  const applicableEnablers = getApplicableEnablerModifiers(character, rollContext, sheetMods);
 
   const isEnablerEnabled = (mod: ApplicableEnablerModifier) =>
     enablerOverrides[mod.abilityId] ?? mod.defaultEnabled;
@@ -216,7 +218,7 @@ export function DiceRollerModal({
       return {
         stat: s,
         raw,
-        net: Math.max(0, raw - character.stats[s].edge),
+        net: Math.max(0, raw - sheetMods.stats[s].effectiveEdge),
       };
     });
 
@@ -267,8 +269,8 @@ export function DiceRollerModal({
   });
   const showDifficultySlider = !needsTargetStep && !difficultyLocked;
 
-  const armorMods = getArmorModifiers(character);
-  const majorWounds = character.wounds.major.current;
+  const armorMods = getArmorModifiers(character, sheetMods);
+  const majorWounds = sheetMods.wounds.effectiveMajorWoundPenalty;
 
   // Automatic unproficient armor penalty applies to Speed tasks in general (not just Dodge if Dodge is already accounted for)
   const autoArmorSpeedPenalty =
@@ -302,6 +304,7 @@ export function DiceRollerModal({
   const combinedAssets = assetSteps + enablerAssetSteps;
 
   const statBlock = character.stats[stat];
+  const effectiveStatEdge = sheetMods.stats[stat].effectiveEdge;
 
   const calc = calculateTaskRoll({
     baseDifficulty,
@@ -313,7 +316,7 @@ export function DiceRollerModal({
     situationalSteps: combinedSituational,
     majorWounds,
     abilityCost: effectiveAbilityCost,
-    statEdge: statBlock.edge,
+    statEdge: effectiveStatEdge,
   });
 
   const totalEffort = calc.totalEffortLevels;
@@ -345,8 +348,16 @@ export function DiceRollerModal({
       const preRollWounds = character.wounds;
 
       if (woundSev) {
-        const res = applyWound(character.wounds, woundSev);
-        onUpdateCharacter({ ...character, wounds: res.wounds });
+        const res = applyWound(sheetMods.wounds.effectiveTrack, woundSev);
+        onUpdateCharacter({
+          ...character,
+          wounds: {
+            ...character.wounds,
+            minor: { ...character.wounds.minor, current: res.wounds.minor.current },
+            moderate: { ...character.wounds.moderate, current: res.wounds.moderate.current },
+            major: { ...character.wounds.major, current: res.wounds.major.current },
+          },
+        });
         autoAppliedWound = true;
         const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
         const overflow =
@@ -511,7 +522,7 @@ export function DiceRollerModal({
             [stat]: {
               ...updatedChar.stats[stat],
               currentPool: Math.min(
-                updatedChar.stats[stat].maxPool,
+                sheetMods.stats[stat].effectiveMaxPool,
                 updatedChar.stats[stat].currentPool + poolSpent
               ),
             },
@@ -528,7 +539,7 @@ export function DiceRollerModal({
                 [entry.stat]: {
                   ...updatedChar.stats[entry.stat],
                   currentPool: Math.min(
-                    updatedChar.stats[entry.stat].maxPool,
+                    sheetMods.stats[entry.stat].effectiveMaxPool,
                     updatedChar.stats[entry.stat].currentPool + entry.net
                   ),
                 },
@@ -554,8 +565,25 @@ export function DiceRollerModal({
 
     let autoAppliedWound = false;
     if (isDefenseRoll && !outcome.succeeded && woundSev) {
-      const res = applyWound(updatedChar.wounds, woundSev);
-      updatedChar = { ...updatedChar, wounds: res.wounds };
+      const effectiveTrackForRoll = {
+        ...sheetMods.wounds.effectiveTrack,
+        minor: { ...sheetMods.wounds.effectiveTrack.minor, current: updatedChar.wounds.minor.current },
+        moderate: {
+          ...sheetMods.wounds.effectiveTrack.moderate,
+          current: updatedChar.wounds.moderate.current,
+        },
+        major: { ...sheetMods.wounds.effectiveTrack.major, current: updatedChar.wounds.major.current },
+      };
+      const res = applyWound(effectiveTrackForRoll, woundSev);
+      updatedChar = {
+        ...updatedChar,
+        wounds: {
+          ...updatedChar.wounds,
+          minor: { ...updatedChar.wounds.minor, current: res.wounds.minor.current },
+          moderate: { ...updatedChar.wounds.moderate, current: res.wounds.moderate.current },
+          major: { ...updatedChar.wounds.major, current: res.wounds.major.current },
+        },
+      };
       autoAppliedWound = true;
       const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
       const overflow =
@@ -1281,6 +1309,11 @@ export function DiceRollerModal({
                         />
                         <span className="min-w-0">
                           <span className="font-bold text-zinc-100">{mod.abilityName}</span>
+                          {mod.sourceKind && mod.sourceKind !== 'ability' && (
+                            <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded bg-sky-950/70 border border-sky-700/60 text-sky-200 uppercase font-bold">
+                              {mod.sourceKind}
+                            </span>
+                          )}
                           {mod.defaultEnabled && (
                             <span className="ml-1.5 text-[9px] px-1 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 uppercase font-bold">
                               Auto
@@ -1335,6 +1368,12 @@ export function DiceRollerModal({
               {majorWounds > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-red-950/50 border border-red-900/60 text-red-300">
                   Major Wounds: −{majorWounds}
+                </span>
+              )}
+              {character.wounds.major.current > majorWounds && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300">
+                  Ignored {character.wounds.major.current - majorWounds} Major Wound Penalty (
+                  {sheetMods.wounds.ignoredHindranceSources.map((s) => s.sourceName).join(', ')})
                 </span>
               )}
               {autoArmorSpeedPenalty !== 0 && (
