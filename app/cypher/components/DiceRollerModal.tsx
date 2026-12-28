@@ -1239,6 +1239,87 @@ export function DiceRollerModal({
                 </div>
               </div>
             )}
+            <div
+              className={`p-2 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1 flex flex-col justify-between ${
+                isAttack ? 'col-span-2 sm:col-span-2' : 'col-span-1 sm:col-span-3'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="uppercase tracking-wider text-[10px] text-zinc-500">
+                  Automatic Modifiers
+                </span>
+                {(character.activeEffects?.length ?? 0) > 0 && (
+                  <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={applyActiveEffects}
+                      onChange={(e) => setApplyActiveEffects(e.target.checked)}
+                      className="accent-violet-500"
+                    />
+                    Apply Active Effects
+                  </label>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {majorWounds > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-950/50 border border-red-900/60 text-red-300">
+                    Major Wounds: −{majorWounds}
+                  </span>
+                )}
+                {autoArmorSpeedPenalty !== 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-900/60 text-amber-300">
+                    Unproficient Armor (Speed): {autoArmorSpeedPenalty}
+                  </span>
+                )}
+                {guardingEase > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300">
+                    Guarding: +1 ease
+                  </span>
+                )}
+                {targetGuardingPenalty < 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
+                    Target guarding: -1 hindered
+                  </span>
+                )}
+                {activeEnablers.map((mod) => (
+                  <span
+                    key={`pill-${mod.abilityId}`}
+                    className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-violet-200"
+                  >
+                    {mod.abilityName}: {mod.bonusLabel}
+                  </span>
+                ))}
+                {defenseNotes.map((note, idx) => (
+                  <span
+                    key={`${idx}-${note}`}
+                    className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300"
+                  >
+                    {note}
+                  </span>
+                ))}
+                {applyActiveEffects &&
+                  (character.activeEffects ?? [])
+                    .filter((e) => (e.stepModifier ?? 0) !== 0)
+                    .map((e) => (
+                      <span
+                        key={e.id}
+                        className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-300"
+                      >
+                        {e.name}: {(e.stepModifier ?? 0) > 0 ? '+' : ''}
+                        {e.stepModifier}
+                      </span>
+                    ))}
+                {majorWounds === 0 &&
+                  autoArmorSpeedPenalty === 0 &&
+                  guardingEase === 0 &&
+                  targetGuardingPenalty === 0 &&
+                  activeEnablers.length === 0 &&
+                  defenseNotes.length === 0 &&
+                  activeEffectsSteps === 0 && (
+                    <span className="text-zinc-600 italic">None</span>
+                  )}
+              </div>
+            </div>
           </div>
 
           {/* Enabler Modifiers */}
@@ -1312,85 +1393,6 @@ export function DiceRollerModal({
               </div>
             </div>
           )}
-
-          {/* Automatic Sheet Modifiers Breakdown */}
-          <div className="p-2.5 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="uppercase tracking-widest text-[10px] text-zinc-500">
-                Automatic Sheet &amp; GM Modifiers
-              </span>
-              {(character.activeEffects?.length ?? 0) > 0 && (
-                <label className="flex items-center gap-1 text-zinc-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={applyActiveEffects}
-                    onChange={(e) => setApplyActiveEffects(e.target.checked)}
-                    className="accent-violet-500"
-                  />
-                  Apply Active Effects
-                </label>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {majorWounds > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-red-950/50 border border-red-900/60 text-red-300">
-                  Major Wounds: −{majorWounds}
-                </span>
-              )}
-              {autoArmorSpeedPenalty !== 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-900/60 text-amber-300">
-                  Unproficient Armor (Speed): {autoArmorSpeedPenalty}
-                </span>
-              )}
-              {guardingEase > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300">
-                  Guarding: +1 ease
-                </span>
-              )}
-              {targetGuardingPenalty < 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                  Target guarding: -1 hindered
-                </span>
-              )}
-              {activeEnablers.map((mod) => (
-                <span
-                  key={`pill-${mod.abilityId}`}
-                  className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-violet-200"
-                >
-                  {mod.abilityName}: {mod.bonusLabel}
-                </span>
-              ))}
-              {defenseNotes.map((note, idx) => (
-                <span
-                  key={`${idx}-${note}`}
-                  className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300"
-                >
-                  {note}
-                </span>
-              ))}
-              {applyActiveEffects &&
-                (character.activeEffects ?? [])
-                  .filter((e) => (e.stepModifier ?? 0) !== 0)
-                  .map((e) => (
-                    <span
-                      key={e.id}
-                      className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-300"
-                    >
-                      {e.name}: {(e.stepModifier ?? 0) > 0 ? '+' : ''}
-                      {e.stepModifier}
-                    </span>
-                  ))}
-              {majorWounds === 0 &&
-                autoArmorSpeedPenalty === 0 &&
-                guardingEase === 0 &&
-                targetGuardingPenalty === 0 &&
-                activeEnablers.length === 0 &&
-                defenseNotes.length === 0 &&
-                activeEffectsSteps === 0 && (
-                  <span className="text-zinc-600 italic">None</span>
-                )}
-            </div>
-          </div>
 
           {/* Live Calculation Summary */}
           <div className="grid grid-cols-3 gap-2 text-center">
