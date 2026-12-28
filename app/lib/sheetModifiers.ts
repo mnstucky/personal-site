@@ -116,6 +116,16 @@ export interface CypherCapacitySummary {
   conditionalSources: AttributedDelta[];
 }
 
+export interface NoGmiRule {
+  sourceKind: ModifierSourceKind;
+  sourceId: string;
+  sourceName: string;
+  label: string;
+  defenseKind?: DefenseKind;
+  skillKeyword?: string;
+  attacks?: boolean;
+}
+
 export interface ComputedSheetModifiers {
   stats: Record<StatName, EffectiveStatSummary>;
   wounds: {
@@ -137,6 +147,8 @@ export interface ComputedSheetModifiers {
     baseBonus: number;
     effectiveBonus: number;
     bonusSources: AttributedDelta[];
+    /** Informational attribution for recovery bonuses already baked into baseBonus (e.g. Tough/Naive descriptor) */
+    baseBreakdown: AttributedDelta[];
     perStatExtra: Record<StatName, { amount: number; sources: AttributedDelta[] }>;
     conditionalNotes: AttributedNote[];
     slots: EffectiveRecoverySlot[];
@@ -152,6 +164,7 @@ export interface ComputedSheetModifiers {
   weaponDamageBonuses: WeaponDamageBonusEntry[];
   resistances: AttributedNote[];
   effortBonuses: AttributedNote[];
+  noGmiOnNaturalOne: NoGmiRule[];
   /** Compact sheet-effect badges keyed by ability.id */
   abilityBadges: Record<string, string[]>;
   /** Compact sheet-effect badges keyed by artifact.id */
@@ -283,10 +296,11 @@ export function extractAbilityMechanicsFromText(
 
     // Standard single-severity wound slot phrasing:
     // "You can take an additional minor wound."
+    // "You can take an extra moderate wound." (Stretchy)
     // "You can take one more moderate wound than normal."
     // "you can take two more minor wounds than normal"
     const singleMatch = sentence.match(
-      /\byou\s+can\s+take\s+(?:an?\s+additional|(one|two|three|\d+)\s+(?:additional|more|extra))\s+(minor|moderate|major)\s+wounds?\b/i
+      /\byou\s+can\s+take\s+(?:an?\s+(?:additional|extra)|(one|two|three|\d+)\s+(?:additional|more|extra))\s+(minor|moderate|major)\s+wounds?\b/i
     );
     if (singleMatch) {
       const count = singleMatch[1] ? parseCount(singleMatch[1]) : 1;
@@ -315,7 +329,7 @@ export function extractAbilityMechanicsFromText(
     }
   }
 
-  // 3. Recovery slot replacement (e.g. Push on Through, Totally Chill)
+  // 3. Recovery slot replacement (e.g. Push on Through, Totally Chill, Rapid Recovery)
   if (
     /\binstead\s+of\s+a\s+ten-minute\s+recovery,\s+you\s+have\s+a\s+second\s+one-action\s+recovery\b/i.test(
       text
@@ -327,7 +341,11 @@ export function extractAbilityMechanicsFromText(
       label: '1 Action',
     };
     hasAny = true;
-  } else if (/\byour\s+ten-minute\s+recovery\s+roll\s+takes\s+you\s+only\s+one\s+(?:action|round)\b/i.test(text)) {
+  } else if (
+    /\byour\s+ten-minute\s+recovery(?:\s+roll)?\s+takes\s+(?:you\s+)?only\s+one\s+(?:action|round)\b/i.test(
+      text
+    )
+  ) {
     mechanics.replacesRecovery = {
       replaces: 'ten_minute',
       with: 'one_action',
@@ -482,6 +500,7 @@ export function computeCharacterSheetModifiers(
 
   // --- Recovery accumulators ---
   const recoveryBonusSources: AttributedDelta[] = [];
+  const recoveryBaseBreakdown: AttributedDelta[] = [];
   const perStatRecovery: Record<StatName, AttributedDelta[]> = {
     might: [],
     speed: [],
@@ -574,10 +593,11 @@ export function computeCharacterSheetModifiers(
     }
   };
 
-  // --- Weapon damage bonuses, resistances, effort ---
+  // --- Weapon damage bonuses, resistances, effort, no-GMI ---
   const weaponDamageBonuses: WeaponDamageBonusEntry[] = [];
   const resistances: AttributedNote[] = [];
   const effortBonuses: AttributedNote[] = [];
+  const noGmiOnNaturalOne: NoGmiRule[] = [];
 
   const wearingArmor = isWearingPhysicalArmor(character);
   const usingShield = hasIntactEquippedShield(character);
@@ -630,11 +650,12 @@ export function computeCharacterSheetModifiers(
       pushBadge(abilityBadges, ab.id, 'Ignores Minor Wounds');
     }
 
-    // --- 1c. Ignore Wound Hindrance (Ignore the Pain) ---
+    // --- 1c. Ignore Wound Hindrance (Ignore the Pain, Fight On) ---
     if (
       !hasCost &&
       (/\byou\s+ignore\s+one\s+step\s+of\s+hindrance\s+from\s+one\s+major\s+wound\b/i.test(text) ||
-        /\byou\s+ignore\s+the\s+impaired\s+condition\b/i.test(text))
+        /\byou\s+ignore\s+the\s+impaired\s+condition\b/i.test(text) ||
+        /\byou\s+do\s+not\s+suffer\s+the\s+normal\s+penalties\s+for\s+being\s+impaired\b/i.test(text))
     ) {
       ignoredHindranceSources.push({
         sourceKind: 'ability',
@@ -646,7 +667,7 @@ export function computeCharacterSheetModifiers(
       pushBadge(abilityBadges, ab.id, 'Ignores 1 Wound Penalty');
     }
 
-    // --- 1d. Rally Cost Reduction & Free Rally ---
+    // --- 1d. Rally Cost Reduction, Free Rally & Regeneration ---
     if (!hasCost) {
       const rallyReduce = text.match(
         /\breduce\s+the\s+might\s+cost\s+of\s+rallying(?:\s+to\s+remove\s+wounds)?\s+by\s+(\d+)\b/i
@@ -664,7 +685,11 @@ export function computeCharacterSheetModifiers(
           pushBadge(abilityBadges, ab.id, `−${amt} Rally Might Cost`);
         }
       }
-      if (/\byou\s+can\s+rally\s+without\s+using\s+any\s+might\s+points\b/i.test(text)) {
+      if (
+        /\byou\s+can\s+rally(?:\s+to\s+remove\s+it(?:\s+as\s+an\s+action)?)?\s+without\s+using\s+any\s+might\s+points\b/i.test(
+          text
+        )
+      ) {
         freeRallySources.push({
           sourceKind: 'ability',
           sourceId: ab.id,
@@ -672,6 +697,15 @@ export function computeCharacterSheetModifiers(
           label: `Free Rally 1/recovery (${ab.name})`,
         });
         pushBadge(abilityBadges, ab.id, 'Free Rally 1/Recovery');
+      }
+      if (/\bautomatically\s+heal\s+one\s+minor\s+wound\s+each\s+round\b/i.test(text)) {
+        treatmentNotes.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `Auto-heals 1 minor wound/round (${ab.name})`,
+        });
+        pushBadge(abilityBadges, ab.id, 'Auto-Heal 1 Minor/Round');
       }
     }
 
@@ -691,7 +725,7 @@ export function computeCharacterSheetModifiers(
 
     // --- 1e. Permanent Pool & Edge Bonuses ---
     if (!hasCost) {
-      // Check choice-based pool abilities first
+      // Check choice-based pool/edge abilities first
       if (key === 'enhanced stat' || /\byou\s+gain\s+(\d+)\s+points?\s+to\s+one\s+pool\s+of\s+your\s+choice\b/i.test(text)) {
         const m = text.match(/\b(\d+)\s+points?\s+to\s+one\s+pool\s+of\s+your\s+choice\b/i);
         const amt = m ? parseInt(m[1], 10) : 4;
@@ -718,6 +752,60 @@ export function computeCharacterSheetModifiers(
           });
           pushBadge(abilityBadges, ab.id, `+${amt} Pool (Pick Stat)`);
         }
+      } else if (key === 'machine not flesh') {
+        const chosenStat = parseStatChoice(ab.selectedChoice);
+        if (chosenStat) {
+          edgeSources[chosenStat].push({
+            sourceKind: 'ability',
+            sourceId: ab.id,
+            sourceName: ab.name,
+            value: 1,
+            label: `+1 ${ab.name}`,
+          });
+          pushBadge(
+            abilityBadges,
+            ab.id,
+            `+1 ${chosenStat[0].toUpperCase() + chosenStat.slice(1)} Edge`
+          );
+        } else {
+          unconfiguredChoices.push({
+            sourceKind: 'ability',
+            sourceId: ab.id,
+            sourceName: ab.name,
+            label: `${ab.name}: choose Pool for +1 Edge (and distribute +4 Pool pts) in Edit mode`,
+          });
+          pushBadge(abilityBadges, ab.id, '+4 Pool · +1 Edge (Pick Stat)');
+        }
+        resistances.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: 'Immune: poisons, diseases & vacuum',
+          detail: ab.name,
+        });
+        recoveryConditionalNotes.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `+1 1-Action recovery when powered (${ab.name})`,
+        });
+        treatmentNotes.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `Engineering repair: Diff 1/3/5 (${ab.name})`,
+        });
+        pushBadge(abilityBadges, ab.id, 'Poison/Disease/Vacuum Immune');
+      } else if (/\bgain\s+(\d+)\s+pool\s+points,\s+dividing\s+them\s+among\s+your\s+pools\b/i.test(text)) {
+        const m = text.match(/\bgain\s+(\d+)\s+pool\s+points\b/i);
+        const amt = m ? parseInt(m[1], 10) : 12;
+        unconfiguredChoices.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `${ab.name}: distribute +${amt} Pool points in Edit mode`,
+        });
+        pushBadge(abilityBadges, ab.id, `+${amt} Pool Pts (Distribute)`);
       } else if (key === 'desperate feat' || /\bwhile\s+you\s+have\s+at\s+least\s+one\s+moderate\s+or\s+major\s+wound,\s+you\s+add\s+\+1\s+edge\b/i.test(text)) {
         const chosenStat = parseStatChoice(ab.selectedChoice);
         if (hasModerateOrMajorWound && chosenStat) {
@@ -979,7 +1067,7 @@ export function computeCharacterSheetModifiers(
         }
       }
 
-      // Conditional recovery bonuses (Beast Betterment, Incomparable Pilot, Trick Driver)
+      // Conditional recovery bonuses (Beast Betterment, Incomparable Pilot, Trick Driver, Warmed by the Sun, Roots Instead of Feet)
       if (/\bwhen\s+you\s+take\s+a\s+recovery\s+within\s+immediate\s+range\s+of\s+your\s+beast\s+companion,\s+you\s+gain\s+an\s+additional\s+(\d+)\b/i.test(text)) {
         const m = text.match(/\badditional\s+(\d+)\b/i);
         const amt = m ? parseInt(m[1], 10) : 3;
@@ -1001,6 +1089,24 @@ export function computeCharacterSheetModifiers(
           label: `+${amt} ${cond} (${ab.name})`,
         });
         pushBadge(abilityBadges, ab.id, `+${amt} Recovery (${cond})`);
+      } else if (/\bgain\s+a\s+free\s+ten-minute\s+recovery\s+roll\b/i.test(text)) {
+        recoveryConditionalNotes.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `Free 10-Min recovery in sun/warmth (${ab.name})`,
+        });
+        pushBadge(abilityBadges, ab.id, 'Free 10m Recovery (Sun/Warmth)');
+      } else if (/\bburrow\s+your\s+roots[^.]*\badd\s+\+(\d+)\s+to\s+the\s+points\s+regained\b/i.test(text)) {
+        const m = text.match(/\badd\s+\+(\d+)\s+to\s+the\s+points\s+regained\b/i);
+        const amt = m ? parseInt(m[1], 10) : 2;
+        recoveryConditionalNotes.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `+${amt} recovery when rooted 1 min (${ab.name})`,
+        });
+        pushBadge(abilityBadges, ab.id, `+${amt} Recovery (Rooted)`);
       }
 
       // Recovery slot replacements (Push on Through, Totally Chill, Rapid Recovery)
@@ -1016,7 +1122,11 @@ export function computeCharacterSheetModifiers(
         });
         pushBadge(abilityBadges, ab.id, '10m → 1 Action Recovery');
       }
-      if (/\byour\s+one-hour\s+recovery\s+roll\s+takes\s+you\s+only\s+ten\s+minutes\b/i.test(text)) {
+      if (
+        /\byour\s+(?:one-hour|hour-long)\s+recovery(?:\s+roll)?\s+takes\s+(?:you\s+)?(?:only\s+)?ten\s+minutes\b/i.test(
+          text
+        )
+      ) {
         slotReplacements.push({
           replaces: 'one_hour',
           with: 'ten_minute',
@@ -1037,8 +1147,8 @@ export function computeCharacterSheetModifiers(
         pushBadge(abilityBadges, ab.id, 'No 1-Action Recovery');
       }
 
-      // Extra recovery slots (Patient Recovery, Blaze Recovery)
-      if (/\byou\s+gain\s+an\s+extra\s+ten-minute\s+recovery\s+roll\s+each\s+day\b/i.test(text)) {
+      // Extra recovery slots (Patient Recovery, Blaze Recovery, Untamed Recovery, Mind Surge 2026)
+      if (/\byou\s+gain\s+an\s+extra\s+ten-minute\s+recovery(?:\s+roll)?\s+each\s+day\b/i.test(text)) {
         extraRecoverySlots.push({
           id: `rec_extra_${ab.id}`,
           duration: 'ten_minute',
@@ -1048,7 +1158,25 @@ export function computeCharacterSheetModifiers(
           sourceNote: `Extra recovery from ${ab.name}`,
         });
         pushBadge(abilityBadges, ab.id, '+1 Extra 10m Recovery');
-      } else if (/\byou\s+gain\s+an\s+additional\s+one-action\s+recovery\s+roll\b/i.test(text)) {
+      } else if (
+        /\bextra\s+one-action\s+recovery(?:\s+roll)?\s+each\s+day\s+that\s+can\s+only\s+be\s+used\s+to\s+replenish\s+your\s+intellect\s+pool\b/i.test(
+          text
+        )
+      ) {
+        extraRecoverySlots.push({
+          id: `rec_extra_${ab.id}`,
+          duration: 'one_action',
+          label: '1 Action (Int)',
+          sourceKind: 'ability',
+          sourceName: ab.name,
+          sourceNote: `Intellect-only extra recovery from ${ab.name}`,
+        });
+        pushBadge(abilityBadges, ab.id, '+1 Extra 1-Action (Intellect)');
+      } else if (
+        /\byou\s+(?:gain|have)\s+an\s+(?:additional|extra)\s+one-action\s+recovery(?:\s+roll)?\b/i.test(
+          text
+        )
+      ) {
         extraRecoverySlots.push({
           id: `rec_extra_${ab.id}`,
           duration: 'one_action',
@@ -1383,6 +1511,15 @@ export function computeCharacterSheetModifiers(
           detail: ab.name,
         });
         pushBadge(abilityBadges, ab.id, 'Fear/Poison/Disease Immunity');
+      } else if (/\bimmune\s+to\s+diseases\s*\([^)]*mutations/i.test(text)) {
+        resistances.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: 'Immune: diseases & mutations',
+          detail: ab.name,
+        });
+        pushBadge(abilityBadges, ab.id, 'Disease/Mutation Immunity');
       } else if (/\bimmune\s+to\s+natural\s+diseases\b/i.test(text)) {
         resistances.push({
           sourceKind: 'ability',
@@ -1391,6 +1528,17 @@ export function computeCharacterSheetModifiers(
           label: 'Immune: natural diseases',
           detail: ab.name,
         });
+        pushBadge(abilityBadges, ab.id, 'Disease Immunity');
+      }
+      if (/\bcannot\s+be\s+forced\s+to\s+flee\s+against\s+your\s+will\b/i.test(text)) {
+        resistances.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: 'Immune: forced fleeing / fear',
+          detail: ab.name,
+        });
+        pushBadge(abilityBadges, ab.id, 'Fear/Flee Immunity');
       }
       if (/\bsuffer\s+no\s+ill\s+effects\s+from\s+vacuum\s+or\s+extreme\s+temperatures\b/i.test(text)) {
         resistances.push({
@@ -1406,6 +1554,46 @@ export function computeCharacterSheetModifiers(
         const m = text.match(/\bignore\s+(\d+)\s+points?\s+of\s+your\s+opponent'?s\s+armor\b/i);
         if (m) {
           pushBadge(abilityBadges, ab.id, `Ignores ${m[1]} Armor`);
+        }
+      }
+      if (/\bshield,\s+it\s+can\s+take\s+one\s+more\s+moderate\s+wound\b/i.test(text)) {
+        pushBadge(abilityBadges, ab.id, '+1 Shield Moderate Wound');
+      }
+      if (/\bignore\s+or\s+countermand\s+the\s+gm\s+intrusion\s+for\s+that\s+roll\b/i.test(text)) {
+        noGmiOnNaturalOne.push({
+          sourceKind: 'ability',
+          sourceId: ab.id,
+          sourceName: ab.name,
+          label: `No GMI on 1 (${ab.name}: ${ab.selectedChoice?.trim() || 'chosen weapon'})`,
+          attacks: true,
+        });
+        pushBadge(abilityBadges, ab.id, 'No GMI on 1 (Weapon)');
+      }
+      if (
+        /\bwhen\s+you\s+are\s+impaired\s+or\s+debilitated\s+on\s+the\s+damage\s+track,\s+might-based\s+tasks\s+and\s+defense\s+rolls\s+you\s+attempt\s+are\s+eased\b/i.test(
+          text
+        )
+      ) {
+        if (character.wounds.major.current >= 1) {
+          addDefenseMod('block', {
+            easeSteps: 1,
+            sourceKind: 'ability',
+            sourceId: ab.id,
+            sourceName: ab.name,
+            label: `+1 Block (${ab.name}, wounded)`,
+            qualifier: 'while impaired',
+          });
+          addDefenseMod('might_endure', {
+            easeSteps: 1,
+            sourceKind: 'ability',
+            sourceId: ab.id,
+            sourceName: ab.name,
+            label: `+1 Endure (${ab.name}, wounded)`,
+            qualifier: 'while impaired',
+          });
+          pushBadge(abilityBadges, ab.id, 'Active · +1 Might/Defense');
+        } else {
+          pushBadge(abilityBadges, ab.id, '+1 Might/Defense When Wounded');
         }
       }
     }
@@ -1671,6 +1859,11 @@ export function computeCharacterSheetModifiers(
         detail: art.name,
       });
     }
+
+    // Military Exoskeleton: powered 1 hr -> +1 Might Edge & +1 Speed Edge
+    if (/\bwearer\s+has\s+\+1\s+to\s+their\s+speed\s+edge\s+and\s+\+1\s+to\s+their\s+might\s+edge\b/i.test(text)) {
+      pushBadge(artifactBadges, art.id, 'Powered (1h): +1 Might & Speed Edge');
+    }
   }
 
   // ==========================================================================
@@ -1691,9 +1884,10 @@ export function computeCharacterSheetModifiers(
 
   if (speciesRef?.name) {
     const spId = speciesRef.id || `sp_${speciesName}`;
-    // Dwarf: +1 to recovery rolls (NOT previously applied in buildCharacterFromWizard!)
+    // Dwarf: +1 to recovery rolls
     const hasDwarfRec =
       speciesName === 'dwarf' ||
+      /\bdwarf\b/i.test(speciesRef.name) ||
       (catalogSpecies?.benefits ?? []).some((b) => /\+1\s+to\s+recovery\s+rolls?/i.test(b));
     if (hasDwarfRec) {
       recoveryBonusSources.push({
@@ -1721,18 +1915,30 @@ export function computeCharacterSheetModifiers(
       });
     }
 
-    // Species extraMinorWounds: informational breakdown if already baked into baseMax
+    // Species extraMinorWounds (Drakain, Orc, Prota):
+    // - If already baked into baseMax (wizard-built: max > 3), show informational baseBreakdown (no double-count).
+    // - If NOT baked into baseMax (blank editor / species edited directly: max <= 3), dynamically add to woundBonusSources!
     const spExtraMinor =
       catalogSpecies?.extraMinorWounds ??
       (['drakain', 'orc', 'prota'].includes(speciesName) ? 1 : 0);
-    if (spExtraMinor > 0 && character.wounds.minor.max > 3) {
-      woundBaseBreakdown.minor.push({
-        sourceKind: 'species',
-        sourceId: spId,
-        sourceName: speciesRef.name,
-        value: spExtraMinor,
-        label: `+${spExtraMinor} ${speciesRef.name} (Species)`,
-      });
+    if (spExtraMinor > 0) {
+      if (character.wounds.minor.max > 3) {
+        woundBaseBreakdown.minor.push({
+          sourceKind: 'species',
+          sourceId: spId,
+          sourceName: speciesRef.name,
+          value: spExtraMinor,
+          label: `+${spExtraMinor} ${speciesRef.name} (Species)`,
+        });
+      } else {
+        woundBonusSources.minor.push({
+          sourceKind: 'species',
+          sourceId: spId,
+          sourceName: speciesRef.name,
+          value: spExtraMinor,
+          label: `+${spExtraMinor} ${speciesRef.name} (Species)`,
+        });
+      }
     }
 
     // Species wound resistance (Aarak: falling, Hellborn: fire & heat, Zantari: ice & cold)
@@ -1752,6 +1958,36 @@ export function computeCharacterSheetModifiers(
         sourceName: speciesRef.name,
         label: `−1 wound step vs ${spRes}`,
         detail: `${speciesRef.name} (Species)`,
+      });
+    }
+
+    // Species No-GMI on natural 1 (Aarak, Cyborg, Dragonfolk, Elf, Gnome, Halfling, Mutant, Rigellian, Stelan, Vendeer)
+    const SPECIES_NO_GMI_FALLBACK: Record<string, string> = {
+      aarak: 'dodge',
+      cyborg: 'Might defense',
+      dragonfolk: 'block',
+      elf: 'Intellect defense',
+      gnome: 'dodge',
+      halfling: 'Stealth',
+      mutant: 'Might defense',
+      rigellian: 'Athletics',
+      stelan: 'Intellect defense',
+      vendeer: 'Recognizing motive',
+    };
+    const noGmiRaw = catalogSpecies?.noGmiDefense ?? SPECIES_NO_GMI_FALLBACK[speciesName];
+    if (noGmiRaw) {
+      const lowerNoGmi = noGmiRaw.toLowerCase();
+      let defenseKind: DefenseKind | undefined;
+      if (lowerNoGmi === 'dodge') defenseKind = 'dodge';
+      else if (lowerNoGmi === 'block') defenseKind = 'block';
+      else if (lowerNoGmi.includes('might')) defenseKind = 'might_endure';
+      else if (lowerNoGmi.includes('intellect')) defenseKind = 'intellect_resist';
+      noGmiOnNaturalOne.push({
+        sourceKind: 'species',
+        sourceId: spId,
+        sourceName: speciesRef.name,
+        label: `No GMI on 1: ${noGmiRaw} (${speciesRef.name})`,
+        ...(defenseKind ? { defenseKind } : { skillKeyword: lowerNoGmi }),
       });
     }
   }
@@ -1840,6 +2076,31 @@ export function computeCharacterSheetModifiers(
       });
     }
 
+    // Legacy Tough / Naive descriptor: recoveryBonus (+1)
+    // If already baked into character.recoveries.bonus (> 0), show in baseBreakdown; otherwise derive dynamically.
+    const descRecBonus =
+      catalogDesc?.recoveryBonus ??
+      (isLegacyDesc && (dName === 'tough' || dName === 'naive') ? 1 : 0);
+    if (descRecBonus > 0) {
+      if ((character.recoveries.bonus || 0) > 0) {
+        recoveryBaseBreakdown.push({
+          sourceKind: 'descriptor',
+          sourceId: dId,
+          sourceName: descRef.name,
+          value: descRecBonus,
+          label: `+${descRecBonus} ${descRef.name} (Descriptor)`,
+        });
+      } else {
+        recoveryBonusSources.push({
+          sourceKind: 'descriptor',
+          sourceId: dId,
+          sourceName: descRef.name,
+          value: descRecBonus,
+          label: `+${descRecBonus} ${descRef.name} (Descriptor)`,
+        });
+      }
+    }
+
     // Legacy Resilient descriptor: extra one-action recovery roll each day
     if (
       isLegacyDesc &&
@@ -1858,7 +2119,7 @@ export function computeCharacterSheetModifiers(
       });
     }
 
-    // Legacy Hardy descriptor: Almost Unstoppable (ignore 1 step wound hindrance) & Fast Healer (halve recovery time)
+    // Legacy Hardy descriptor: Almost Unstoppable (ignore 1 step wound hindrance), Fast Healer (½ recovery time), Ponderous
     if (
       isLegacyDesc &&
       (dName === 'hardy' ||
@@ -1879,14 +2140,32 @@ export function computeCharacterSheetModifiers(
         sourceName: descRef.name,
         label: `Fast Healer: ½ recovery time (${descRef.name})`,
       });
+      effortBonuses.push({
+        sourceKind: 'descriptor',
+        sourceId: `${dId}_ponderous`,
+        sourceName: descRef.name,
+        label: `Ponderous: +1 Speed cost on Speed Effort (${descRef.name})`,
+      });
     }
 
-    // Legacy Vicious descriptor: Bloodthirsty (+2 melee damage)
+    // Legacy Foolish descriptor: Carefree (roll twice, take higher) & Intellect Weakness (+1 Intellect cost)
+    if (isLegacyDesc && dName === 'foolish') {
+      effortBonuses.push({
+        sourceKind: 'descriptor',
+        sourceId: `${dId}_foolish`,
+        sourceName: descRef.name,
+        label: `Carefree (roll twice) · +1 Int spend (${descRef.name})`,
+      });
+    }
+
+    // Legacy Vicious descriptor: Bloodthirsty (+2 damage with any attack)
     if (
       isLegacyDesc &&
       (dName === 'vicious' ||
         (catalogDesc?.traits ?? []).some((t) =>
-          /\binflict\s+2\s+additional\s+points?\s+of\s+damage\s+with\s+melee\b/i.test(t.text)
+          /\binflict\s+2\s+additional\s+points?\s+of\s+damage\s+with\s+(?:any\s+attack|melee)\b/i.test(
+            t.text
+          )
         ))
     ) {
       weaponDamageBonuses.push({
@@ -1894,7 +2173,7 @@ export function computeCharacterSheetModifiers(
         sourceId: dId,
         sourceName: descRef.name,
         value: 2,
-        matchTraits: ['melee', 'unarmed'],
+        matchTraits: ['any'],
         label: `+2 ${descRef.name} (Bloodthirsty)`,
       });
     }
@@ -2067,6 +2346,7 @@ export function computeCharacterSheetModifiers(
       baseBonus: character.recoveries.bonus || 0,
       effectiveBonus: effectiveRecBonus,
       bonusSources: recoveryBonusSources,
+      baseBreakdown: recoveryBaseBreakdown,
       perStatExtra,
       conditionalNotes: recoveryConditionalNotes,
       slots: effectiveSlots,
@@ -2082,10 +2362,35 @@ export function computeCharacterSheetModifiers(
     weaponDamageBonuses,
     resistances,
     effortBonuses,
+    noGmiOnNaturalOne,
     abilityBadges,
     artifactBadges,
     unconfiguredChoices,
   };
+}
+
+export function getMatchingNoGmiRules(
+  rules: NoGmiRule[],
+  context: {
+    defenseKind?: DefenseKind;
+    isAttack?: boolean;
+    label?: string;
+    taskDescription?: string;
+  }
+): NoGmiRule[] {
+  const haystack = `${context.label ?? ''} ${context.taskDescription ?? ''}`.toLowerCase();
+  return rules.filter((r) => {
+    if (r.defenseKind && context.defenseKind && r.defenseKind === context.defenseKind) {
+      return true;
+    }
+    if (r.attacks && context.isAttack) {
+      return true;
+    }
+    if (r.skillKeyword && haystack.includes(r.skillKeyword.toLowerCase())) {
+      return true;
+    }
+    return false;
+  });
 }
 
 // ============================================================================

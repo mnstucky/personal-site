@@ -38,9 +38,10 @@ export type CatalogPickerKind =
 interface CatalogPickerModalProps {
   kind: CatalogPickerKind;
   characterGenre?: GenreId;
+  defaultApplyModifiers?: boolean;
   onClose: () => void;
   onSelectDescriptor?: (item: CatalogDescriptor, applyModifiers: boolean) => void;
-  onSelectSpecies?: (item: CatalogSpecies) => void;
+  onSelectSpecies?: (item: CatalogSpecies, applyModifiers: boolean) => void;
   onSelectType?: (item: CatalogType, applyProficiencies: boolean) => void;
   onSelectFocus?: (item: CatalogFocus) => void;
   onSelectSkill?: (item: CatalogSkill) => void;
@@ -66,6 +67,7 @@ const TITLES: Record<CatalogPickerKind, string> = {
 export function CatalogPickerModal({
   kind,
   characterGenre,
+  defaultApplyModifiers = false,
   onClose,
   onSelectDescriptor,
   onSelectSpecies,
@@ -78,7 +80,7 @@ export function CatalogPickerModal({
 }: CatalogPickerModalProps) {
   const [search, setSearch] = useState('');
   const [includeLegacy, setIncludeLegacy] = useState(false);
-  const [applyStats, setApplyStats] = useState(false);
+  const [applyStats, setApplyStats] = useState(defaultApplyModifiers);
   const [cypherCategory, setCypherCategory] = useState<'all' | CatalogCypherCategory>('all');
   const [cypherGenrePack, setCypherGenrePack] = useState<string>('all');
   const [artifactGenrePack, setArtifactGenrePack] = useState<string>('all');
@@ -317,7 +319,7 @@ export function CatalogPickerModal({
               )}
             </label>
           )}
-          {(kind === 'descriptor' || kind === 'type') && (
+          {(kind === 'descriptor' || kind === 'type' || kind === 'species') && (
             <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
@@ -327,7 +329,9 @@ export function CatalogPickerModal({
               />
               {kind === 'descriptor'
                 ? 'Also apply Pool/gear changes'
-                : 'Also merge proficiencies'}
+                : kind === 'species'
+                  ? 'Also apply species skills & traits'
+                  : 'Also merge proficiencies & wounds'}
             </label>
           )}
           {kind === 'cypher' && (
@@ -550,7 +554,7 @@ export function CatalogPickerModal({
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectSpecies?.(item);
+                      onSelectSpecies?.(item, applyStats);
                       onClose();
                     }}
                     className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"

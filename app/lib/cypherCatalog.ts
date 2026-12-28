@@ -407,6 +407,80 @@ export function applyDescriptorToCharacter(
   };
 }
 
+export function applySpeciesToCharacter(
+  character: CypherCharacter,
+  species: CatalogSpecies,
+  options?: {
+    chosenSkill?: string;
+    crdPack?: CypherCatalogPack | null;
+  }
+): CypherCharacter {
+  const nextSkills = [...character.skills];
+  const existingSkillNames = new Set(nextSkills.map((s) => s.name.trim().toLowerCase()));
+
+  const pushUniqueSkill = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || existingSkillNames.has(trimmed.toLowerCase())) return;
+    existingSkillNames.add(trimmed.toLowerCase());
+    const flags = options?.crdPack
+      ? isSkillNameCombatOrRestricted(trimmed, options.crdPack)
+      : {
+          isCombat: /\b(attack|attacking|defend|defense|block|dodge)\b/i.test(trimmed),
+          isTierRestricted: /\b(attack|attacking|defend|defense|block|dodge)\b/i.test(trimmed),
+        };
+    nextSkills.push({
+      id: makeId('sk'),
+      name: trimmed,
+      level: 'trained',
+      isCombatSkill: flags.isCombat,
+      isTierRestricted: flags.isTierRestricted,
+      tierRestrictionBypassed: true,
+    });
+  };
+
+  if (species.skill) {
+    const label = species.skillQualifier
+      ? `${species.skill} (${species.skillQualifier})`
+      : species.skill;
+    pushUniqueSkill(label);
+  }
+  const skillPick = options?.chosenSkill?.trim() || species.skillChoice?.[0];
+  if (skillPick) {
+    pushUniqueSkill(skillPick);
+  }
+  if (species.damage) {
+    pushUniqueSkill(`Attacking (${species.damage})`);
+  }
+  if (species.noGmiDefense) {
+    pushUniqueSkill(`Defense / No-GMI (${species.noGmiDefense})`);
+  }
+
+  const nextNotes = [character.notes?.trim() ?? ''];
+  if (species.resistance) {
+    const line = `Species resistance: ${species.resistance}`;
+    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+  }
+  for (const b of species.benefits ?? []) {
+    const line = `Species benefit (${species.name}): ${b}`;
+    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+  }
+
+  return {
+    ...character,
+    sentence: {
+      ...character.sentence,
+      species: {
+        id: species.id,
+        name: species.name,
+        summary: species.summary,
+        sourcePack: species.sourcePack,
+      },
+    },
+    skills: nextSkills,
+    notes: nextNotes.filter(Boolean).join('\n'),
+  };
+}
+
 // ============================================================================
 // Full 2026 Character Builder (for the Creation Wizard)
 // ============================================================================
@@ -422,6 +496,8 @@ export interface WizardBuildInput {
   descriptorSkillChoice?: string;
   selectedSpecies?: CatalogSpecies;
   speciesSkillChoice?: string;
+  /** Mutant species lets you choose any Tier 1 ability from any focus as your mutation */
+  mutantBonusAbility?: string;
   /** Human species lets you choose a second descriptor */
   secondaryDescriptor?: CatalogDescriptor;
   secondaryDescriptorPoolChoice?: StatName;
@@ -645,6 +721,12 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
 
   for (const abName of focusTier1Names) {
     addAbilityByName(abName, input.selectedFocus.sourcePack, 'focus');
+  }
+  if (
+    input.selectedSpecies?.name.toLowerCase() === 'mutant' &&
+    input.mutantBonusAbility?.trim()
+  ) {
+    addAbilityByName(input.mutantBonusAbility.trim(), 'crd_2026', 'focus');
   }
 
   // 6. Equipment

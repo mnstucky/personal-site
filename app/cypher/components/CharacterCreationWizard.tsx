@@ -27,6 +27,7 @@ import {
   matchesGenre,
   mergeCatalogEntries,
 } from '../../lib/cypherCatalog';
+import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import { FocusSkillTree } from './FocusSkillTree';
 
@@ -78,9 +79,10 @@ export function CharacterCreationWizard({
   const [descriptorPoolChoice, setDescriptorPoolChoice] = useState<StatName>('intellect');
   const [descriptorSkillChoice, setDescriptorSkillChoice] = useState('');
 
-  // Step 4: Species (+ optional Human 2nd Descriptor)
+  // Step 4: Species (+ optional Human 2nd Descriptor / Mutant bonus Tier 1 ability)
   const [selectedSpecies, setSelectedSpecies] = useState<CatalogSpecies | null>(null);
   const [speciesSkillChoice, setSpeciesSkillChoice] = useState('');
+  const [mutantBonusAbility, setMutantBonusAbility] = useState('');
   const [secondaryDescriptor, setSecondaryDescriptor] = useState<CatalogDescriptor | null>(null);
   const [secondaryDescPoolChoice, setSecondaryDescPoolChoice] = useState<StatName>('speed');
   const [secondaryDescSkillChoice, setSecondaryDescSkillChoice] = useState('');
@@ -182,6 +184,23 @@ export function CharacterCreationWizard({
   const flexRemaining = totalFlexAllowed - totalFlexSpent;
 
   const isHumanSelected = selectedSpecies?.name.toLowerCase() === 'human';
+  const isMutantSelected = selectedSpecies?.name.toLowerCase() === 'mutant';
+
+  const mutantTier1Options = useMemo(() => {
+    if (!crdPack || !isMutantSelected) return [];
+    const seen = new Set<string>();
+    const options: Array<{ name: string; focusName: string }> = [];
+    for (const fc of crdPack.foci) {
+      const t1 = fc.tiers.find((t) => t.tier === 1);
+      for (const ab of t1?.abilities ?? []) {
+        const key = ab.name.trim().toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        options.push({ name: ab.name, focusName: fc.name });
+      }
+    }
+    return options.sort((a, b) => a.name.localeCompare(b.name));
+  }, [crdPack, isMutantSelected]);
 
   // Live preview of the built character (on Step 6)
   const previewCharacter = useMemo(() => {
@@ -199,6 +218,7 @@ export function CharacterCreationWizard({
       descriptorSkillChoice,
       selectedSpecies: selectedSpecies ?? undefined,
       speciesSkillChoice,
+      mutantBonusAbility: isMutantSelected ? mutantBonusAbility || undefined : undefined,
       secondaryDescriptor: isHumanSelected ? (secondaryDescriptor ?? undefined) : undefined,
       secondaryDescriptorPoolChoice: secondaryDescPoolChoice,
       secondaryDescriptorSkillChoice: secondaryDescSkillChoice,
@@ -228,6 +248,8 @@ export function CharacterCreationWizard({
     descriptorSkillChoice,
     selectedSpecies,
     speciesSkillChoice,
+    isMutantSelected,
+    mutantBonusAbility,
     isHumanSelected,
     secondaryDescriptor,
     secondaryDescPoolChoice,
@@ -245,6 +267,14 @@ export function CharacterCreationWizard({
     background,
     includeStartingGear,
   ]);
+
+  const previewSheetMods = useMemo(
+    () =>
+      previewCharacter
+        ? computeCharacterSheetModifiers(previewCharacter, { crdPack, csrdPack })
+        : null,
+    [previewCharacter, crdPack, csrdPack]
+  );
 
   const previewConversionNotes = useMemo(
     () => (previewCharacter ? collectCharacterConversionNotes(previewCharacter) : []),
@@ -1119,6 +1149,26 @@ export function CharacterCreationWizard({
                   </div>
                 )}
 
+                {isMutantSelected && (
+                  <div className="pt-2 border-t border-zinc-800 space-y-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-violet-300 font-bold">
+                      Mutant Benefit: Choose a Bonus Tier 1 Focus Ability (Optional)
+                    </div>
+                    <select
+                      value={mutantBonusAbility}
+                      onChange={(e) => setMutantBonusAbility(e.target.value)}
+                      className={inputCls}
+                    >
+                      <option value="">None selected (pick any Tier 1 Focus ability)</option>
+                      {mutantTier1Options.map((opt) => (
+                        <option key={opt.name} value={opt.name}>
+                          {opt.name.replace(/-v\d+$/i, '')} — ({opt.focusName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 {isHumanSelected && (
                   <div className="pt-2 border-t border-zinc-800 space-y-2">
                     <div className="text-[10px] uppercase tracking-wider text-violet-300 font-bold">
@@ -1439,38 +1489,55 @@ export function CharacterCreationWizard({
                         {flexRemaining} remaining of {totalFlexAllowed}
                       </span>
                     </div>
-                    {(['might', 'speed', 'intellect'] as StatName[]).map((st) => (
-                      <div key={st} className="flex items-center justify-between gap-2">
-                        <span className="capitalize text-zinc-300 w-20">{st}</span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFlexPool((prev) => ({
-                                ...prev,
-                                [st]: Math.max(0, prev[st] - 1),
-                              }))
+                    {(['might', 'speed', 'intellect'] as StatName[]).map((st) => {
+                      const effStat = previewSheetMods?.stats[st];
+                      const effectiveMax = effStat?.effectiveMaxPool ?? previewCharacter.stats[st].maxPool;
+                      const poolBonus = effStat?.poolBonus ?? 0;
+                      return (
+                        <div key={st} className="flex items-center justify-between gap-2">
+                          <span className="capitalize text-zinc-300 w-20">{st}</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFlexPool((prev) => ({
+                                  ...prev,
+                                  [st]: Math.max(0, prev[st] - 1),
+                                }))
+                              }
+                              className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+                            >
+                              −
+                            </button>
+                            <span className="w-6 text-center font-bold">{flexPool[st]}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFlexPool((prev) => ({ ...prev, [st]: prev[st] + 1 }))
+                              }
+                              className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+                            >
+                              +
+                            </button>
+                          </div>
+                          <span
+                            className="text-zinc-400 text-[11px] w-32 text-right"
+                            title={
+                              poolBonus > 0 && effStat
+                                ? `Base ${effStat.baseMaxPool} + ${effStat.poolSources.map((s) => s.label).join(', ')}`
+                                : undefined
                             }
-                            className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
                           >
-                            −
-                          </button>
-                          <span className="w-6 text-center font-bold">{flexPool[st]}</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFlexPool((prev) => ({ ...prev, [st]: prev[st] + 1 }))
-                            }
-                            className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
-                          >
-                            +
-                          </button>
+                            Total: <strong className="text-zinc-100">{effectiveMax}</strong>
+                            {poolBonus > 0 && (
+                              <span className="ml-1 text-[9px] text-violet-300 font-semibold">
+                                (+{poolBonus})
+                              </span>
+                            )}
+                          </span>
                         </div>
-                        <span className="text-zinc-400 text-[11px] w-24 text-right">
-                          Total: <strong className="text-zinc-100">{previewCharacter.stats[st].maxPool}</strong>
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     {selectedType?.edge.choiceAmount ? (
                       <div className="pt-2 border-t border-zinc-800 flex flex-wrap items-center gap-1.5">
@@ -1576,22 +1643,157 @@ export function CharacterCreationWizard({
                     <div className="font-bold text-zinc-100">
                       {previewCharacter.name} — {sentencePreview}
                     </div>
-                    <div className="flex gap-2 text-[10px]">
-                      <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-rose-300">
-                        Wounds: {previewCharacter.wounds.minor.max}m /{' '}
-                        {previewCharacter.wounds.moderate.max}mod /{' '}
-                        {previewCharacter.wounds.major.max}maj
+                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                      <span
+                        className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-rose-300"
+                        title={
+                          previewSheetMods
+                            ? [
+                                ...previewSheetMods.wounds.minor.baseBreakdown,
+                                ...previewSheetMods.wounds.minor.bonusSources,
+                                ...previewSheetMods.wounds.moderate.baseBreakdown,
+                                ...previewSheetMods.wounds.moderate.bonusSources,
+                                ...previewSheetMods.wounds.major.bonusSources,
+                              ]
+                                .map((s) => s.label)
+                                .join(', ') || undefined
+                            : undefined
+                        }
+                      >
+                        Wounds:{' '}
+                        {previewSheetMods?.wounds.minor.effectiveMax ??
+                          previewCharacter.wounds.minor.max}
+                        m /{' '}
+                        {previewSheetMods?.wounds.moderate.effectiveMax ??
+                          previewCharacter.wounds.moderate.max}
+                        mod /{' '}
+                        {previewSheetMods?.wounds.major.effectiveMax ??
+                          previewCharacter.wounds.major.max}
+                        maj
                       </span>
+                      {(() => {
+                        const effRecBonus = previewSheetMods?.recoveries.effectiveBonus ?? 0;
+                        const totalRec = previewCharacter.tier + effRecBonus;
+                        const recSources = [
+                          ...(previewSheetMods?.recoveries.baseBreakdown ?? []),
+                          ...(previewSheetMods?.recoveries.bonusSources ?? []),
+                        ];
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded border ${
+                              effRecBonus > 0
+                                ? 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200 font-semibold'
+                                : 'bg-zinc-950 border-zinc-700 text-zinc-300'
+                            }`}
+                            title={
+                              recSources.length > 0
+                                ? `Tier ${previewCharacter.tier} + ${recSources.map((s) => s.label).join(', ')}`
+                                : undefined
+                            }
+                          >
+                            Recovery: 1d6 + {totalRec}
+                            {effRecBonus !== 0
+                              ? ` (${effRecBonus > 0 ? `+${effRecBonus}` : effRecBonus})`
+                              : ''}
+                          </span>
+                        );
+                      })()}
                       <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-700 text-zinc-300">
-                        Cyphers: {previewCharacter.cypherLimit}
+                        Cyphers:{' '}
+                        {previewSheetMods?.cypherLimit.effectiveLimit ??
+                          previewCharacter.cypherLimit}
+                        {previewSheetMods && previewSheetMods.cypherLimit.conditionalExtra > 0
+                          ? ` + ${previewSheetMods.cypherLimit.conditionalExtra}`
+                          : ''}
                       </span>
                     </div>
                   </div>
+                  {previewSheetMods &&
+                    (previewSheetMods.recoveries.bonusSources.length > 0 ||
+                      previewSheetMods.recoveries.baseBreakdown.length > 0 ||
+                      previewSheetMods.recoveries.perStatExtra.might.amount > 0 ||
+                      previewSheetMods.recoveries.perStatExtra.speed.amount > 0 ||
+                      previewSheetMods.recoveries.perStatExtra.intellect.amount > 0 ||
+                      previewSheetMods.resistances.length > 0 ||
+                      previewSheetMods.noGmiOnNaturalOne.length > 0 ||
+                      previewSheetMods.wounds.minor.bonusMax > 0 ||
+                      previewSheetMods.wounds.moderate.bonusMax > 0 ||
+                      previewSheetMods.wounds.major.bonusMax > 0) && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {[
+                          ...previewSheetMods.recoveries.baseBreakdown,
+                          ...previewSheetMods.recoveries.bonusSources,
+                        ].map((src, idx) => (
+                          <span
+                            key={`wiz-rec-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/70 text-emerald-200"
+                          >
+                            Recovery: {src.label}
+                          </span>
+                        ))}
+                        {(['might', 'speed', 'intellect'] as StatName[]).map((st) =>
+                          previewSheetMods.recoveries.perStatExtra[st].sources.map((src, idx) => (
+                            <span
+                              key={`wiz-recstat-${st}-${src.sourceId}-${idx}`}
+                              className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300"
+                            >
+                              Recovery: {src.label}
+                            </span>
+                          ))
+                        )}
+                        {previewSheetMods.wounds.minor.bonusSources.map((src, idx) => (
+                          <span
+                            key={`wiz-wm-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/70 text-violet-200"
+                          >
+                            +{src.value} Minor Wound ({src.sourceName})
+                          </span>
+                        ))}
+                        {previewSheetMods.wounds.moderate.bonusSources.map((src, idx) => (
+                          <span
+                            key={`wiz-wmod-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/70 text-violet-200"
+                          >
+                            +{src.value} Moderate Wound ({src.sourceName})
+                          </span>
+                        ))}
+                        {previewSheetMods.wounds.major.bonusSources.map((src, idx) => (
+                          <span
+                            key={`wiz-wmaj-${src.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/70 text-violet-200"
+                          >
+                            +{src.value} Major Wound ({src.sourceName})
+                          </span>
+                        ))}
+                        {previewSheetMods.resistances.map((r, idx) => (
+                          <span
+                            key={`wiz-res-${r.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/40 border border-sky-800/60 text-sky-200"
+                          >
+                            {r.label}
+                            {r.detail ? ` · ${r.detail}` : ''}
+                          </span>
+                        ))}
+                        {previewSheetMods.noGmiOnNaturalOne.map((r, idx) => (
+                          <span
+                            key={`wiz-nogmi-${r.sourceId}-${idx}`}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-200"
+                          >
+                            {r.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   <div className="text-[10px] text-zinc-400">
                     <strong>Proficiencies:</strong>{' '}
-                    {previewCharacter.proficiencies
-                      .map((p) => PROFICIENCY_LABELS[p])
-                      .join(', ')}
+                    {[
+                      ...(previewSheetMods?.proficiencies.effective ??
+                        previewCharacter.proficiencies
+                      ).map((p) => PROFICIENCY_LABELS[p]),
+                      ...(previewSheetMods?.proficiencies.customWeapons ?? []).map(
+                        (cw) => `${cw.label} (${cw.sourceName})`
+                      ),
+                    ].join(', ')}
                   </div>
                   {previewCharacter.skills.length > 0 && (
                     <div className="text-[10px] text-zinc-400">
@@ -1606,36 +1808,51 @@ export function CharacterCreationWizard({
                       Abilities You&apos;ll Get ({previewCharacter.abilities.length})
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {previewCharacter.abilities.map((ab) => (
-                        <div
-                          key={ab.id}
-                          className={`p-2 rounded border space-y-0.5 ${
-                            ab.sourcePack === 'csrd_2015'
-                              ? 'bg-amber-950/25 border-amber-800/70'
-                              : 'bg-zinc-950 border-zinc-700'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                            <span className="font-bold text-zinc-100">
-                              {ab.name}
-                              {ab.grantedBy && (
-                                <span className="ml-1.5 text-[9px] font-normal uppercase text-zinc-500">
-                                  {ab.grantedBy}
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[9px] text-zinc-400">
-                              {ab.cost && ab.cost.amount > 0
-                                ? `${ab.cost.amount}${ab.cost.scalable ? '+' : ''} ${ab.cost.stat.slice(0, 3).toUpperCase()} · `
-                                : 'Passive / 0 · '}
-                              {formatActionTimingLabel(ab.actionTiming)}
-                            </span>
+                      {previewCharacter.abilities.map((ab) => {
+                        const abBadges = previewSheetMods?.abilityBadges[ab.id] ?? [];
+                        return (
+                          <div
+                            key={ab.id}
+                            className={`p-2 rounded border space-y-0.5 ${
+                              ab.sourcePack === 'csrd_2015'
+                                ? 'bg-amber-950/25 border-amber-800/70'
+                                : 'bg-zinc-950 border-zinc-700'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                              <span className="font-bold text-zinc-100">
+                                {ab.name}
+                                {ab.grantedBy && (
+                                  <span className="ml-1.5 text-[9px] font-normal uppercase text-zinc-500">
+                                    {ab.grantedBy}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[9px] text-zinc-400">
+                                {ab.cost && ab.cost.amount > 0
+                                  ? `${ab.cost.amount}${ab.cost.scalable ? '+' : ''} ${ab.cost.stat.slice(0, 3).toUpperCase()} · `
+                                  : 'Passive / 0 · '}
+                                {formatActionTimingLabel(ab.actionTiming)}
+                              </span>
+                            </div>
+                            {abBadges.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {abBadges.map((b) => (
+                                  <span
+                                    key={b}
+                                    className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-700/60 text-sky-200"
+                                  >
+                                    Sheet · {b}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <p className="text-[10px] leading-relaxed text-zinc-400">
+                              {ab.description}
+                            </p>
                           </div>
-                          <p className="text-[10px] leading-relaxed text-zinc-400">
-                            {ab.description}
-                          </p>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                   {previewConversionNotes.length > 0 && (

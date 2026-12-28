@@ -35,12 +35,14 @@ import {
 
 import {
   applyDescriptorToCharacter,
+  applySpeciesToCharacter,
   catalogAbilityToCharacterAbility,
   catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
   catalogSkillToSkillEntry,
 } from '../../lib/cypherCatalog';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
+import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import {
   CatalogPickerModal,
   type CatalogPickerKind,
@@ -87,7 +89,14 @@ export function CharacterSheetEditor({
     () => character ?? createDefaultCypherCharacter()
   );
   const [pickerKind, setPickerKind] = useState<CatalogPickerKind | null>(null);
-  const sheetMods = computeCharacterSheetModifiers(form);
+  const needsLegacyCatalog =
+    form.sentence.focus.sourcePack === 'csrd_2015' ||
+    form.sentence.type.sourcePack === 'csrd_2015' ||
+    form.sentence.descriptor.sourcePack === 'csrd_2015' ||
+    form.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
+    Boolean(form.sentence.flavor);
+  const { crdPack, csrdPack } = useCypherCatalog(needsLegacyCatalog);
+  const sheetMods = computeCharacterSheetModifiers(form, { crdPack, csrdPack });
 
   const updateStat = (stat: StatName, field: 'currentPool' | 'maxPool' | 'edge', value: number) => {
     setForm((prev) => ({
@@ -507,7 +516,7 @@ export function CharacterSheetEditor({
                 className={inputCls}
               />
             </Field>
-            <Field label="Rec. Bonus">
+            <Field label="Rec. (Base)">
               <input
                 type="number"
                 value={form.recoveries.bonus}
@@ -523,7 +532,8 @@ export function CharacterSheetEditor({
           </div>
           {(sheetMods.cypherLimit.effectiveLimit !== form.cypherLimit ||
             sheetMods.cypherLimit.conditionalExtra > 0 ||
-            sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus) && (
+            sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus ||
+            sheetMods.recoveries.baseBreakdown.length > 0) && (
             <div className="text-[9px] text-violet-300 space-y-0.5">
               {(sheetMods.cypherLimit.effectiveLimit !== form.cypherLimit ||
                 sheetMods.cypherLimit.conditionalExtra > 0) && (
@@ -542,10 +552,22 @@ export function CharacterSheetEditor({
                   )
                 </div>
               )}
-              {sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus && (
-                <div>
-                  Effective Recovery Bonus: +{sheetMods.recoveries.effectiveBonus} (
-                  {sheetMods.recoveries.bonusSources.map((s) => s.label).join(', ')})
+              {(sheetMods.recoveries.effectiveBonus !== form.recoveries.bonus ||
+                sheetMods.recoveries.baseBreakdown.length > 0) && (
+                <div className="text-emerald-300">
+                  Effective Recovery Roll: 1d6 + {form.tier + sheetMods.recoveries.effectiveBonus}{' '}
+                  (Tier {form.tier}{' '}
+                  {sheetMods.recoveries.effectiveBonus >= 0
+                    ? `+ ${sheetMods.recoveries.effectiveBonus}`
+                    : `− ${Math.abs(sheetMods.recoveries.effectiveBonus)}`}
+                  :{' '}
+                  {[
+                    ...sheetMods.recoveries.baseBreakdown,
+                    ...sheetMods.recoveries.bonusSources,
+                  ]
+                    .map((s) => s.label)
+                    .join(', ')}
+                  )
                 </div>
               )}
             </div>
@@ -1790,10 +1812,11 @@ export function CharacterSheetEditor({
         <CatalogPickerModal
           kind={pickerKind}
           characterGenre={form.genre}
+          defaultApplyModifiers={isNew}
           onClose={() => setPickerKind(null)}
           onSelectDescriptor={(desc, applyModifiers) => {
             if (applyModifiers) {
-              setForm((prev) => applyDescriptorToCharacter(prev, desc));
+              setForm((prev) => applyDescriptorToCharacter(prev, desc, { crdPack: crdPack ?? undefined }));
             } else {
               setForm((prev) => ({
                 ...prev,
@@ -1811,26 +1834,47 @@ export function CharacterSheetEditor({
               }));
             }
           }}
-          onSelectSpecies={(sp) => {
-            setForm((prev) => ({
-              ...prev,
-              sentence: {
-                ...prev.sentence,
-                species: {
-                  id: sp.id,
-                  name: sp.name,
-                  summary: sp.summary,
-                  sourcePack: sp.sourcePack,
+          onSelectSpecies={(sp, applyModifiers) => {
+            if (applyModifiers) {
+              setForm((prev) => applySpeciesToCharacter(prev, sp, { crdPack }));
+            } else {
+              setForm((prev) => ({
+                ...prev,
+                sentence: {
+                  ...prev.sentence,
+                  species: {
+                    id: sp.id,
+                    name: sp.name,
+                    summary: sp.summary,
+                    sourcePack: sp.sourcePack,
+                  },
                 },
-              },
-            }));
+              }));
+            }
           }}
-          onSelectType={(tp, applyProficiencies) => {
+          onSelectType={(tp, applyModifiers) => {
             setForm((prev) => ({
               ...prev,
-              proficiencies: applyProficiencies
+              proficiencies: applyModifiers
                 ? [...new Set([...prev.proficiencies, ...tp.proficiencies])]
                 : prev.proficiencies,
+              cypherLimit:
+                applyModifiers && tp.cypherLimit
+                  ? Math.max(prev.cypherLimit, tp.cypherLimit)
+                  : prev.cypherLimit,
+              wounds: applyModifiers
+                ? {
+                    ...prev.wounds,
+                    minor: {
+                      ...prev.wounds.minor,
+                      max: Math.max(prev.wounds.minor.max, 3 + (tp.woundsBonus.minor || 0)),
+                    },
+                    moderate: {
+                      ...prev.wounds.moderate,
+                      max: Math.max(prev.wounds.moderate.max, 3 + (tp.woundsBonus.moderate || 0)),
+                    },
+                  }
+                : prev.wounds,
               sentence: {
                 ...prev.sentence,
                 type: {
