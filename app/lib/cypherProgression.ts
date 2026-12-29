@@ -26,7 +26,7 @@ import {
   findAbilityByName,
   findSkillByName,
 } from './cypherCatalog';
-import { clampTier, makeId } from './cypherRules';
+import { clampTier, getAdvancementResourcePoints, makeId } from './cypherRules';
 import { inferSkillStat } from './skillAndAbilityRules';
 
 const STAT_LABELS: Record<StatName, string> = {
@@ -652,13 +652,15 @@ export type AdvancementPayload =
     }
   | {
       type: 'skill_training';
-      mode: 'new_skill' | 'upgrade_skill' | 'cancel_inability';
+      mode: 'new_skill' | 'upgrade_skill' | 'cancel_inability' | 'train_ability';
       /** Required when mode === 'new_skill' */
       newSkillName?: string;
       newSkillStat?: StatName;
       bypassTierRestriction?: boolean;
       /** Required when mode === 'upgrade_skill' or 'cancel_inability' */
       targetSkillId?: string;
+      /** Required when mode === 'train_ability' */
+      targetAbilityId?: string;
     }
   | {
       type: 'other';
@@ -666,6 +668,8 @@ export type AdvancementPayload =
       /** For otherKind === 'focus_ability' */
       focusAbilityName?: string;
       focusSourcePack?: CatalogSourcePack;
+      /** For otherKind === 'genre_ability' */
+      genreAbilityName?: string;
       /** For otherKind === 'type_ability' */
       typeAbilityName?: string;
       typeAbilitySource?: 'type' | 'flavor';
@@ -677,6 +681,8 @@ export type AdvancementPayload =
 export interface ApplyAdvancementOptions {
   paymentMode: 'xp' | 'gm_advance';
   grantResourcePoint: boolean;
+  /** Allow taking more than one 'other' advancement in the same tier (house rule / GM override). */
+  gmOverrideOtherLimit?: boolean;
   crdPack?: CypherCatalogPack | null;
   csrdPack?: CypherCatalogPack | null;
 }
@@ -748,17 +754,23 @@ export function applyAdvancementChoice(
     };
   }
 
-  // Standard 4 slots can each be taken once per tier; 'other' can fill any remaining slot
+  // Per OG-CRD, each main advancement AND the 'other' slot can each be taken once per tier
+  // (unless the GM explicitly overrides the 'other' limit).
   if (
-    payload.type !== 'other' &&
-    currentRecord.completedChoices.some((c) => c.type === payload.type)
+    currentRecord.completedChoices.some((c) => c.type === payload.type) &&
+    !(payload.type === 'other' && options.gmOverrideOtherLimit)
   ) {
     return {
       character,
       summary: '',
-      error: `You already completed this advancement in Tier ${character.tier}.`,
+      error:
+        payload.type === 'other'
+          ? `You already used your "Other" advancement in Tier ${character.tier} (enable GM override to allow another).`
+          : `You already completed this advancement in Tier ${character.tier}.`,
     };
   }
+
+  const rpToGrant = options.grantResourcePoint ? getAdvancementResourcePoints(character.tier) : 0;
 
   let next: CypherCharacter = {
     ...character,
@@ -784,14 +796,15 @@ export function applyAdvancementChoice(
     advancement: {
       ...character.advancement,
       xpCurrent: character.advancement.xpCurrent - xpCost,
-      resourcePoints:
-        character.advancement.resourcePoints + (options.grantResourcePoint ? 1 : 0),
+      resourcePoints: character.advancement.resourcePoints + rpToGrant,
     },
   };
 
   let detail = '';
   let otherKind: OtherAdvancementKind | undefined;
-  const appliedDelta: AppliedAdvancementDelta = {};
+  const appliedDelta: AppliedAdvancementDelta = {
+    ...(rpToGrant > 0 ? { grantedResourcePoints: rpToGrant } : {}),
+  };
 
   switch (payload.type) {
     case 'increase_capabilities': {
@@ -870,6 +883,17 @@ export function applyAdvancementChoice(
         next.skills.push(newSkill);
         detail = `Skill Training (Trained: ${cleanName})`;
         appliedDelta.addedSkillId = newSkill.id;
+      } else if (payload.mode === 'train_ability') {
+        const targetAb = next.abilities.find((a) => a.id === payload.targetAbilityId);
+        if (!targetAb) {
+          return { character, summary: '', error: 'Select an ability that requires a roll.' };
+        }
+        if (targetAb.isTrained) {
+          return { character, summary: '', error: `${targetAb.name} is already trained.` };
+        }
+        targetAb.isTrained = true;
+        detail = `Skill Training (Trained Ability: ${targetAb.name})`;
+        appliedDelta.trainedAbilityId = targetAb.id;
       } else if (payload.mode === 'cancel_inability') {
         const target = next.skills.find((s) => s.id === payload.targetSkillId);
         if (!target || target.level !== 'inability') {
@@ -950,6 +974,31 @@ export function applyAdvancementChoice(
           appliedDelta.addedFocusNodeName = nodeName;
           break;
         }
+        case 'genre_ability': {
+          if (character.tier < 3 && !options.gmOverrideOtherLimit) {
+            return {
+              character,
+              summary: '',
+              error: 'Genre abilities require Tier 3+ per OG-CRD rules (enable GM override to allow earlier).',
+            };
+          }
+          const abName = payload.genreAbilityName?.trim();
+          if (!abName) {
+            return { character, summary: '', error: 'Select or enter a Genre ability name.' };
+          }
+          const newAb = buildAbilityRecordFromCatalog(
+            abName,
+            'crd_2026',
+            character.tier,
+            'manual',
+            options.crdPack,
+            options.csrdPack
+          );
+          next.abilities.push(newAb);
+          detail = `Other: Genre Ability (${newAb.name})`;
+          appliedDelta.addedAbilityId = newAb.id;
+          break;
+        }
         case 'type_ability': {
           const abName = payload.typeAbilityName?.trim();
           if (!abName) {
@@ -987,7 +1036,11 @@ export function applyAdvancementChoice(
     detail,
     xpCost,
     paymentMode: options.paymentMode,
-    grantedResourcePoint: options.grantResourcePoint,
+    grantedResourcePoint: rpToGrant > 0,
+    ...(rpToGrant > 0 ? { grantedResourcePoints: rpToGrant } : {}),
+    ...(payload.type === 'other' && options.gmOverrideOtherLimit
+      ? { gmOverrideOtherLimit: true }
+      : {}),
     ...(otherKind ? { otherKind } : {}),
     appliedDelta,
   };
@@ -1002,7 +1055,7 @@ export function applyAdvancementChoice(
   };
 
   const costLabel = xpCost > 0 ? `-${xpCost} XP` : 'GM Advance';
-  const rpLabel = options.grantResourcePoint ? ', +1 RP' : '';
+  const rpLabel = rpToGrant > 0 ? `, +${rpToGrant} RP` : '';
   return {
     character: next,
     summary: `${detail} (${costLabel}${rpLabel})`,
@@ -1023,6 +1076,11 @@ export function undoAdvancementChoice(
   if (!target) {
     return { character, summary: '', error: 'Advancement entry not found.' };
   }
+
+  const rpToRefund =
+    target.appliedDelta?.grantedResourcePoints ??
+    target.grantedResourcePoints ??
+    (target.grantedResourcePoint ? 1 : 0);
 
   const next: CypherCharacter = {
     ...character,
@@ -1048,10 +1106,7 @@ export function undoAdvancementChoice(
     advancement: {
       ...character.advancement,
       xpCurrent: character.advancement.xpCurrent + (target.xpCost || 0),
-      resourcePoints: Math.max(
-        0,
-        character.advancement.resourcePoints - (target.grantedResourcePoint ? 1 : 0)
-      ),
+      resourcePoints: Math.max(0, character.advancement.resourcePoints - rpToRefund),
       tierHistory: upsertTierHistory(
         character.advancement.tierHistory,
         character.tier,
@@ -1090,6 +1145,12 @@ export function undoAdvancementChoice(
     if (delta.addedAbilityId) {
       next.abilities = next.abilities.filter((a) => a.id !== delta.addedAbilityId);
     }
+    if (delta.trainedAbilityId) {
+      const ab = next.abilities.find((a) => a.id === delta.trainedAbilityId);
+      if (ab) {
+        ab.isTrained = false;
+      }
+    }
     if (delta.addedFocusNodeName) {
       const norm = normalizeAbilityKey(delta.addedFocusNodeName);
       next.sentence.focus.chosenNodeIds = (next.sentence.focus.chosenNodeIds ?? []).filter(
@@ -1112,7 +1173,7 @@ export function undoAdvancementChoice(
 
   return {
     character: next,
-    summary: `Undid ${target.detail}${target.xpCost > 0 ? ` (+${target.xpCost} XP refunded)` : ''}`,
+    summary: `Undid ${target.detail}${target.xpCost > 0 ? ` (+${target.xpCost} XP refunded)` : ''}${rpToRefund > 0 ? ` (−${rpToRefund} RP)` : ''}`,
   };
 }
 

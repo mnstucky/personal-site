@@ -13,6 +13,7 @@ import {
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
+  PRESET_GM_MODIFIERS,
   applyWound,
   buildDiegeticDifficultyCue,
   buildGmTaskPreset,
@@ -21,8 +22,11 @@ import {
   formatDefenseConsequence,
   getArmorModifiers,
   getSkillSteps,
+  getWeaponAttackMode,
   isBaseDifficultyLocked,
   isNpcDefeated,
+  isRollBetter,
+  isWeaponExplosive,
   makeId,
   removeWound,
   rollD20,
@@ -91,7 +95,6 @@ export function DiceRollerModal({
 }: DiceRollerModalProps) {
   const gmTask = preset?.gmTask;
   const isRetry = !!gmTask?.isRetry;
-  const isLuckyShot = !!gmTask?.isLuckyShot;
   const isInitiative = gmTask?.taskType === 'initiative';
 
   const initialWeapon = preset?.weaponId
@@ -99,6 +102,10 @@ export function DiceRollerModal({
         (w) => w.id === preset.weaponId
       )
     : undefined;
+  const initialIsExplosive =
+    !!preset?.isAreaAttack ||
+    (initialWeapon ? isWeaponExplosive(initialWeapon) : false) ||
+    (preset?.weaponTraits?.some((t) => t.toLowerCase() === 'explosive') ?? false);
 
   const initialSkillMatch = getMatchingSkillsForRoll(character, {
     kind: preset?.kind ?? 'task',
@@ -133,11 +140,25 @@ export function DiceRollerModal({
   const [assetSteps, setAssetSteps] = useState<number>(preset?.assetSteps ?? 0);
   const [effortLevels, setEffortLevels] = useState<number>(preset?.effortLevels ?? 0);
   const [effortForDamage, setEffortForDamage] = useState<number>(0);
-  const presetSituational = preset?.situationalSteps ?? 0;
+  const [effortForEffect, setEffortForEffect] = useState<number>(0);
+  // Stateful base situational steps so switching Dodge <-> Block replaces instead of double-counting!
+  const [baseSituationalSteps, setBaseSituationalSteps] = useState<number>(
+    preset?.situationalSteps ?? 0
+  );
   const [extraSituational, setExtraSituational] = useState<number>(0);
+  const [selectedPresetModLabels, setSelectedPresetModLabels] = useState<string[]>([]);
+  const [showPresetMods, setShowPresetMods] = useState<boolean>(false);
+  const [showCyphersDrawer, setShowCyphersDrawer] = useState<boolean>(false);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
-  const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
+  const [isAreaAttack, setIsAreaAttack] = useState<boolean>(
+    !!gmTask?.isAreaAttack || initialIsExplosive
+  );
+  const [isLuckyShotLocal, setIsLuckyShotLocal] = useState<boolean>(
+    !!preset?.isLuckyShot
+  );
+  const isLuckyShot = !!gmTask?.isLuckyShot || isLuckyShotLocal;
+  const [allowUnawareEase, setAllowUnawareEase] = useState<boolean>(false);
   const [weaponBaseDamage, setWeaponBaseDamage] = useState<number>(preset?.weaponBaseDamage ?? 0);
   const [chosenNaturalMode, setChosenNaturalMode] = useState<'damage' | 'effect'>('damage');
   const [autoSpendPool, setAutoSpendPool] = useState<boolean>(true);
@@ -150,9 +171,11 @@ export function DiceRollerModal({
   const [consequenceApplied, setConsequenceApplied] = useState<string | null>(null);
   const [lastRoll, setLastRoll] = useState<DiceRollOutcomeState | null>(null);
   const [enablerOverrides, setEnablerOverrides] = useState<Record<string, boolean>>({});
+  const [xpSpentOnTaskLuckyShot, setXpSpentOnTaskLuckyShot] = useState<boolean>(false);
 
   const isDefenseRoll = preset?.kind === 'defense' || !!activeDefenseKind;
   const isAutoHit = !!gmTask?.defenseAutoHit;
+  const unawareNoEaseActive = !!gmTask?.defenseUnawareNoEase && !allowUnawareEase;
   const equippedShield =
     (character.inventory?.shields ?? []).find(
       (s) => s.equipped && s.status !== 'broken'
@@ -163,6 +186,12 @@ export function DiceRollerModal({
         (w) => w.id === preset.weaponId
       )
     : undefined;
+  const isMeleeWeapon = !!activeWeapon && getWeaponAttackMode(activeWeapon) === 'melee';
+  const activeAbility = preset?.abilityId
+    ? character.abilities.find((a) => a.id === preset.abilityId)
+    : undefined;
+  const abilityTrainedSteps =
+    preset?.abilityTrained || activeAbility?.isTrained ? 1 : 0;
 
   const rollContext = {
     kind: preset?.kind ?? 'task',
@@ -187,20 +216,27 @@ export function DiceRollerModal({
     enablerOverrides[mod.abilityId] ?? mod.defaultEnabled;
 
   const activeEnablers = applicableEnablers.filter(isEnablerEnabled);
-  const totalAppliedEffort = effortLevels + effortForDamage;
+  const effectiveEffortEaseInput = unawareNoEaseActive ? 0 : effortLevels;
+  const totalAppliedEffort = effectiveEffortEaseInput + effortForDamage + effortForEffect;
 
-  const enablerEaseSteps = activeEnablers.reduce((sum, m) => sum + m.effect.easeSteps, 0);
-  const enablerAssetSteps = activeEnablers.reduce((sum, m) => sum + m.effect.assetSteps, 0);
+  const enablerEaseSteps = unawareNoEaseActive
+    ? 0
+    : activeEnablers.reduce((sum, m) => sum + m.effect.easeSteps, 0);
+  const enablerAssetSteps = unawareNoEaseActive
+    ? 0
+    : activeEnablers.reduce((sum, m) => sum + m.effect.assetSteps, 0);
   const enablerDamageBonus = isAttack
     ? activeEnablers.reduce(
         (sum, m) => sum + (m.damageAlreadyInWeaponBase ? 0 : m.effect.damageBonus),
         0
       )
     : 0;
-  const enablerFreeEffort = activeEnablers.reduce((sum, m) => {
-    if (m.effect.requiresEffort && totalAppliedEffort < 1) return sum;
-    return sum + m.resolvedFreeEffortLevels;
-  }, 0);
+  const enablerFreeEffort = unawareNoEaseActive
+    ? 0
+    : activeEnablers.reduce((sum, m) => {
+        if (m.effect.requiresEffort && totalAppliedEffort < 1) return sum;
+        return sum + m.resolvedFreeEffortLevels;
+      }, 0);
 
   let sameStatEnablerCost = 0;
   const otherStatRawCosts: Partial<Record<StatName, number>> = {};
@@ -250,9 +286,20 @@ export function DiceRollerModal({
           : 0
     );
     setSelectedSkillId(nextSkillMatch.autoSkill?.id ?? null);
-    setExtraSituational(rebuilt.situationalSteps);
+    setAssetSteps(rebuilt.assetSteps);
+    setBaseSituationalSteps(rebuilt.situationalSteps);
     setDefenseNotes(rebuilt.situationalNotes);
     setLabel(rebuilt.label);
+  };
+
+  const togglePresetModifier = (modLabel: string, modSteps: number) => {
+    setSelectedPresetModLabels((prev) => {
+      const has = prev.includes(modLabel);
+      // Note: PRESET_GM_MODIFIERS uses positive steps for hinder, negative for ease;
+      // extraSituational uses positive for ease, negative for hinder.
+      setExtraSituational((curr) => (has ? curr + modSteps : curr - modSteps));
+      return has ? prev.filter((l) => l !== modLabel) : [...prev, modLabel];
+    });
   };
 
   const selectedTarget =
@@ -274,7 +321,14 @@ export function DiceRollerModal({
   const showDifficultySlider = !needsTargetStep && !difficultyLocked;
 
   const armorMods = getArmorModifiers(character, sheetMods);
-  const majorWounds = sheetMods.wounds.effectiveMajorWoundPenalty;
+  const effectiveMajorWoundPenalty = sheetMods.wounds.effectiveMajorWoundPenalty;
+  const lastModerateWoundPenalty = sheetMods.wounds.lastModerateWoundPenalty;
+  const ignoredWoundReduction = sheetMods.wounds.ignoredMajorWoundHindrance;
+  const combinedWoundPenalty = sheetMods.wounds.effectiveTotalWoundPenalty;
+  // Pass pre-reduced total penalty through majorWounds and 0 for moderate so ignored-penalty
+  // abilities cleanly reduce either major or last-moderate hindrance once.
+  const effectiveTotalForCalc = combinedWoundPenalty;
+  const majorWounds = effectiveMajorWoundPenalty;
 
   // Automatic unproficient armor penalty applies to Speed tasks in general (not just Dodge if Dodge is already accounted for)
   const autoArmorSpeedPenalty =
@@ -282,8 +336,9 @@ export function DiceRollerModal({
       ? -armorMods.unproficientSpeedPenalty
       : 0;
 
-  const guardingEase = isDefenseRoll && isGuarding ? 1 : 0;
+  const guardingEase = isDefenseRoll && isGuarding && !unawareNoEaseActive ? 1 : 0;
   const targetGuardingPenalty = isAttack && selectedTarget?.guarding ? -1 : 0;
+  const localLuckyShotHinder = !gmTask?.isLuckyShot && isLuckyShotLocal ? -4 : 0;
 
   const activeEffectsSteps = applyActiveEffects
     ? (character.activeEffects ?? []).reduce(
@@ -292,48 +347,66 @@ export function DiceRollerModal({
       )
     : 0;
 
-  const combinedSituational =
-    presetSituational +
+  const rawCombinedSituational =
+    baseSituationalSteps +
     extraSituational +
     autoArmorSpeedPenalty +
     guardingEase +
     targetGuardingPenalty +
+    localLuckyShotHinder +
     activeEffectsSteps +
     enablerEaseSteps;
+
+  // When unaware & no ease is enforced, keep hindrances (< 0) and block player-controlled positive easing.
+  const effectiveSkillSteps = unawareNoEaseActive
+    ? Math.min(0, skillSteps)
+    : skillSteps + abilityTrainedSteps;
+  const effectiveAssetSteps = unawareNoEaseActive ? 0 : assetSteps + enablerAssetSteps;
+  const combinedSituational = unawareNoEaseActive
+    ? Math.min(0, rawCombinedSituational)
+    : rawCombinedSituational;
 
   const effectiveAbilityCost = abilityCost + sameStatEnablerCost;
   const effectiveWeaponBaseDamage = weaponBaseDamage + enablerDamageBonus;
   const dmgPerEffort = isAreaAttack ? 2 : 3;
-  const effortDamageBonus = effortForDamage * dmgPerEffort;
-  const combinedAssets = assetSteps + enablerAssetSteps;
 
   const statBlock = character.stats[stat];
   const effectiveStatEdge = sheetMods.stats[stat].effectiveEdge;
 
   const calc = calculateTaskRoll({
     baseDifficulty,
-    skillSteps,
-    assetSteps: combinedAssets,
-    effortLevels,
-    effortForDamageOrOther: effortForDamage,
+    skillSteps: effectiveSkillSteps,
+    assetSteps: effectiveAssetSteps,
+    effortLevels: effectiveEffortEaseInput,
+    effortForDamageOrOther: effortForDamage + effortForEffect,
     freeEffortLevels: enablerFreeEffort,
     situationalSteps: combinedSituational,
-    majorWounds,
+    majorWounds: effectiveTotalForCalc,
     abilityCost: effectiveAbilityCost,
     statEdge: effectiveStatEdge,
   });
 
+  // Clamp damage effort strictly within the remaining combined 6-Effort budget
+  const clampedEffortForDamage = Math.min(effortForDamage, calc.clampedOtherEffort);
+  const clampedEffortForEffect = Math.min(
+    effortForEffect,
+    Math.max(0, calc.clampedOtherEffort - clampedEffortForDamage)
+  );
+  const effortDamageBonus = clampedEffortForDamage * dmgPerEffort;
+
   const totalEffort = calc.totalEffortLevels;
   const paidEffort = calc.paidEffortLevels;
   const overMaxEffort = paidEffort > character.maxEffort;
-  const overHardEffortCap = effortLevels + effortForDamage > 6;
+  const overHardEffortCap = effectiveEffortEaseInput + effortForDamage + effortForEffect > 6;
   const retryNeedsEffort = isRetry && totalEffort < 1;
-  const luckyShotNeedsXp = isLuckyShot && !lastRoll && character.advancement.xpCurrent < 1;
+  const luckyShotNeedsXp =
+    isLuckyShot && !lastRoll && !xpSpentOnTaskLuckyShot && character.advancement.xpCurrent < 1;
   const overPool = calc.poolCostAfterEdge > statBlock.currentPool;
   const overOtherPool = otherStatNetCosts.find(
     (entry) => entry.net > character.stats[entry.stat].currentPool
   );
   const rollDisabled = retryNeedsEffort || luckyShotNeedsXp || needsTargetStep;
+  const isRoutineNoRoll = calc.autoSuccess && !hideTarget && !isAttack && !isAutoHit;
 
   const executeRoll = (isXpReroll = false) => {
     if (!isXpReroll && rollDisabled) return;
@@ -444,10 +517,23 @@ export function DiceRollerModal({
       return;
     }
 
-    const d20 = rollD20();
-    const rawOutcome = evaluateD20Outcome(d20, calc, isAttack);
+    // Routine Diff 0 (non-attack, non-hidden): automatic success without rolling d20
+    // so a rolled 1 cannot trigger a failure or free GM intrusion per OG-CRD.
+    const skipDieRoll = isRoutineNoRoll && !isXpReroll;
+    const d20 = skipDieRoll ? 0 : rollD20();
+    const rawOutcome = skipDieRoll
+      ? {
+          succeeded: true,
+          specialLabel: 'Routine (Diff 0) — Auto-Success (no roll required)',
+          bonusDamage: 0,
+          gmIntrusion: false,
+          refundPool: false,
+          minorEffect: false,
+          majorEffect: false,
+        }
+      : evaluateD20Outcome(d20, calc, isAttack);
     const outcome =
-      d20 === 1 && matchingNoGmiRules.length > 0
+      !skipDieRoll && d20 === 1 && matchingNoGmiRules.length > 0
         ? {
             ...rawOutcome,
             gmIntrusion: false,
@@ -459,27 +545,55 @@ export function DiceRollerModal({
     let poolSpent = 0;
     let didRefund = false;
     let xpSpentLuckyShot = false;
+    let otherPoolRefundSummary: string | undefined;
+    let rerollComparisonNote: string | undefined;
     const preRollWounds = isXpReroll
       ? (lastRoll?.preRollWounds ?? character.wounds)
       : character.wounds;
 
-    if (isXpReroll) {
+    let finalD20 = d20;
+    let finalOutcome = outcome;
+    let keptPrevious = false;
+
+    if (isXpReroll && lastRoll) {
       if (character.advancement.xpCurrent < 1) return;
+      const newIsBetter = isRollBetter(
+        { d20, succeeded: outcome.succeeded },
+        { d20: lastRoll.d20, succeeded: lastRoll.succeeded }
+      );
+      if (!newIsBetter) {
+        keptPrevious = true;
+        finalD20 = lastRoll.d20;
+        finalOutcome = {
+          succeeded: lastRoll.succeeded,
+          specialLabel: lastRoll.specialLabel,
+          bonusDamage: lastRoll.bonusDamage,
+          gmIntrusion: lastRoll.gmIntrusion,
+          refundPool: lastRoll.refundPool,
+          minorEffect: lastRoll.minorEffect,
+          majorEffect: lastRoll.majorEffect,
+        };
+        rerollComparisonNote = `Rerolled ${d20} — kept better previous result (${lastRoll.d20}).`;
+      } else {
+        rerollComparisonNote = `Rerolled ${d20} (previous: ${lastRoll.d20}) — kept better result!`;
+      }
       updatedChar = {
         ...updatedChar,
-        wounds: lastRoll?.autoAppliedWound && lastRoll.preRollWounds
-          ? lastRoll.preRollWounds
-          : updatedChar.wounds,
+        wounds:
+          !keptPrevious && lastRoll.autoAppliedWound && lastRoll.preRollWounds
+            ? lastRoll.preRollWounds
+            : updatedChar.wounds,
         advancement: {
           ...updatedChar.advancement,
           xpCurrent: updatedChar.advancement.xpCurrent - 1,
         },
       };
-      // Keep prior spend context if any; only refund on Nat 20
-      poolSpent = lastRoll?.poolSpent ?? 0;
+      // Keep prior spend context; only refund if the kept result is a Nat 20
+      poolSpent = lastRoll.poolSpent;
     } else {
-      if (isLuckyShot && character.advancement.xpCurrent >= 1) {
+      if (isLuckyShot && !xpSpentOnTaskLuckyShot && character.advancement.xpCurrent >= 1) {
         xpSpentLuckyShot = true;
+        setXpSpentOnTaskLuckyShot(true);
         updatedChar = {
           ...updatedChar,
           advancement: {
@@ -523,8 +637,12 @@ export function DiceRollerModal({
       }
     }
 
-    // Nat 20 automatically refunds pool spent on this task
-    if (outcome.refundPool && (poolSpent > 0 || (!isXpReroll && autoSpendPool && otherStatNetCosts.some((e) => e.net > 0)))) {
+    // Nat 20 automatically refunds pool spent on this task (primary + secondary stats)
+    if (
+      !keptPrevious &&
+      finalOutcome.refundPool &&
+      (poolSpent > 0 || (!isXpReroll && autoSpendPool && otherStatNetCosts.some((e) => e.net > 0)))
+    ) {
       didRefund = true;
       if (poolSpent > 0) {
         updatedChar = {
@@ -542,6 +660,7 @@ export function DiceRollerModal({
         };
       }
       if (!isXpReroll && autoSpendPool) {
+        const refundedOtherParts: string[] = [];
         for (const entry of otherStatNetCosts) {
           if (entry.net > 0) {
             updatedChar = {
@@ -557,13 +676,20 @@ export function DiceRollerModal({
                 },
               },
             };
+            refundedOtherParts.push(`+${entry.net} ${STAT_LABELS[entry.stat]}`);
           }
         }
+        if (refundedOtherParts.length > 0) {
+          otherPoolRefundSummary = `(${refundedOtherParts.join(', ')})`;
+        }
       }
+    } else if (keptPrevious && lastRoll?.poolRefunded) {
+      didRefund = true;
+      otherPoolRefundSummary = lastRoll.otherPoolRefundSummary;
     }
 
     if (
-      outcome.succeeded &&
+      finalOutcome.succeeded &&
       !lastRoll?.succeeded &&
       (preset?.kind === 'treatment' || preset?.kind === 'recovery') &&
       preset.treatmentSeverity &&
@@ -575,8 +701,8 @@ export function DiceRollerModal({
       };
     }
 
-    let autoAppliedWound = false;
-    if (isDefenseRoll && !outcome.succeeded && woundSev) {
+    let autoAppliedWound = keptPrevious ? !!lastRoll?.autoAppliedWound : false;
+    if (!keptPrevious && isDefenseRoll && !finalOutcome.succeeded && woundSev) {
       const effectiveTrackForRoll = {
         ...sheetMods.wounds.effectiveTrack,
         minor: { ...sheetMods.wounds.effectiveTrack.minor, current: updatedChar.wounds.minor.current },
@@ -615,38 +741,42 @@ export function DiceRollerModal({
 
     const effortDamagePart = effortDamageBonus;
     const totalDamage =
-      isAttack && outcome.succeeded
-        ? effectiveWeaponBaseDamage + effortDamagePart + outcome.bonusDamage
+      isAttack && finalOutcome.succeeded
+        ? effectiveWeaponBaseDamage + effortDamagePart + finalOutcome.bonusDamage
         : undefined;
 
+    // OG-CRD: d20 + 3 * net easing steps (including negative hindrance steps)
     const initiativeTotal = isInitiative
-      ? d20 + 3 * Math.max(0, calc.netSteps)
+      ? finalD20 + 3 * calc.netSteps
       : undefined;
 
     setLastRoll({
-      d20,
-      succeeded: outcome.succeeded,
-      specialLabel: outcome.specialLabel,
-      bonusDamage: outcome.bonusDamage,
+      d20: finalD20,
+      succeeded: finalOutcome.succeeded,
+      specialLabel: finalOutcome.specialLabel,
+      bonusDamage: finalOutcome.bonusDamage,
       baseDamagePart: effectiveWeaponBaseDamage,
       effortDamagePart,
-      effortForDamageUsed: effortForDamage,
+      effortForDamageUsed: clampedEffortForDamage,
+      effortForEffectUsed: clampedEffortForEffect,
       areaAttackUsed: isAreaAttack,
       totalDamage,
-      minorEffect: outcome.minorEffect,
-      majorEffect: outcome.majorEffect,
+      minorEffect: finalOutcome.minorEffect,
+      majorEffect: finalOutcome.majorEffect,
       initiativeTotal,
-      gmIntrusion: outcome.gmIntrusion,
-      refundPool: outcome.refundPool,
+      gmIntrusion: finalOutcome.gmIntrusion,
+      refundPool: finalOutcome.refundPool,
       poolSpent,
+      otherPoolRefundSummary,
       poolRefunded: didRefund,
       stat,
       targetNumber: calc.targetNumber,
       finalDifficulty: calc.finalDifficulty,
       netSteps: calc.netSteps,
-      autoSuccess: calc.autoSuccess,
+      autoSuccess: skipDieRoll ? true : calc.autoSuccess,
       impossible: calc.impossible,
       isXpReroll,
+      rerollComparisonNote,
       defenseKind: activeDefenseKind,
       autoAppliedWound,
       preRollWounds,
@@ -654,21 +784,21 @@ export function DiceRollerModal({
 
     if (gmTask && onResolveTask) {
       const submission: GmTaskSubmission = {
-        skillSteps,
-        assetSteps: Math.min(2, combinedAssets),
-        effortToEase: effortLevels,
-        effortToDamage: effortForDamage,
-        effortToEffect: 0,
+        skillSteps: effectiveSkillSteps,
+        assetSteps: Math.min(2, effectiveAssetSteps),
+        effortToEase: effectiveEffortEaseInput,
+        effortToDamage: clampedEffortForDamage,
+        effortToEffect: clampedEffortForEffect,
         freeEffortLevels: Math.min(totalEffort, enablerFreeEffort),
         paidEffortLevels: paidEffort,
         poolCostNet: poolSpent,
         poolRefunded: didRefund,
-        d20,
+        d20: finalD20,
         initiativeTotal,
         effectiveDifficulty: calc.finalDifficulty,
         targetNumber: calc.targetNumber,
-        succeeded: outcome.succeeded,
-        specialLabel: outcome.specialLabel,
+        succeeded: finalOutcome.succeeded,
+        specialLabel: finalOutcome.specialLabel,
         totalDamage,
         xpReroll: isXpReroll,
         xpSpentLuckyShot,
@@ -677,13 +807,13 @@ export function DiceRollerModal({
       onResolveTask(gmTask.id, submission);
     }
 
-    const outcomeText = calc.autoSuccess
+    const outcomeText = skipDieRoll || (calc.autoSuccess && !isAttack)
       ? 'Auto-Success (Diff 0)'
-      : calc.impossible && d20 !== 1
+      : calc.impossible && finalD20 !== 1
         ? `Impossible${hideTarget ? '' : ` (Diff ${calc.finalDifficulty}, TN ${calc.targetNumber})`}`
-        : outcome.succeeded
-          ? `SUCCESS (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
-          : `FAIL (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
+        : finalOutcome.succeeded
+          ? `SUCCESS (d20: ${finalD20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
+          : `FAIL (d20: ${finalD20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
 
     onLogRoll({
       id: makeId('roll'),
@@ -696,7 +826,7 @@ export function DiceRollerModal({
       taskType: gmTask?.taskType,
       label: isXpReroll ? `${label} (XP Reroll)` : label,
       stat,
-      d20,
+      d20: skipDieRoll ? undefined : finalD20,
       baseDifficulty,
       finalDifficulty: calc.finalDifficulty,
       targetNumber: calc.targetNumber,
@@ -706,9 +836,9 @@ export function DiceRollerModal({
           ? !!selectedTarget.revealTarget
           : true,
       netSteps: calc.netSteps,
-      succeeded: outcome.succeeded,
-      special: outcome.specialLabel,
-      bonusDamage: outcome.bonusDamage > 0 ? outcome.bonusDamage : undefined,
+      succeeded: finalOutcome.succeeded,
+      special: rerollComparisonNote ?? finalOutcome.specialLabel,
+      bonusDamage: finalOutcome.bonusDamage > 0 ? finalOutcome.bonusDamage : undefined,
       totalDamage,
       initiativeTotal,
       isAreaAttack,
@@ -722,6 +852,25 @@ export function DiceRollerModal({
         : autoAppliedWound && woundSev
           ? `${outcomeText} · Applied ${woundSev} wound`
           : outcomeText,
+    });
+  };
+
+  const handleUseCypherInRoller = (cypherId: string) => {
+    const c = character.cyphers.find((x) => x.id === cypherId);
+    if (!c) return;
+    onUpdateCharacter({
+      ...character,
+      cyphers: character.cyphers.filter((x) => x.id !== cypherId),
+    });
+    onLogRoll({
+      id: makeId('cyp_log'),
+      timestamp: new Date().toISOString(),
+      entryType: 'cypher_used',
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'custom',
+      label: `Used Cypher: ${c.name}`,
+      summary: `[Lvl ${c.level} ${c.kind}] ${c.effect || 'No effect text.'}${label ? ` (before ${label})` : ''}`,
     });
   };
 
@@ -785,7 +934,7 @@ export function DiceRollerModal({
                 )}
                 {gmTask.defenseUnawareNoEase && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/60">
-                    Unaware (no easing)
+                    {unawareNoEaseActive ? 'Unaware (easing blocked)' : 'Unaware (GM allowed ease)'}
                   </span>
                 )}
                 {formatDefenseConsequence(gmTask) && (
@@ -805,11 +954,22 @@ export function DiceRollerModal({
                 )}
                 {isInitiative && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-700/60">
-                    Initiative (d20 + 3×ease)
+                    Initiative (d20 + 3×steps)
                   </span>
                 )}
               </div>
               <p className="text-zinc-200">{gmTask.description}</p>
+              {gmTask.defenseUnawareNoEase && !isAutoHit && (
+                <label className="flex items-center gap-1.5 text-[11px] text-amber-200/90 cursor-pointer pt-1 border-t border-amber-800/30">
+                  <input
+                    type="checkbox"
+                    checked={allowUnawareEase}
+                    onChange={(e) => setAllowUnawareEase(e.target.checked)}
+                    className="accent-amber-500"
+                  />
+                  <span>GM override: allow easing despite being unaware</span>
+                </label>
+              )}
               {gmTask.isConventionalAttack && !isAutoHit && (
                 <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-800/30">
                   <span className="text-[10px] uppercase tracking-widest text-zinc-400 font-bold">
@@ -893,12 +1053,17 @@ export function DiceRollerModal({
                     >
                       <div>{meta.label}</div>
                       <div className="text-[10px] font-normal text-zinc-400">
-                        {character.stats[s].currentPool}/{character.stats[s].maxPool} · E{character.stats[s].edge}
+                        {character.stats[s].currentPool}/{sheetMods.stats[s].effectiveMaxPool} · E{sheetMods.stats[s].effectiveEdge}
                       </div>
                     </button>
                   );
                 })}
               </div>
+              {isMeleeWeapon && (
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  OG-CRD: Melee attacks may use Might or Speed.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1033,6 +1198,20 @@ export function DiceRollerModal({
                   />
                   Attack roll
                 </label>
+                {isAttack && !gmTask?.isLuckyShot && (
+                  <label
+                    className="flex items-center gap-1.5 cursor-pointer text-violet-300"
+                    title="Spend 1 XP to attack an unseen/hidden foe hindered 4 steps"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isLuckyShotLocal}
+                      onChange={(e) => setIsLuckyShotLocal(e.target.checked)}
+                      className="accent-violet-500"
+                    />
+                    Lucky Shot (1 XP, −4)
+                  </label>
+                )}
                 {isAttack && (
                   <label className="flex items-center gap-1 text-zinc-400">
                     Damage:
@@ -1162,26 +1341,36 @@ export function DiceRollerModal({
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
                 Effort{enablerFreeEffort > 0 ? ` (+${enablerFreeEffort} free)` : ''}
+                {unawareNoEaseActive ? ' (Locked)' : ''}
               </label>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  disabled={unawareNoEaseActive}
                   onClick={() => setEffortLevels((prev) => Math.max(0, prev - 1))}
-                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800 disabled:opacity-40"
                 >
                   −
                 </button>
                 <span className="flex-1 text-center text-sm font-bold text-zinc-100">
-                  {effortLevels}
+                  {effectiveEffortEaseInput}
                 </span>
                 <button
                   type="button"
+                  disabled={
+                    unawareNoEaseActive ||
+                    effortLevels + effortForDamage + effortForEffect >= 6
+                  }
                   onClick={() =>
                     setEffortLevels((prev) =>
-                      Math.min(6, Math.max(character.maxEffort, character.maxEffort + enablerFreeEffort), prev + 1)
+                      Math.min(
+                        Math.max(0, 6 - effortForDamage - effortForEffect),
+                        Math.max(character.maxEffort, character.maxEffort + enablerFreeEffort),
+                        prev + 1
+                      )
                     )
                   }
-                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800 disabled:opacity-40"
                 >
                   +
                 </button>
@@ -1267,21 +1456,68 @@ export function DiceRollerModal({
                     −
                   </button>
                   <span className="flex-1 text-center text-sm font-bold text-zinc-100">
-                    {effortForDamage}
+                    {clampedEffortForDamage}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setEffortForDamage((prev) => Math.min(6, prev + 1))}
-                    className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                    disabled={
+                      effectiveEffortEaseInput + effortForDamage + effortForEffect >= 6
+                    }
+                    onClick={() =>
+                      setEffortForDamage((prev) =>
+                        Math.min(
+                          Math.max(0, 6 - effectiveEffortEaseInput - effortForEffect),
+                          prev + 1
+                        )
+                      )
+                    }
+                    className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800 disabled:opacity-40"
                   >
                     +
                   </button>
                 </div>
               </div>
             )}
+            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+              <label
+                className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1"
+                title="OG-CRD: Allocate Effort levels to non-ease, non-damage ability effects (e.g. extra targets, higher foe level, longer duration)"
+              >
+                Effect Effort
+              </label>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setEffortForEffect((prev) => Math.max(0, prev - 1))}
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
+                >
+                  −
+                </button>
+                <span className="flex-1 text-center text-sm font-bold text-zinc-100">
+                  {clampedEffortForEffect}
+                </span>
+                <button
+                  type="button"
+                  disabled={
+                    effectiveEffortEaseInput + effortForDamage + effortForEffect >= 6
+                  }
+                  onClick={() =>
+                    setEffortForEffect((prev) =>
+                      Math.min(
+                        Math.max(0, 6 - effectiveEffortEaseInput - effortForDamage),
+                        prev + 1
+                      )
+                    )
+                  }
+                  className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800 disabled:opacity-40"
+                >
+                  +
+                </button>
+              </div>
+            </div>
             <div
               className={`p-2 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1 flex flex-col justify-between ${
-                isAttack ? 'col-span-2 sm:col-span-2' : 'col-span-1 sm:col-span-3'
+                isAttack ? 'col-span-2 sm:col-span-1' : 'col-span-2 sm:col-span-2'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-1">
@@ -1306,10 +1542,34 @@ export function DiceRollerModal({
                     Major Wounds: −{majorWounds}
                   </span>
                 )}
-                {character.wounds.major.current > majorWounds && (
+                {lastModerateWoundPenalty > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-orange-950/50 border border-orange-800/60 text-orange-300">
+                    Last Moderate Wound: −1
+                  </span>
+                )}
+                {ignoredWoundReduction > 0 &&
+                  character.wounds.major.current + lastModerateWoundPenalty >
+                    combinedWoundPenalty && (
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300">
+                      Ignored{' '}
+                      {character.wounds.major.current +
+                        lastModerateWoundPenalty -
+                        combinedWoundPenalty}{' '}
+                      Wound Penalty (
+                      {sheetMods.wounds.ignoredHindranceSources
+                        .map((s) => s.sourceName)
+                        .join(', ')}
+                      )
+                    </span>
+                  )}
+                {abilityTrainedSteps > 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300">
-                    Ignored {character.wounds.major.current - majorWounds} Major Wound Penalty (
-                    {sheetMods.wounds.ignoredHindranceSources.map((s) => s.sourceName).join(', ')})
+                    Trained Ability: +1 ease
+                  </span>
+                )}
+                {unawareNoEaseActive && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
+                    Unaware: easing blocked
                   </span>
                 )}
                 {autoArmorSpeedPenalty !== 0 && (
@@ -1325,6 +1585,11 @@ export function DiceRollerModal({
                 {targetGuardingPenalty < 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
                     Target guarding: -1 hindered
+                  </span>
+                )}
+                {localLuckyShotHinder < 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/60 text-violet-300">
+                    Lucky Shot: −4 hinder (1 XP)
                   </span>
                 )}
                 {activeEnablers.map((mod) => (
@@ -1364,11 +1629,15 @@ export function DiceRollerModal({
                         {e.stepModifier}
                       </span>
                     ))}
-                {majorWounds === 0 &&
-                  character.wounds.major.current <= majorWounds &&
+                {combinedWoundPenalty === 0 &&
+                  character.wounds.major.current + lastModerateWoundPenalty <=
+                    combinedWoundPenalty &&
+                  abilityTrainedSteps === 0 &&
+                  !unawareNoEaseActive &&
                   autoArmorSpeedPenalty === 0 &&
                   guardingEase === 0 &&
                   targetGuardingPenalty === 0 &&
+                  localLuckyShotHinder === 0 &&
                   activeEnablers.length === 0 &&
                   defenseNotes.length === 0 &&
                   matchingNoGmiRules.length === 0 &&
@@ -1379,6 +1648,95 @@ export function DiceRollerModal({
             </div>
           </div>
 
+          {/* Collapsible OG-CRD Quick Presets & Carried Cyphers */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPresetMods((v) => !v)}
+              className={`px-2 py-1 rounded border text-[10px] font-bold transition-colors ${
+                showPresetMods || selectedPresetModLabels.length > 0
+                  ? 'bg-amber-950/40 border-amber-700/70 text-amber-200'
+                  : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {showPresetMods ? '▾' : '▸'} Situational Presets
+              {selectedPresetModLabels.length > 0 ? ` (${selectedPresetModLabels.length})` : ''}
+            </button>
+            {character.cyphers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCyphersDrawer((v) => !v)}
+                className={`px-2 py-1 rounded border text-[10px] font-bold transition-colors ${
+                  showCyphersDrawer
+                    ? 'bg-emerald-950/40 border-emerald-700/70 text-emerald-200'
+                    : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {showCyphersDrawer ? '▾' : '▸'} Carried Cyphers ({character.cyphers.length})
+              </button>
+            )}
+          </div>
+
+          {showPresetMods && (
+            <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-zinc-800 flex flex-wrap gap-1.5">
+              {PRESET_GM_MODIFIERS.map((mod) => {
+                const active = selectedPresetModLabels.includes(mod.label);
+                const isEase = mod.steps < 0;
+                return (
+                  <button
+                    key={mod.label}
+                    type="button"
+                    onClick={() => togglePresetModifier(mod.label, mod.steps)}
+                    className={`px-2 py-1 rounded border text-[10px] font-semibold transition-colors ${
+                      active
+                        ? isEase
+                          ? 'bg-emerald-700/40 border-emerald-500 text-emerald-100'
+                          : 'bg-red-800/40 border-red-500 text-red-100'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    {mod.label} ({mod.steps > 0 ? `−${mod.steps} hinder` : `+${Math.abs(mod.steps)} ease`})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {showCyphersDrawer && character.cyphers.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-emerald-800/40 space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">
+                Carried Cyphers (Standard / Subtle are instant — no action)
+              </div>
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {[...character.cyphers]
+                  .sort((a, b) => (a.kind === 'subtle' ? -1 : 1) - (b.kind === 'subtle' ? -1 : 1))
+                  .map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-start justify-between gap-2 p-1.5 rounded bg-zinc-900/70 border border-zinc-800 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-zinc-100">{c.name}</span>
+                          <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-400 capitalize">
+                            {c.kind} · Lvl {c.level}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-zinc-400 line-clamp-2">{c.effect}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleUseCypherInRoller(c.id)}
+                        className="px-2 py-0.5 rounded bg-emerald-700/80 hover:bg-emerald-600 text-white text-[10px] font-bold shrink-0"
+                      >
+                        Use
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {/* Enabler Modifiers */}
           {applicableEnablers.length > 0 && (
             <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-violet-800/40 space-y-1.5">
@@ -1386,7 +1744,7 @@ export function DiceRollerModal({
                 <span className="uppercase tracking-widest text-[10px] text-violet-300 font-bold">
                   Enabler Modifiers ({activeEnablers.length}/{applicableEnablers.length} active)
                 </span>
-                {combinedAssets > 2 && (
+                {effectiveAssetSteps > 2 && (
                   <span className="text-[10px] text-amber-300">Assets capped at +2</span>
                 )}
               </div>
@@ -1500,8 +1858,15 @@ export function DiceRollerModal({
               )}
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Pool Cost (Edge {statBlock.edge})
+              <div
+                className="text-[10px] uppercase tracking-wider text-zinc-500"
+                title={
+                  sheetMods.stats[stat].edgeSources.length > 0
+                    ? `Base Edge ${sheetMods.stats[stat].baseEdge} + ${sheetMods.stats[stat].edgeSources.map((s) => s.label).join(', ')}`
+                    : undefined
+                }
+              >
+                Pool Cost (Edge {effectiveStatEdge})
               </div>
               <div className={`text-xl font-bold ${overPool ? 'text-red-400' : STAT_META[stat].color}`}>
                 {calc.poolCostAfterEdge}
@@ -1581,8 +1946,8 @@ export function DiceRollerModal({
                   ? 'Select Target'
                   : isAutoHit
                     ? 'Apply Auto-Hit'
-                    : calc.autoSuccess && !hideTarget
-                      ? 'Resolve (Auto-Success)'
+                    : isRoutineNoRoll
+                      ? 'Resolve (Routine — No Roll)'
                       : 'Roll d20'}
               </button>
             </div>
@@ -1594,6 +1959,7 @@ export function DiceRollerModal({
         {lastRoll && (
           <DiceRollerResultOverlay
             character={character}
+            effectiveWoundTrack={sheetMods.wounds.effectiveTrack}
             lastRoll={lastRoll}
             gmTask={gmTask}
             isAttack={isAttack}

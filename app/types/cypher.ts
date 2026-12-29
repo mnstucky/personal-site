@@ -216,6 +216,8 @@ export interface CharacterAbility {
     };
   };
   selectedChoice?: string;
+  /** True when the player used Skill Training advancement on a rollable ability (+1 ease). */
+  isTrained?: boolean;
 }
 
 // ============================================================================
@@ -231,6 +233,7 @@ export type WeaponTrait =
   | 'bladed'
   | 'bashing'
   | 'gun'
+  | 'explosive'
   | 'exotic'
   | (string & {});
 
@@ -241,6 +244,8 @@ export interface WeaponItem {
   traits: WeaponTrait[];
   baseDamage: number;
   range: string;
+  /** OG-CRD allows melee attacks with Might or Speed; defaults to Might for melee, Speed for ranged. */
+  attackStat?: 'might' | 'speed';
   notes?: string;
   equipped: boolean;
   quantity: number;
@@ -259,11 +264,19 @@ export interface ArmorItem {
   equipped: boolean;
 }
 
+export interface ShieldWoundState {
+  minor: number;    // 0–3
+  moderate: number; // 0–2
+  major: number;    // 0–1 (1 = broken)
+}
+
 export interface ShieldItem {
   id: string;
   name: string;
   equipped: boolean;
   status: 'intact' | 'damaged' | 'broken';
+  /** OG-CRD shield wound track: 3 minor, 2 moderate, 1 major (broken). */
+  wounds?: ShieldWoundState;
   notes?: string;
 }
 
@@ -348,6 +361,7 @@ export type OtherAdvancementKind =
   | 'focus_ability'
   | 'armor_proficiency'
   | 'weapon_proficiency'
+  | 'genre_ability'
   | 'type_ability'
   | 'custom';
 
@@ -358,6 +372,7 @@ export interface AppliedAdvancementDelta {
   recoveryDelta?: number;
   addedProficiencies?: ProficiencyCategory[];
   addedAbilityId?: string;
+  trainedAbilityId?: string;
   addedFocusNodeName?: string;
   addedSkillId?: string;
   removedSkillSnapshot?: SkillEntry;
@@ -365,6 +380,7 @@ export interface AppliedAdvancementDelta {
     skillId: string;
     previousLevel: SkillLevel;
   };
+  grantedResourcePoints?: number;
 }
 
 export interface TierAdvancementChoice {
@@ -374,6 +390,9 @@ export interface TierAdvancementChoice {
   xpCost: number;
   paymentMode?: 'xp' | 'gm_advance';
   grantedResourcePoint?: boolean;
+  /** Exact RP awarded (OG-CRD: 1 at T1–2, 2 at T3–4, 3 at T5–6). */
+  grantedResourcePoints?: number;
+  gmOverrideOtherLimit?: boolean;
   otherKind?: OtherAdvancementKind;
   appliedDelta?: AppliedAdvancementDelta;
 }
@@ -471,7 +490,8 @@ export interface TaskRollInput {
   effortForDamageOrOther?: number; // extra Effort levels not easing the roll (damage / effect)
   freeEffortLevels?: number;  // Effort levels that do not cost Pool (still count toward 6 cap)
   situationalSteps?: number;  // light weapon (+1), unproficient (-1), armor mods, GM mods, etc.
-  majorWounds: number;        // each hinders by -1
+  majorWounds: number;        // each hinders by -1 (or pre-reduced effective wound hindrance)
+  moderateWoundHindrance?: number; // +1 when last moderate wound slot is filled (OG-CRD)
   abilityCost?: number;       // Pool cost of ability used (0 if none)
   statEdge: number;           // Edge of the stat being used
 }
@@ -483,6 +503,7 @@ export interface TaskRollResult {
   autoSuccess: boolean;
   impossible: boolean;
   totalEffortLevels: number;
+  clampedOtherEffort: number;
   paidEffortLevels: number;
   poolCostBeforeEdge: number;
   poolCostAfterEdge: number;
@@ -493,16 +514,19 @@ export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
   const clampedAssets = Math.max(0, Math.min(2, input.assetSteps));
   const clampedEaseEffort = Math.max(0, Math.min(6, input.effortLevels));
   const rawOtherEffort = Math.max(0, input.effortForDamageOrOther ?? 0);
-  const totalEffortLevels = Math.min(6, clampedEaseEffort + rawOtherEffort);
+  const clampedOtherEffort = Math.min(Math.max(0, 6 - clampedEaseEffort), rawOtherEffort);
+  const totalEffortLevels = Math.min(6, clampedEaseEffort + clampedOtherEffort);
   const freeEffort = Math.max(0, Math.min(totalEffortLevels, input.freeEffortLevels ?? 0));
   const paidEffortLevels = Math.max(0, totalEffortLevels - freeEffort);
+  const modWoundPenalty = Math.max(0, input.moderateWoundHindrance ?? 0);
 
   const netSteps =
     clampedSkill +
     clampedAssets +
     clampedEaseEffort +
     (input.situationalSteps ?? 0) -
-    input.majorWounds;
+    input.majorWounds -
+    modWoundPenalty;
 
   const finalDifficulty = Math.max(0, Math.min(10, input.baseDifficulty - netSteps));
   const targetNumber = finalDifficulty * 3;
@@ -518,6 +542,7 @@ export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
     autoSuccess: finalDifficulty === 0,
     impossible: finalDifficulty >= 7,
     totalEffortLevels,
+    clampedOtherEffort,
     paidEffortLevels,
     poolCostBeforeEdge,
     poolCostAfterEdge,
@@ -713,6 +738,10 @@ export interface DiceRollPreset {
   defenseKind?: DefenseKind;
   treatmentSeverity?: WoundSeverity;
   isAttack?: boolean;
+  isAreaAttack?: boolean;
+  isLuckyShot?: boolean;
+  abilityTrained?: boolean;
+  weaponTraits?: WeaponTrait[];
   /** If fulfilling a GM-assigned task, links the roller to that task. */
   gmTask?: GmTask;
   sourceLabel?: string;
@@ -743,6 +772,8 @@ export type GameLogEntryType =
   | 'task_cancelled'
   | 'coop_action'
   | 'gm_intrusion'
+  | 'player_intrusion'
+  | 'cypher_used'
   | 'note';
 
 export interface DiceRollLogEntry {

@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isBaseDifficultyLocked } from './cypherRules';
+import { calculateTaskRoll, type NpcTarget, type ShieldItem, type WeaponItem } from '../types/cypher';
+import {
+  applyDamageToTarget,
+  applyWoundToShield,
+  createDefaultCypherCharacter,
+  getAdvancementResourcePoints,
+  getShieldWounds,
+  getWeaponAttackMode,
+  getWeaponAttackModifiers,
+  isBaseDifficultyLocked,
+  isRollBetter,
+  removeWoundFromShield,
+} from './cypherRules';
 
 describe('isBaseDifficultyLocked', () => {
   it('allows editing target number for player-initiated task, skill, defense, attack (custom), and custom rolls', () => {
@@ -69,3 +81,152 @@ describe('isBaseDifficultyLocked', () => {
     );
   });
 });
+
+describe('applyDamageToTarget (objects)', () => {
+  it('reduces object level by effective damage (damage above Armor), not always 1', () => {
+    const door: NpcTarget = {
+      id: 'obj_door',
+      name: 'Iron-bound Door',
+      kind: 'object',
+      level: 5,
+      maxHealth: 0,
+      currentHealth: 0,
+      armor: 2,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    // 5 raw damage - 2 armor = 3 effective damage -> level 5 -> 2
+    const res1 = applyDamageToTarget(door, 5);
+    assert.equal(res1.effectiveDamage, 3);
+    assert.equal(res1.updated.level, 2);
+    assert.equal(res1.defeated, false);
+
+    // Damage absorbed by armor -> no change
+    const resBlocked = applyDamageToTarget(door, 2);
+    assert.equal(resBlocked.effectiveDamage, 0);
+    assert.equal(resBlocked.updated.level, 5);
+
+    // Effective damage >= remaining level -> destroyed (level 0)
+    const resDestroy = applyDamageToTarget(res1.updated, 5);
+    assert.equal(resDestroy.updated.level, 0);
+    assert.equal(resDestroy.defeated, true);
+  });
+});
+
+describe('shield wound track & legacy hydration', () => {
+  it('hydrates legacy shield status into wound pips and tracks 3 minor / 2 moderate / 1 major -> broken', () => {
+    const legacyIntact: ShieldItem = { id: 's1', name: 'Buckler', equipped: true, status: 'intact' };
+    assert.deepEqual(getShieldWounds(legacyIntact), { minor: 0, moderate: 0, major: 0 });
+
+    const legacyDamaged: ShieldItem = { id: 's2', name: 'Kite', equipped: true, status: 'damaged' };
+    assert.deepEqual(getShieldWounds(legacyDamaged), { minor: 0, moderate: 1, major: 0 });
+
+    const legacyBroken: ShieldItem = { id: 's3', name: 'Tower', equipped: true, status: 'broken' };
+    assert.deepEqual(getShieldWounds(legacyBroken), { minor: 0, moderate: 0, major: 1 });
+
+    // Fill minor x3 -> intact->damaged, 4th minor overflows to moderate
+    let shd = legacyIntact;
+    for (let i = 0; i < 3; i++) {
+      shd = applyWoundToShield(shd, 'minor').shield;
+    }
+    assert.deepEqual(shd.wounds, { minor: 3, moderate: 0, major: 0 });
+    assert.equal(shd.status, 'damaged');
+
+    const overflow1 = applyWoundToShield(shd, 'minor');
+    assert.deepEqual(overflow1.shield.wounds, { minor: 3, moderate: 1, major: 0 });
+    assert.equal(overflow1.broken, false);
+
+    // Overflow moderate -> major -> broken
+    const shd2 = applyWoundToShield(overflow1.shield, 'moderate').shield;
+    assert.deepEqual(shd2.wounds, { minor: 3, moderate: 2, major: 0 });
+    const breakRes = applyWoundToShield(shd2, 'moderate');
+    assert.equal(breakRes.broken, true);
+    assert.equal(breakRes.shield.status, 'broken');
+
+    // Removing the major wound restores status to damaged
+    const repaired = removeWoundFromShield(breakRes.shield, 'major');
+    assert.equal(repaired.status, 'damaged');
+  });
+});
+
+describe('isRollBetter & getAdvancementResourcePoints', () => {
+  it('prefers success over failure, Nat 20 over normal, and avoids Nat 1', () => {
+    assert.equal(isRollBetter({ d20: 12, succeeded: true }, { d20: 11, succeeded: false }), true);
+    assert.equal(isRollBetter({ d20: 8, succeeded: false }, { d20: 15, succeeded: true }), false);
+    assert.equal(isRollBetter({ d20: 20, succeeded: true }, { d20: 19, succeeded: true }), true);
+    assert.equal(isRollBetter({ d20: 2, succeeded: false }, { d20: 1, succeeded: false }), true);
+    assert.equal(isRollBetter({ d20: 10, succeeded: true }, { d20: 10, succeeded: true }), false);
+  });
+
+  it('scales advancement Resource Points by tier (1 at T1-2, 2 at T3-4, 3 at T5-6)', () => {
+    assert.equal(getAdvancementResourcePoints(1), 1);
+    assert.equal(getAdvancementResourcePoints(2), 1);
+    assert.equal(getAdvancementResourcePoints(3), 2);
+    assert.equal(getAdvancementResourcePoints(4), 2);
+    assert.equal(getAdvancementResourcePoints(5), 3);
+    assert.equal(getAdvancementResourcePoints(6), 3);
+  });
+});
+
+describe('calculateTaskRoll effort cap & moderate wound hindrance', () => {
+  it('clamps effortForDamageOrOther within the combined 6-Effort cap', () => {
+    const res = calculateTaskRoll({
+      baseDifficulty: 6,
+      skillSteps: 0,
+      assetSteps: 0,
+      effortLevels: 4,
+      effortForDamageOrOther: 5,
+      majorWounds: 0,
+      statEdge: 0,
+    });
+    assert.equal(res.clampedOtherEffort, 2);
+    assert.equal(res.totalEffortLevels, 6);
+  });
+
+  it('applies moderateWoundHindrance to netSteps and final difficulty', () => {
+    const res = calculateTaskRoll({
+      baseDifficulty: 3,
+      skillSteps: 0,
+      assetSteps: 0,
+      effortLevels: 0,
+      majorWounds: 0,
+      moderateWoundHindrance: 1,
+      statEdge: 0,
+    });
+    assert.equal(res.netSteps, -1);
+    assert.equal(res.finalDifficulty, 4);
+  });
+});
+
+describe('weapon attackStat & explosive trait', () => {
+  it('honors melee weapon attackStat="speed" and detects explosive ranged weapons', () => {
+    const pc = createDefaultCypherCharacter();
+    const rapier: WeaponItem = {
+      id: 'w_rapier',
+      name: 'Rapier',
+      weight: 'medium',
+      traits: ['melee', 'bladed'],
+      attackStat: 'speed',
+      baseDamage: 4,
+      range: 'Immediate',
+      equipped: true,
+      quantity: 1,
+    };
+    const grenade: WeaponItem = {
+      id: 'w_gren',
+      name: 'Frag Grenade',
+      weight: 'light',
+      traits: ['explosive'],
+      baseDamage: 4,
+      range: 'Short',
+      equipped: true,
+      quantity: 1,
+    };
+
+    assert.equal(getWeaponAttackModifiers(pc, rapier).stat, 'speed');
+    assert.equal(getWeaponAttackMode(grenade), 'ranged');
+    assert.equal(getWeaponAttackModifiers(pc, grenade).isExplosive, true);
+  });
+});
+

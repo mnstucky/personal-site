@@ -137,6 +137,10 @@ export interface ComputedSheetModifiers {
     ignoredMajorWoundHindrance: number;
     ignoredHindranceSources: AttributedDelta[];
     effectiveMajorWoundPenalty: number;
+    /** 1 when the last moderate wound slot is filled (OG-CRD: all actions hindered). */
+    lastModerateWoundPenalty: number;
+    /** Combined major + last-moderate wound hindrance after ignored-penalty reductions. */
+    effectiveTotalWoundPenalty: number;
     rallyMightCostReduction: number;
     rallyReductionSources: AttributedDelta[];
     freeRallySources: AttributedNote[];
@@ -2224,9 +2228,18 @@ export function computeCharacterSheetModifiers(
   };
 
   const ignoredMajorWoundHindrance = ignoredHindranceSources.reduce((sum, x) => sum + x.value, 0);
+  const lastModerateWoundPenalty =
+    moderateSummary.effectiveMax > 0 &&
+    character.wounds.moderate.current >= moderateSummary.effectiveMax
+      ? 1
+      : 0;
   const effectiveMajorWoundPenalty = Math.max(
     0,
     character.wounds.major.current - ignoredMajorWoundHindrance
+  );
+  const effectiveTotalWoundPenalty = Math.max(
+    0,
+    character.wounds.major.current + lastModerateWoundPenalty - ignoredMajorWoundHindrance
   );
   const rallyMightCostReduction = rallyReductionSources.reduce((sum, x) => sum + x.value, 0);
 
@@ -2329,6 +2342,8 @@ export function computeCharacterSheetModifiers(
       ignoredMajorWoundHindrance,
       ignoredHindranceSources,
       effectiveMajorWoundPenalty,
+      lastModerateWoundPenalty,
+      effectiveTotalWoundPenalty,
       rallyMightCostReduction,
       rallyReductionSources,
       freeRallySources,

@@ -23,6 +23,8 @@ import {
   RecoveryLinkedDuration,
   RecoveryRollSlot,
   RollKind,
+  ShieldItem,
+  ShieldWoundState,
   SkillEntry,
   SkillLevel,
   StatName,
@@ -537,9 +539,98 @@ export function getWeaponActionReminder(
   return null;
 }
 
+// ============================================================================
+// Shield Wound Track (OG-CRD: 3 minor / 2 moderate / 1 major -> broken)
+// ============================================================================
+
+export const SHIELD_MAX_WOUNDS: Readonly<ShieldWoundState> = {
+  minor: 3,
+  moderate: 2,
+  major: 1,
+};
+
+export function getShieldWounds(shield: ShieldItem): ShieldWoundState {
+  if (shield.wounds) {
+    return {
+      minor: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.minor, shield.wounds.minor)),
+      moderate: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.moderate, shield.wounds.moderate)),
+      major: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.major, shield.wounds.major)),
+    };
+  }
+  if (shield.status === 'broken') return { minor: 0, moderate: 0, major: 1 };
+  if (shield.status === 'damaged') return { minor: 0, moderate: 1, major: 0 };
+  return { minor: 0, moderate: 0, major: 0 };
+}
+
+export function deriveShieldStatus(wounds: ShieldWoundState): ShieldItem['status'] {
+  if (wounds.major >= SHIELD_MAX_WOUNDS.major) return 'broken';
+  if (wounds.moderate > 0 || wounds.minor > 0) return 'damaged';
+  return 'intact';
+}
+
+export function applyWoundToShield(
+  shield: ShieldItem,
+  severity: WoundSeverity
+): { shield: ShieldItem; appliedChain: WoundSeverity[]; broken: boolean } {
+  const next = getShieldWounds(shield);
+  const appliedChain: WoundSeverity[] = [];
+  let target: WoundSeverity | null = severity;
+  let broken = next.major >= SHIELD_MAX_WOUNDS.major;
+
+  while (target) {
+    if (next[target] < SHIELD_MAX_WOUNDS[target]) {
+      next[target] += 1;
+      appliedChain.push(target);
+      if (target === 'major' && next.major >= SHIELD_MAX_WOUNDS.major) {
+        broken = true;
+      }
+      target = null;
+    } else if (target === 'minor') {
+      target = 'moderate';
+    } else if (target === 'moderate') {
+      target = 'major';
+    } else {
+      broken = true;
+      target = null;
+    }
+  }
+
+  return {
+    shield: {
+      ...shield,
+      wounds: next,
+      status: deriveShieldStatus(next),
+    },
+    appliedChain,
+    broken,
+  };
+}
+
+export function removeWoundFromShield(
+  shield: ShieldItem,
+  severity: WoundSeverity
+): ShieldItem {
+  const next = getShieldWounds(shield);
+  next[severity] = Math.max(0, next[severity] - 1);
+  return {
+    ...shield,
+    wounds: next,
+    status: deriveShieldStatus(next),
+  };
+}
+
+export function isWeaponExplosive(weapon: WeaponItem): boolean {
+  return weapon.traits.some((t) => t.toLowerCase() === 'explosive');
+}
+
 export function getWeaponAttackMode(weapon: WeaponItem): 'melee' | 'ranged' {
   const traits = weapon.traits.map((t) => t.toLowerCase());
-  if (traits.includes('ranged') || traits.includes('thrown') || traits.includes('gun')) {
+  if (
+    traits.includes('ranged') ||
+    traits.includes('thrown') ||
+    traits.includes('gun') ||
+    traits.includes('explosive')
+  ) {
     return 'ranged';
   }
   return 'melee';
@@ -740,6 +831,7 @@ export function getWeaponAttackModifiers(
   proficient: boolean;
   totalBaseDamage: number;
   damageBonusSources: Array<{ sourceId: string; sourceName: string; value: number }>;
+  isExplosive: boolean;
 } {
   const mods = sheetMods ?? computeCharacterSheetModifiers(char);
   const notes: string[] = [];
@@ -780,15 +872,21 @@ export function getWeaponAttackModifiers(
   }));
 
   const isRanged = getWeaponAttackMode(weapon) === 'ranged';
+  const stat: StatName = isRanged
+    ? 'speed'
+    : weapon.attackStat === 'speed'
+      ? 'speed'
+      : 'might';
 
   return {
     steps,
     notes,
     skillSteps,
-    stat: isRanged ? 'speed' : 'might',
+    stat,
     proficient,
     totalBaseDamage: getWeaponBaseDamage(weapon.weight) + bonusDmg,
     damageBonusSources,
+    isExplosive: isWeaponExplosive(weapon),
   };
 }
 
@@ -1080,6 +1178,32 @@ export function evaluateD20Outcome(
     minorEffect: false,
     majorEffect: false,
   };
+}
+
+/**
+ * OG-CRD: "Spend 1 XP to reroll any dice roll and use the better result."
+ * Prefers success over failure, Nat 20 over non-20, avoiding Nat 1, then higher d20.
+ */
+export function isRollBetter(
+  candidate: { d20: number; succeeded: boolean },
+  current: { d20: number; succeeded: boolean }
+): boolean {
+  if (candidate.succeeded !== current.succeeded) return candidate.succeeded;
+  if (candidate.d20 === 20 && current.d20 !== 20) return true;
+  if (current.d20 === 20 && candidate.d20 !== 20) return false;
+  if (current.d20 === 1 && candidate.d20 !== 1) return true;
+  if (candidate.d20 === 1 && current.d20 !== 1) return false;
+  return candidate.d20 > current.d20;
+}
+
+/**
+ * OG-CRD Character Advancement:
+ * Each advancement grants 1 RP at Tiers 1–2, 2 RP at Tiers 3–4, 3 RP at Tiers 5–6.
+ */
+export function getAdvancementResourcePoints(tier: Tier): number {
+  if (tier >= 5) return 3;
+  if (tier >= 3) return 2;
+  return 1;
 }
 
 export interface DepletionRollResult {
@@ -1519,10 +1643,15 @@ export const GM_TASK_TYPE_META: Record<
 
 export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
   { label: 'Surprise ambush (unaware)', steps: -2 },
+  { label: 'Higher ground (attack)', steps: -1 },
   { label: 'Prone target (melee)', steps: -1 },
   { label: 'Moving short distance', steps: 1 },
+  { label: 'Heavy weapon + immediate move', steps: 1 },
+  { label: 'Beyond weapon range (ranged)', steps: 1 },
   { label: 'Running long distance', steps: 2 },
   { label: 'Target guarding', steps: 1 },
+  { label: 'Sturdy cover', steps: 1 },
+  { label: 'Dim light (short range)', steps: 1 },
   { label: 'Prone target (ranged)', steps: 1 },
   { label: 'Aiming for specific limb', steps: 2 },
   { label: 'Darkness (location known)', steps: 4 },
@@ -1732,8 +1861,12 @@ export function buildGmTaskPreset(
     situationalNotes: string[];
     weaponId: string;
     weaponBaseDamage: number;
+    weaponTraits: string[];
+    isAreaAttack: boolean;
+    isLuckyShot: boolean;
     abilityId: string;
     abilityCost: number;
+    abilityTrained: boolean;
   }>
 ): {
   label: string;
@@ -1746,8 +1879,12 @@ export function buildGmTaskPreset(
   situationalNotes: string[];
   abilityCost: number;
   abilityId?: string;
+  abilityTrained?: boolean;
   weaponId?: string;
   weaponBaseDamage?: number;
+  weaponTraits?: string[];
+  isAreaAttack?: boolean;
+  isLuckyShot?: boolean;
   defenseKind?: DefenseKind;
   isAttack: boolean;
   gmTask: GmTask;
@@ -1799,8 +1936,12 @@ export function buildGmTaskPreset(
     situationalNotes: [...gmNotes, ...defNotes, ...(overrides?.situationalNotes ?? [])],
     abilityCost: overrides?.abilityCost ?? task.abilityCost ?? 0,
     abilityId: overrides?.abilityId,
+    abilityTrained: overrides?.abilityTrained,
     weaponId: overrides?.weaponId,
     weaponBaseDamage: overrides?.weaponBaseDamage,
+    weaponTraits: overrides?.weaponTraits,
+    isAreaAttack: overrides?.isAreaAttack ?? task.isAreaAttack,
+    isLuckyShot: overrides?.isLuckyShot ?? task.isLuckyShot,
     defenseKind: defKind,
     isAttack: effectiveTaskType === 'attack' || effectiveTaskType === 'object_damage',
     gmTask: task,
@@ -1878,7 +2019,7 @@ export function applyDamageToTarget(
     if (effectiveDamage <= 0) {
       return { updated: target, effectiveDamage: 0, defeated: target.level <= 0 };
     }
-    const nextLevel = Math.max(0, target.level - 1);
+    const nextLevel = Math.max(0, target.level - effectiveDamage);
     const nextArmor = target.armor === target.level ? nextLevel : Math.min(target.armor, nextLevel);
     const updated: NpcTarget = {
       ...target,

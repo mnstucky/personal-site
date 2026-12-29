@@ -7,6 +7,8 @@ import {
   NpcTarget,
   ShieldItem,
   StatName,
+  WoundSeverity,
+  WoundTrack,
 } from '../../types/cypher';
 import {
   COMBAT_MAJOR_EFFECT_EXAMPLES,
@@ -14,6 +16,7 @@ import {
   applyDamageToTarget,
   applyPoolDamageOverflow,
   applyWound,
+  applyWoundToShield,
   reduceWoundSeverity,
 } from '../../lib/cypherRules';
 
@@ -25,6 +28,7 @@ export interface DiceRollOutcomeState {
   baseDamagePart: number;
   effortDamagePart: number;
   effortForDamageUsed: number;
+  effortForEffectUsed?: number;
   areaAttackUsed: boolean;
   totalDamage?: number;
   minorEffect: boolean;
@@ -33,6 +37,7 @@ export interface DiceRollOutcomeState {
   gmIntrusion: boolean;
   refundPool: boolean;
   poolSpent: number;
+  otherPoolRefundSummary?: string;
   poolRefunded: boolean;
   stat: StatName;
   targetNumber: number;
@@ -41,6 +46,7 @@ export interface DiceRollOutcomeState {
   autoSuccess: boolean;
   impossible: boolean;
   isXpReroll: boolean;
+  rerollComparisonNote?: string;
   isAutoHit?: boolean;
   defenseKind?: DefenseKind;
   autoAppliedWound?: boolean;
@@ -49,6 +55,7 @@ export interface DiceRollOutcomeState {
 
 interface DiceRollerResultOverlayProps {
   character: CypherCharacter;
+  effectiveWoundTrack: WoundTrack;
   lastRoll: DiceRollOutcomeState;
   gmTask?: GmTask;
   isAttack: boolean;
@@ -74,6 +81,7 @@ interface DiceRollerResultOverlayProps {
 
 export function DiceRollerResultOverlay({
   character,
+  effectiveWoundTrack,
   lastRoll,
   gmTask,
   isAttack,
@@ -103,7 +111,7 @@ export function DiceRollerResultOverlay({
     >
       <div
         className={`w-full max-w-md p-5 rounded-xl border shadow-2xl transition-all ${
-          lastRoll.d20 === 1
+          lastRoll.d20 === 1 && !lastRoll.autoSuccess
             ? 'bg-red-950/90 border-red-700'
             : lastRoll.d20 === 20
               ? 'bg-amber-950/90 border-amber-500'
@@ -114,10 +122,10 @@ export function DiceRollerResultOverlay({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 w-full min-w-0">
             <div
               className={`w-14 h-14 shrink-0 rounded-xl border-2 flex items-center justify-center text-2xl font-extrabold ${
-                lastRoll.d20 === 1
+                lastRoll.d20 === 1 && !lastRoll.autoSuccess
                   ? 'border-red-500 bg-red-900/30 text-red-300'
                   : lastRoll.d20 === 20
                     ? 'border-amber-400 bg-amber-900/30 text-amber-300'
@@ -128,7 +136,7 @@ export function DiceRollerResultOverlay({
             >
               {lastRoll.autoSuccess ? '✓' : lastRoll.isAutoHit ? '!' : lastRoll.d20}
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="text-base font-bold">
                 {lastRoll.isAutoHit
                   ? 'AUTO-HIT'
@@ -147,7 +155,12 @@ export function DiceRollerResultOverlay({
                   </span>
                 )}
               </div>
-              {!lastRoll.isAutoHit && (
+              {lastRoll.rerollComparisonNote && (
+                <div className="text-[11px] font-medium text-violet-300 mt-0.5">
+                  {lastRoll.rerollComparisonNote}
+                </div>
+              )}
+              {!lastRoll.isAutoHit && !lastRoll.autoSuccess && (
                 <div className="text-xs text-zinc-400">
                   Rolled <strong className="text-zinc-200">{lastRoll.d20}</strong>
                   {!hideTarget && (
@@ -163,7 +176,12 @@ export function DiceRollerResultOverlay({
               {lastRoll.initiativeTotal !== undefined && (
                 <div className="text-xs font-semibold text-sky-300 mt-0.5">
                   Initiative Convenience Total: <strong>{lastRoll.initiativeTotal}</strong>{' '}
-                  (d20 + 3×{Math.max(0, lastRoll.netSteps)} ease)
+                  (d20 {lastRoll.netSteps >= 0 ? `+ 3×${lastRoll.netSteps}` : `− 3×${Math.abs(lastRoll.netSteps)}`} step{Math.abs(lastRoll.netSteps) === 1 ? '' : 's'})
+                </div>
+              )}
+              {lastRoll.effortForEffectUsed !== undefined && lastRoll.effortForEffectUsed > 0 && (
+                <div className="text-[11px] font-semibold text-violet-300 mt-0.5">
+                  Effort applied to Ability Effect: <strong>{lastRoll.effortForEffectUsed}</strong> level{lastRoll.effortForEffectUsed > 1 ? 's' : ''}
                 </div>
               )}
               {lastRoll.specialLabel && (
@@ -187,6 +205,7 @@ export function DiceRollerResultOverlay({
               {isDefenseRoll && (
                 <DefenseOutcomeResult
                   character={character}
+                  effectiveWoundTrack={effectiveWoundTrack}
                   lastRoll={lastRoll}
                   gmTask={gmTask}
                   activeDefenseKind={activeDefenseKind}
@@ -196,13 +215,19 @@ export function DiceRollerResultOverlay({
                   onUpdateCharacter={onUpdateCharacter}
                 />
               )}
-              {lastRoll.poolSpent > 0 && (
+              {(lastRoll.poolSpent > 0 || lastRoll.otherPoolRefundSummary) && (
                 <div className="text-[11px] text-zinc-400 mt-0.5">
-                  {lastRoll.poolRefunded
-                    ? `Pool refunded (+${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]}) on Nat 20!`
-                    : isAttack && !lastRoll.succeeded && lastRoll.effortForDamageUsed > 0
-                      ? `Spent ${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]} Pool (still spent on a miss — no damage dealt).`
-                      : `Spent ${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]} Pool.`}
+                  {lastRoll.poolRefunded ? (
+                    <>
+                      Pool refunded on Nat 20!{' '}
+                      {lastRoll.poolSpent > 0 && `(+${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]})`}
+                      {lastRoll.otherPoolRefundSummary && ` ${lastRoll.otherPoolRefundSummary}`}
+                    </>
+                  ) : isAttack && !lastRoll.succeeded && lastRoll.effortForDamageUsed > 0 ? (
+                    `Spent ${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]} Pool (still spent on a miss — no damage dealt).`
+                  ) : (
+                    `Spent ${lastRoll.poolSpent} ${statLabelMap[lastRoll.stat]} Pool.`
+                  )}
                 </div>
               )}
             </div>
@@ -211,13 +236,13 @@ export function DiceRollerResultOverlay({
 
         <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
           <span className="text-[11px] text-zinc-500">Click outside to close</span>
-          {!lastRoll.succeeded && !lastRoll.isAutoHit && (
+          {!lastRoll.autoSuccess && !lastRoll.isAutoHit && (
             <button
               type="button"
               onClick={onXpReroll}
               disabled={character.advancement.xpCurrent < 1}
               className="px-3 py-1.5 rounded-lg border border-violet-500/50 bg-violet-500/10 text-violet-200 text-xs font-bold hover:bg-violet-500/20 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-              title="Spend 1 XP to reroll and keep the new result"
+              title="Spend 1 XP to reroll and keep the better result"
             >
               Reroll (1 XP · {character.advancement.xpCurrent} left)
             </button>
@@ -360,6 +385,7 @@ function AttackDamageResult({
 
 interface DefenseOutcomeResultProps {
   character: CypherCharacter;
+  effectiveWoundTrack: WoundTrack;
   lastRoll: DiceRollOutcomeState;
   gmTask?: GmTask;
   activeDefenseKind?: DefenseKind;
@@ -371,6 +397,7 @@ interface DefenseOutcomeResultProps {
 
 function DefenseOutcomeResult({
   character,
+  effectiveWoundTrack,
   lastRoll,
   gmTask,
   activeDefenseKind,
@@ -387,6 +414,59 @@ function DefenseOutcomeResult({
   const poolAmt =
     gmTask?.defenseDamageKind === 'pool' ? gmTask.defensePoolAmount : undefined;
   const specialText = gmTask?.defenseSpecialEffect;
+
+  const applyWoundToPc = (sev: WoundSeverity, prefix = 'Applied') => {
+    const trackForRoll: WoundTrack = {
+      ...effectiveWoundTrack,
+      minor: { ...effectiveWoundTrack.minor, current: character.wounds.minor.current },
+      moderate: { ...effectiveWoundTrack.moderate, current: character.wounds.moderate.current },
+      major: { ...effectiveWoundTrack.major, current: character.wounds.major.current },
+    };
+    const res = applyWound(trackForRoll, sev);
+    onUpdateCharacter({
+      ...character,
+      wounds: {
+        ...character.wounds,
+        minor: { ...character.wounds.minor, current: res.wounds.minor.current },
+        moderate: { ...character.wounds.moderate, current: res.wounds.moderate.current },
+        major: { ...character.wounds.major, current: res.wounds.major.current },
+      },
+    });
+    const cap = sev.charAt(0).toUpperCase() + sev.slice(1);
+    const overflow =
+      res.appliedChain.length > 0 && res.appliedChain[0] !== sev
+        ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
+        : '';
+    onSetConsequenceApplied(
+      res.died
+        ? `${prefix} ${cap} wound${overflow} — DEAD (last Major slot filled).`
+        : `${prefix} ${cap} wound${overflow}.`
+    );
+  };
+
+  const applyWoundToEquippedShield = (sev: WoundSeverity) => {
+    if (!equippedShield) return;
+    const res = applyWoundToShield(equippedShield, sev);
+    onUpdateCharacter({
+      ...character,
+      inventory: {
+        ...character.inventory,
+        shields: character.inventory.shields.map((s) =>
+          s.id === equippedShield.id ? res.shield : s
+        ),
+      },
+    });
+    const cap = sev.charAt(0).toUpperCase() + sev.slice(1);
+    const overflow =
+      res.appliedChain.length > 0 && res.appliedChain[0] !== sev
+        ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
+        : '';
+    onSetConsequenceApplied(
+      res.broken
+        ? `${equippedShield.name} took ${cap} wound${overflow} — BROKEN!`
+        : `${equippedShield.name} absorbed ${cap} wound${overflow}.`
+    );
+  };
 
   if (lastRoll.succeeded) {
     if (defKind === 'block') {
@@ -406,32 +486,37 @@ function DefenseOutcomeResult({
             {equippedShield && (
               <>
                 {' '}
-                You may direct the wound to your shield (
-                <strong className="text-zinc-200">{equippedShield.name}</strong>) instead.
+                Instead of reducing severity, you may direct the wound to{' '}
+                <strong className="text-zinc-200">{equippedShield.name}</strong>.
               </>
             )}
           </p>
-          {reduced &&
-            (consequenceApplied ? (
-              <div className="text-emerald-300 font-semibold">{consequenceApplied}</div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  const res = applyWound(character.wounds, reduced);
-                  onUpdateCharacter({ ...character, wounds: res.wounds });
-                  const cap = reduced.charAt(0).toUpperCase() + reduced.slice(1);
-                  onSetConsequenceApplied(
-                    res.died
-                      ? `Applied ${cap} wound — DEAD (last Major slot filled).`
-                      : `Applied reduced ${cap} wound.`
-                  );
-                }}
-                className="w-full py-1 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors capitalize"
-              >
-                Apply Reduced {reduced} Wound
-              </button>
-            ))}
+          {consequenceApplied ? (
+            <div className="text-emerald-300 font-semibold">{consequenceApplied}</div>
+          ) : (
+            (reduced || (equippedShield && woundSev)) && (
+              <div className="flex flex-wrap gap-1.5">
+                {reduced && (
+                  <button
+                    type="button"
+                    onClick={() => applyWoundToPc(reduced, 'Applied reduced')}
+                    className="flex-1 py-1 px-2 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors capitalize"
+                  >
+                    Apply Reduced {reduced} Wound
+                  </button>
+                )}
+                {equippedShield && woundSev && (
+                  <button
+                    type="button"
+                    onClick={() => applyWoundToEquippedShield(woundSev)}
+                    className="flex-1 py-1 px-2 rounded bg-sky-700/90 hover:bg-sky-600 text-white text-[11px] font-bold transition-colors capitalize"
+                  >
+                    Send {woundSev} to Shield
+                  </button>
+                )}
+              </div>
+            )
+          )}
         </div>
       );
     }
@@ -471,16 +556,7 @@ function DefenseOutcomeResult({
       ) : woundSev ? (
         <button
           type="button"
-          onClick={() => {
-            const res = applyWound(character.wounds, woundSev);
-            onUpdateCharacter({ ...character, wounds: res.wounds });
-            const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
-            onSetConsequenceApplied(
-              res.died
-                ? `Applied ${cap} wound — DEAD (last Major slot filled).`
-                : `Applied ${cap} wound.`
-            );
-          }}
+          onClick={() => applyWoundToPc(woundSev)}
           className="w-full py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors capitalize"
         >
           Apply {woundSev} Wound to {character.name}
@@ -489,16 +565,30 @@ function DefenseOutcomeResult({
         <button
           type="button"
           onClick={() => {
+            const trackForRoll: WoundTrack = {
+              ...effectiveWoundTrack,
+              minor: { ...effectiveWoundTrack.minor, current: character.wounds.minor.current },
+              moderate: {
+                ...effectiveWoundTrack.moderate,
+                current: character.wounds.moderate.current,
+              },
+              major: { ...effectiveWoundTrack.major, current: character.wounds.major.current },
+            };
             const res = applyPoolDamageOverflow(
               character.stats,
-              character.wounds,
+              trackForRoll,
               poolStat,
               poolAmt
             );
             onUpdateCharacter({
               ...character,
               stats: res.stats,
-              wounds: res.wounds,
+              wounds: {
+                ...character.wounds,
+                minor: { ...character.wounds.minor, current: res.wounds.minor.current },
+                moderate: { ...character.wounds.moderate, current: res.wounds.moderate.current },
+                major: { ...character.wounds.major, current: res.wounds.major.current },
+              },
             });
             const statCap = poolStat.charAt(0).toUpperCase() + poolStat.slice(1);
             onSetConsequenceApplied(

@@ -159,6 +159,47 @@ describe('sheetModifiers: wounds, overflow, rally, and hindrance', () => {
     assert.equal(mods.wounds.freeRallySources.length, 1);
     assert.equal(mods.wounds.treatmentNotes.length, 1);
   });
+
+  it('applies -1 hindrance when the last moderate wound slot is filled and folds it into effectiveTotalWoundPenalty', () => {
+    const modFull = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 3, max: 3 },
+        moderate: { current: 3, max: 3 },
+        major: { current: 0, max: 3 },
+      },
+    });
+    const modFullResult = computeCharacterSheetModifiers(modFull, { crdPack });
+    assert.equal(modFullResult.wounds.lastModerateWoundPenalty, 1);
+    assert.equal(modFullResult.wounds.effectiveTotalWoundPenalty, 1);
+
+    // Bonus moderate slot means 3/4 is NOT the last moderate wound
+    const withBonus = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 0, max: 3 },
+        moderate: { current: 3, max: 3 },
+        major: { current: 0, max: 3 },
+      },
+      abilities: [getCrdAbility('Resilience')],
+    });
+    const withBonusResult = computeCharacterSheetModifiers(withBonus, { crdPack });
+    assert.equal(withBonusResult.wounds.moderate.effectiveMax, 4);
+    assert.equal(withBonusResult.wounds.lastModerateWoundPenalty, 0);
+    assert.equal(withBonusResult.wounds.effectiveTotalWoundPenalty, 0);
+
+    // Ignore the Pain reduces the combined (major + last moderate) penalty
+    const ignored = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 0, max: 3 },
+        moderate: { current: 3, max: 3 },
+        major: { current: 1, max: 3 },
+      },
+      abilities: [getCrdAbility('Ignore the Pain')],
+    });
+    const ignoredResult = computeCharacterSheetModifiers(ignored, { crdPack });
+    assert.equal(ignoredResult.wounds.lastModerateWoundPenalty, 1);
+    assert.equal(ignoredResult.wounds.ignoredMajorWoundHindrance, 1);
+    assert.equal(ignoredResult.wounds.effectiveTotalWoundPenalty, 1);
+  });
 });
 
 describe('sheetModifiers: stats, pools, edge, and level-scaled artifacts', () => {
