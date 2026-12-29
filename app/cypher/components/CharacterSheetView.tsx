@@ -58,7 +58,9 @@ import {
 } from '../../lib/cypherProgression';
 import {
   extractArtifactRollModifier,
-  extractEnablerRollModifier,
+  extractEnablerRollModifiers,
+  getInitiativeSummary,
+  isAbilityRelevantToInitiative,
 } from '../../lib/enablerModifiers';
 import {
   EffectiveRecoverySlot,
@@ -188,6 +190,7 @@ export function CharacterSheetView({
   const focusedDefenseKind = focusedTask ? taskTypeToDefenseKind(focusedTask.taskType) : undefined;
   const isAttackTaskFocused =
     focusedTask?.taskType === 'attack' || focusedTask?.taskType === 'object_damage';
+  const isInitiativeTaskFocused = focusedTask?.taskType === 'initiative';
 
   const sheetMods = computeCharacterSheetModifiers(character, { crdPack, csrdPack });
   const armorMods = getArmorModifiers(character, sheetMods);
@@ -198,6 +201,7 @@ export function CharacterSheetView({
     might_endure: getDefenseModifiers(character, 'might_endure', sheetMods),
     intellect_resist: getDefenseModifiers(character, 'intellect_resist', sheetMods),
   };
+  const initiativeSummary = getInitiativeSummary(character, sheetMods);
 
   const dead = isCharacterDead(sheetMods.wounds.effectiveTrack);
   const majorPenalty = sheetMods.wounds.effectiveMajorWoundPenalty;
@@ -394,6 +398,21 @@ export function CharacterSheetView({
       situationalSteps: def.situationalSteps,
       situationalNotes: def.notes,
       defenseKind: kind,
+    });
+  };
+
+  // --- Initiative Quick Roll ---
+  const handleInitiativeRoll = () => {
+    if (isInitiativeTaskFocused && focusedTask) {
+      onOpenRoller(buildGmTaskPreset(focusedTask, character));
+      return;
+    }
+    onOpenRoller({
+      label: 'Initiative',
+      kind: 'task',
+      stat: 'speed',
+      baseDifficulty: 3,
+      isInitiative: true,
     });
   };
 
@@ -1195,6 +1214,104 @@ export function CharacterSheetView({
 
           </div>
 
+          {/* Initiative Quick-Roll Card */}
+          <div className="space-y-1.5">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Initiative
+            </h3>
+            <button
+              type="button"
+              onClick={handleInitiativeRoll}
+              title={
+                initiativeSummary.sources.length > 0 ||
+                initiativeSummary.optionalSources.length > 0
+                  ? [
+                      ...initiativeSummary.sources.map((s) => s.label),
+                      ...initiativeSummary.optionalSources.map(
+                        (s) => `${s.label} (optional)`
+                      ),
+                    ].join(' · ')
+                  : 'Roll Speed Initiative'
+              }
+              className={`w-full p-2.5 rounded-lg text-left transition-all border ${
+                isInitiativeTaskFocused
+                  ? 'bg-sky-950/40 border-sky-400 ring-2 ring-sky-500/40 shadow-[0_0_14px_rgba(56,189,248,0.22)]'
+                  : 'bg-zinc-950/60 border-zinc-800 hover:border-sky-500/70'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-zinc-100">
+                    Roll Initiative
+                  </span>
+                  <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-emerald-500/40 text-emerald-300 font-bold">
+                    Speed
+                  </span>
+                  {isInitiativeTaskFocused && (
+                    <span className="inline-flex items-center gap-1 text-[9px] uppercase px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
+                      GM Requested
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                  <span
+                    className={
+                      initiativeSummary.netAutoSteps > 0
+                        ? 'text-emerald-400'
+                        : initiativeSummary.netAutoSteps < 0
+                          ? 'text-red-400'
+                          : 'text-zinc-400'
+                    }
+                  >
+                    {initiativeSummary.netAutoSteps > 0
+                      ? `+${initiativeSummary.netAutoSteps}`
+                      : initiativeSummary.netAutoSteps === 0
+                        ? '±0'
+                        : initiativeSummary.netAutoSteps}{' '}
+                    step{Math.abs(initiativeSummary.netAutoSteps) === 1 ? '' : 's'}
+                  </span>
+                  <span className="text-sky-300">
+                    (d20
+                    {initiativeSummary.convenienceBonus > 0
+                      ? ` + ${initiativeSummary.convenienceBonus}`
+                      : initiativeSummary.convenienceBonus < 0
+                        ? ` − ${Math.abs(initiativeSummary.convenienceBonus)}`
+                        : ''}
+                    )
+                  </span>
+                  {initiativeSummary.minRoll !== undefined && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-700/60 text-sky-200">
+                      Min {initiativeSummary.minRoll}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {(initiativeSummary.sources.length > 0 ||
+                initiativeSummary.optionalSources.length > 0) && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {initiativeSummary.sources.map((src) => (
+                    <span
+                      key={`sheet-init-${src.sourceId}`}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/40 border border-sky-800/60 text-sky-200"
+                    >
+                      {src.label}
+                    </span>
+                  ))}
+                  {initiativeSummary.optionalSources.map((src) => (
+                    <span
+                      key={`sheet-init-opt-${src.sourceId}`}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/40 border border-violet-800/60 text-violet-300"
+                      title="Available as an optional toggle in the Dice Roller"
+                    >
+                      {src.label} (opt)
+                    </span>
+                  ))}
+                </div>
+              )}
+            </button>
+          </div>
+
           {/* Defense Split Quick-Roll Strip */}
           <div className="space-y-2">
             <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
@@ -1668,6 +1785,7 @@ export function CharacterSheetView({
                                   baseDifficulty: 3,
                                   skillSteps: steps,
                                   isAttack: s.specialization?.kind === 'attack',
+                                  isInitiative: /\binitiative\b/i.test(s.name),
                                 })
                           }
                           className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
@@ -1731,16 +1849,27 @@ export function CharacterSheetView({
                   )
                 : 0;
               const interaction = classifyAbilityInteraction(a);
-              const enablerMod = extractEnablerRollModifier(a);
+              const enablerMods = extractEnablerRollModifiers(a);
+              const isInitRelevant =
+                isInitiativeTaskFocused && isAbilityRelevantToInitiative(a);
               const sheetBadges = sheetMods.abilityBadges[a.id] ?? [];
               return (
                 <div
                   key={a.id}
-                  className="p-2.5 bg-zinc-950/50 border border-zinc-800 rounded-lg space-y-1"
+                  className={`p-2.5 rounded-lg space-y-1 border transition-all ${
+                    isInitRelevant
+                      ? 'bg-sky-950/30 border-sky-400 ring-1 ring-sky-500/40'
+                      : 'bg-zinc-950/50 border-zinc-800'
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h4 className="font-bold text-xs text-zinc-100">{a.name}</h4>
+                      {isInitRelevant && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold uppercase">
+                          Initiative
+                        </span>
+                      )}
                       {a.tier && (
                         <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-400">
                           T{a.tier}
@@ -1798,8 +1927,9 @@ export function CharacterSheetView({
                           Sheet · {badge}
                         </span>
                       ))}
-                      {enablerMod && (
+                      {enablerMods.map((enablerMod) => (
                         <span
+                          key={enablerMod.abilityId}
                           className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
                             enablerMod.isAutomatic
                               ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
@@ -1813,7 +1943,7 @@ export function CharacterSheetView({
                         >
                           {enablerMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {enablerMod.bonusLabel}
                         </span>
-                      )}
+                      ))}
                       {interaction.mode === 'use_only' && (
                         <button
                           onClick={() => handleUseAbility(a)}

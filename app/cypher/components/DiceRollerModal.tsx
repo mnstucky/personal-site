@@ -13,9 +13,11 @@ import {
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
+  applyMinRollFloor,
   applyWound,
   buildDiegeticDifficultyCue,
   buildGmTaskPreset,
+  computeInitiativeTotal,
   ensureUnarmedWeapon,
   evaluateD20Outcome,
   formatDefenseConsequence,
@@ -92,7 +94,11 @@ export function DiceRollerModal({
   const gmTask = preset?.gmTask;
   const isRetry = !!gmTask?.isRetry;
   const isLuckyShot = !!gmTask?.isLuckyShot;
-  const isInitiative = gmTask?.taskType === 'initiative';
+  const gmTaskIsInitiative = gmTask?.taskType === 'initiative';
+  const initialIsInitiative =
+    gmTaskIsInitiative ||
+    !!preset?.isInitiative ||
+    (!gmTask && !preset?.isAttack && /\binitiative\b/i.test(preset?.label ?? ''));
 
   const initialWeapon = preset?.weaponId
     ? ensureUnarmedWeapon(character.inventory?.weapons ?? []).find(
@@ -105,6 +111,7 @@ export function DiceRollerModal({
     stat: preset?.stat ?? 'speed',
     label: preset?.label ?? 'Custom Task Roll',
     isAttack: preset?.isAttack ?? false,
+    isInitiative: initialIsInitiative,
     defenseKind: preset?.defenseKind,
     weapon: initialWeapon,
     taskType: gmTask?.taskType,
@@ -123,8 +130,8 @@ export function DiceRollerModal({
   const [skillSteps, setSkillSteps] = useState<number>(
     preset?.skillSteps && preset.skillSteps !== 0
       ? preset.skillSteps
-      : initialSkillMatch.autoSkill
-        ? getSkillSteps(initialSkillMatch.autoSkill.level)
+      : initialSkillMatch.autoMatchedSkills.length > 0
+        ? initialSkillMatch.autoSkillSteps
         : (preset?.skillSteps ?? 0)
   );
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(
@@ -137,6 +144,7 @@ export function DiceRollerModal({
   const [extraSituational, setExtraSituational] = useState<number>(0);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
+  const [isInitiative, setIsInitiative] = useState<boolean>(initialIsInitiative);
   const [isAreaAttack, setIsAreaAttack] = useState<boolean>(!!gmTask?.isAreaAttack);
   const [weaponBaseDamage, setWeaponBaseDamage] = useState<number>(preset?.weaponBaseDamage ?? 0);
   const [chosenNaturalMode, setChosenNaturalMode] = useState<'damage' | 'effect'>('damage');
@@ -169,9 +177,10 @@ export function DiceRollerModal({
     stat,
     label,
     isAttack,
+    isInitiative,
     defenseKind: activeDefenseKind,
     weapon: activeWeapon,
-    taskType: gmTask?.taskType,
+    taskType: gmTask?.taskType ?? (isInitiative ? ('initiative' as const) : undefined),
     taskDescription: gmTask?.description,
     isRetry,
     skillSteps,
@@ -187,10 +196,14 @@ export function DiceRollerModal({
     enablerOverrides[mod.abilityId] ?? mod.defaultEnabled;
 
   const activeEnablers = applicableEnablers.filter(isEnablerEnabled);
-  const totalAppliedEffort = effortLevels + effortForDamage;
+  const totalPaidEffort = effortLevels + effortForDamage;
 
   const enablerEaseSteps = activeEnablers.reduce((sum, m) => sum + m.effect.easeSteps, 0);
   const enablerAssetSteps = activeEnablers.reduce((sum, m) => sum + m.effect.assetSteps, 0);
+  const effectiveAssetCap = activeEnablers.reduce(
+    (cap, m) => Math.max(cap, m.effect.assetCapOverride ?? 2),
+    2
+  );
   const enablerDamageBonus = isAttack
     ? activeEnablers.reduce(
         (sum, m) => sum + (m.damageAlreadyInWeaponBase ? 0 : m.effect.damageBonus),
@@ -198,9 +211,19 @@ export function DiceRollerModal({
       )
     : 0;
   const enablerFreeEffort = activeEnablers.reduce((sum, m) => {
-    if (m.effect.requiresEffort && totalAppliedEffort < 1) return sum;
+    if (m.effect.requiresEffort && totalPaidEffort < 1) return sum;
     return sum + m.resolvedFreeEffortLevels;
   }, 0);
+
+  const activeMinRoll = isInitiative
+    ? activeEnablers.reduce<{ floor: number; sourceName: string } | null>((best, m) => {
+        if (!m.resolvedMinRoll) return best;
+        if (!best || m.resolvedMinRoll > best.floor) {
+          return { floor: m.resolvedMinRoll, sourceName: m.abilityName };
+        }
+        return best;
+      }, null)
+    : null;
 
   let sameStatEnablerCost = 0;
   const otherStatRawCosts: Partial<Record<StatName, number>> = {};
@@ -225,6 +248,30 @@ export function DiceRollerModal({
         net: Math.max(0, raw - sheetMods.stats[s].effectiveEdge),
       };
     });
+
+  const handleToggleInitiative = (checked: boolean) => {
+    setIsInitiative(checked);
+    if (checked) {
+      setIsAttack(false);
+      setEffortForDamage(0);
+      setStat('speed');
+      const nextSkillMatch = getMatchingSkillsForRoll(character, {
+        kind: preset?.kind ?? 'task',
+        stat: 'speed',
+        label,
+        isAttack: false,
+        isInitiative: true,
+        taskType: 'initiative',
+        taskDescription: gmTask?.description,
+        isRetry,
+        hasGmTask: !!gmTask,
+      });
+      if (nextSkillMatch.autoMatchedSkills.length > 0) {
+        setSkillSteps(nextSkillMatch.autoSkillSteps);
+        setSelectedSkillId(nextSkillMatch.autoSkill?.id ?? null);
+      }
+    }
+  };
 
   const switchConventionalDefense = (nextKind: DefenseKind) => {
     setActiveDefenseKind(nextKind);
@@ -306,6 +353,8 @@ export function DiceRollerModal({
   const dmgPerEffort = isAreaAttack ? 2 : 3;
   const effortDamageBonus = effortForDamage * dmgPerEffort;
   const combinedAssets = assetSteps + enablerAssetSteps;
+  const effectiveEaseEffort = Math.min(Math.max(0, 6 - effortForDamage), effortLevels + enablerFreeEffort);
+  const appliedFreeEffort = Math.max(0, effectiveEaseEffort - effortLevels);
 
   const statBlock = character.stats[stat];
   const effectiveStatEdge = sheetMods.stats[stat].effectiveEdge;
@@ -314,9 +363,10 @@ export function DiceRollerModal({
     baseDifficulty,
     skillSteps,
     assetSteps: combinedAssets,
-    effortLevels,
+    assetCapOverride: effectiveAssetCap,
+    effortLevels: effectiveEaseEffort,
     effortForDamageOrOther: effortForDamage,
-    freeEffortLevels: enablerFreeEffort,
+    freeEffortLevels: appliedFreeEffort,
     situationalSteps: combinedSituational,
     majorWounds,
     abilityCost: effectiveAbilityCost,
@@ -444,7 +494,11 @@ export function DiceRollerModal({
       return;
     }
 
-    const d20 = rollD20();
+    const rawD20 = rollD20();
+    const floorResult = isInitiative
+      ? applyMinRollFloor(rawD20, activeMinRoll?.floor)
+      : { effectiveD20: rawD20, floorApplied: false };
+    const d20 = floorResult.effectiveD20;
     const rawOutcome = evaluateD20Outcome(d20, calc, isAttack);
     const outcome =
       d20 === 1 && matchingNoGmiRules.length > 0
@@ -620,11 +674,21 @@ export function DiceRollerModal({
         : undefined;
 
     const initiativeTotal = isInitiative
-      ? d20 + 3 * Math.max(0, calc.netSteps)
+      ? computeInitiativeTotal(d20, calc.netSteps)
       : undefined;
+    const floorNote = floorResult.floorApplied
+      ? `${rawD20} → ${d20} (${activeMinRoll?.sourceName})`
+      : null;
 
     setLastRoll({
       d20,
+      ...(floorResult.floorApplied
+        ? {
+            rawD20,
+            minRollFloor: activeMinRoll?.floor,
+            minRollSource: activeMinRoll?.sourceName,
+          }
+        : {}),
       succeeded: outcome.succeeded,
       specialLabel: outcome.specialLabel,
       bonusDamage: outcome.bonusDamage,
@@ -655,15 +719,22 @@ export function DiceRollerModal({
     if (gmTask && onResolveTask) {
       const submission: GmTaskSubmission = {
         skillSteps,
-        assetSteps: Math.min(2, combinedAssets),
-        effortToEase: effortLevels,
+        assetSteps: Math.min(effectiveAssetCap, combinedAssets),
+        effortToEase: effectiveEaseEffort,
         effortToDamage: effortForDamage,
         effortToEffect: 0,
-        freeEffortLevels: Math.min(totalEffort, enablerFreeEffort),
+        freeEffortLevels: appliedFreeEffort,
         paidEffortLevels: paidEffort,
         poolCostNet: poolSpent,
         poolRefunded: didRefund,
         d20,
+        ...(floorResult.floorApplied
+          ? {
+              rawD20,
+              minRollFloor: activeMinRoll?.floor,
+              minRollSource: activeMinRoll?.sourceName,
+            }
+          : {}),
         initiativeTotal,
         effectiveDifficulty: calc.finalDifficulty,
         targetNumber: calc.targetNumber,
@@ -677,13 +748,14 @@ export function DiceRollerModal({
       onResolveTask(gmTask.id, submission);
     }
 
+    const d20SummaryText = floorNote ? `d20: ${floorNote}` : `d20: ${d20}`;
     const outcomeText = calc.autoSuccess
       ? 'Auto-Success (Diff 0)'
       : calc.impossible && d20 !== 1
         ? `Impossible${hideTarget ? '' : ` (Diff ${calc.finalDifficulty}, TN ${calc.targetNumber})`}`
         : outcome.succeeded
-          ? `SUCCESS (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
-          : `FAIL (d20: ${d20}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
+          ? `SUCCESS (${d20SummaryText}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
+          : `FAIL (${d20SummaryText}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
 
     onLogRoll({
       id: makeId('roll'),
@@ -693,10 +765,17 @@ export function DiceRollerModal({
       characterId: character.id,
       characterName: character.name,
       kind: isAttack ? 'attack' : preset?.kind ?? 'task',
-      taskType: gmTask?.taskType,
+      taskType: gmTask?.taskType ?? (isInitiative ? 'initiative' : undefined),
       label: isXpReroll ? `${label} (XP Reroll)` : label,
       stat,
       d20,
+      ...(floorResult.floorApplied
+        ? {
+            rawD20,
+            minRollFloor: activeMinRoll?.floor,
+            minRollSource: activeMinRoll?.sourceName,
+          }
+        : {}),
       baseDifficulty,
       finalDifficulty: calc.finalDifficulty,
       targetNumber: calc.targetNumber,
@@ -740,8 +819,14 @@ export function DiceRollerModal({
         <div className="flex items-start justify-between gap-3 px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
-                {isAttack ? 'Attack Roll' : preset.kind}
+              <span
+                className={`text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded border ${
+                  isInitiative
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 font-bold'
+                    : 'bg-violet-500/20 text-violet-300 border-violet-500/40'
+                }`}
+              >
+                {isAttack ? 'Attack Roll' : isInitiative ? 'Initiative Roll' : preset.kind}
               </span>
               <span className="text-xs text-zinc-400">{character.name}</span>
             </div>
@@ -763,14 +848,26 @@ export function DiceRollerModal({
         <div className="p-4 space-y-4">
           {/* GM Task Context Banner */}
           {gmTask && (
-            <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-600/50 space-y-2 text-xs">
+            <div
+              className={`p-3 rounded-lg border space-y-2 text-xs ${
+                isInitiative
+                  ? 'bg-sky-950/30 border-sky-600/50'
+                  : 'bg-amber-950/30 border-amber-600/50'
+              }`}
+            >
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                <span
+                  className={`text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded border font-bold ${
+                    isInitiative
+                      ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
+                      : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                  }`}
+                >
                   GM Task · {GM_TASK_TYPE_META[gmTask.taskType].short}
                 </span>
                 {gmTask.sourceNpcName && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/70 text-rose-200 border border-rose-700/70 font-semibold">
-                    from {gmTask.sourceNpcName}
+                    {isInitiative ? 'vs.' : 'from'} {gmTask.sourceNpcName}
                   </span>
                 )}
                 {isAreaAttack && (
@@ -805,7 +902,7 @@ export function DiceRollerModal({
                 )}
                 {isInitiative && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-700/60">
-                    Initiative (d20 + 3×ease)
+                    Initiative (d20 + 3×steps{activeMinRoll ? ` · Min ${activeMinRoll.floor}` : ''})
                   </span>
                 )}
               </div>
@@ -893,7 +990,7 @@ export function DiceRollerModal({
                     >
                       <div>{meta.label}</div>
                       <div className="text-[10px] font-normal text-zinc-400">
-                        {character.stats[s].currentPool}/{character.stats[s].maxPool} · E{character.stats[s].edge}
+                        {character.stats[s].currentPool}/{sheetMods.stats[s].effectiveMaxPool} · E{sheetMods.stats[s].effectiveEdge}
                       </div>
                     </button>
                   );
@@ -1016,16 +1113,24 @@ export function DiceRollerModal({
                 </>
               )}
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+                <label
+                  className={`flex items-center gap-1.5 ${
+                    gmTaskIsInitiative
+                      ? 'cursor-not-allowed text-zinc-500'
+                      : 'cursor-pointer text-zinc-300'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={isAttack}
+                    disabled={gmTaskIsInitiative}
                     onChange={(e) => {
                       const next = e.target.checked;
                       setIsAttack(next);
-                      if (next && !gmTask) {
-                        setTargetChosen(false);
-                      } else if (!next) {
+                      if (next) {
+                        setIsInitiative(false);
+                        if (!gmTask) setTargetChosen(false);
+                      } else {
                         setEffortForDamage(0);
                       }
                     }}
@@ -1033,6 +1138,27 @@ export function DiceRollerModal({
                   />
                   Attack roll
                 </label>
+                {!isDefenseRoll && (
+                  <label
+                    className={`flex items-center gap-1.5 ${
+                      gmTaskIsInitiative
+                        ? 'cursor-not-allowed text-sky-300 font-semibold'
+                        : isInitiative
+                          ? 'cursor-pointer text-sky-300 font-semibold'
+                          : 'cursor-pointer text-zinc-300'
+                    }`}
+                    title="Links Initiative skills, abilities, species/descriptor traits, artifacts, gear, and cyphers to this roll"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isInitiative}
+                      disabled={gmTaskIsInitiative}
+                      onChange={(e) => handleToggleInitiative(e.target.checked)}
+                      className="accent-sky-500"
+                    />
+                    Initiative roll
+                  </label>
+                )}
                 {isAttack && (
                   <label className="flex items-center gap-1 text-zinc-400">
                     Damage:
@@ -1074,7 +1200,7 @@ export function DiceRollerModal({
                 {matchedSkills.suggestedSkills.map((sk) => {
                   const steps = getSkillSteps(sk.level);
                   const active = selectedSkillId === sk.id;
-                  const isAuto = matchedSkills.autoSkill?.id === sk.id;
+                  const isAuto = matchedSkills.autoMatchedSkills.some((m) => m.id === sk.id);
                   const isInability = sk.level === 'inability';
                   return (
                     <button
@@ -1139,7 +1265,8 @@ export function DiceRollerModal({
 
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
-                Assets (0–2{enablerAssetSteps > 0 ? `, +${enablerAssetSteps} enab.` : ''})
+                Assets (0–{effectiveAssetCap}
+                {enablerAssetSteps > 0 ? `, +${enablerAssetSteps} enab.` : ''})
               </label>
               <div className="flex gap-1">
                 {[0, 1, 2].map((a) => (
@@ -1161,7 +1288,7 @@ export function DiceRollerModal({
 
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
-                Effort{enablerFreeEffort > 0 ? ` (+${enablerFreeEffort} free)` : ''}
+                Effort{appliedFreeEffort > 0 ? ` (+${appliedFreeEffort} free)` : ''}
               </label>
               <div className="flex items-center gap-1">
                 <button
@@ -1173,12 +1300,17 @@ export function DiceRollerModal({
                 </button>
                 <span className="flex-1 text-center text-sm font-bold text-zinc-100">
                   {effortLevels}
+                  {appliedFreeEffort > 0 && (
+                    <span className="text-[11px] font-semibold text-emerald-400">
+                      +{appliedFreeEffort}
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     setEffortLevels((prev) =>
-                      Math.min(6, Math.max(character.maxEffort, character.maxEffort + enablerFreeEffort), prev + 1)
+                      Math.min(6, Math.max(1, character.maxEffort), prev + 1)
                     )
                   }
                   className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-xs hover:bg-zinc-800"
@@ -1386,15 +1518,17 @@ export function DiceRollerModal({
                 <span className="uppercase tracking-widest text-[10px] text-violet-300 font-bold">
                   Enabler Modifiers ({activeEnablers.length}/{applicableEnablers.length} active)
                 </span>
-                {combinedAssets > 2 && (
-                  <span className="text-[10px] text-amber-300">Assets capped at +2</span>
+                {combinedAssets > effectiveAssetCap && (
+                  <span className="text-[10px] text-amber-300">
+                    Assets capped at +{effectiveAssetCap}
+                  </span>
                 )}
               </div>
               <div className="space-y-1">
                 {applicableEnablers.map((mod) => {
                   const checked = isEnablerEnabled(mod);
                   const waitingForEffort =
-                    checked && mod.effect.requiresEffort && totalAppliedEffort < 1;
+                    checked && mod.effect.requiresEffort && totalPaidEffort < 1;
                   return (
                     <label
                       key={mod.abilityId}
@@ -1471,8 +1605,22 @@ export function DiceRollerModal({
               >
                 {calc.netSteps > 0 ? `+${calc.netSteps}` : calc.netSteps}
               </div>
+              {isInitiative && (
+                <div className="text-[10px] text-sky-300 font-medium mt-0.5">
+                  Init: {activeMinRoll ? `max(d20, ${activeMinRoll.floor})` : 'd20'}
+                  {calc.netSteps > 0
+                    ? ` + ${calc.netSteps * 3}`
+                    : calc.netSteps < 0
+                      ? ` − ${Math.abs(calc.netSteps) * 3}`
+                      : ''}
+                </div>
+              )}
             </div>
-            <div className="p-2.5 rounded-lg bg-zinc-950 border border-violet-500/40">
+            <div
+              className={`p-2.5 rounded-lg bg-zinc-950 border ${
+                isInitiative ? 'border-sky-500/40' : 'border-violet-500/40'
+              }`}
+            >
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                 Final Target Number
               </div>
@@ -1501,7 +1649,7 @@ export function DiceRollerModal({
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Pool Cost (Edge {statBlock.edge})
+                Pool Cost (Edge {effectiveStatEdge})
               </div>
               <div className={`text-xl font-bold ${overPool ? 'text-red-400' : STAT_META[stat].color}`}>
                 {calc.poolCostAfterEdge}
@@ -1574,7 +1722,9 @@ export function DiceRollerModal({
                     ? 'bg-red-700 hover:bg-red-600 shadow-red-900/30'
                     : isDefenseRoll
                       ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30'
-                      : 'bg-violet-600 hover:bg-violet-500 shadow-violet-900/30'
+                      : isInitiative
+                        ? 'bg-sky-600 hover:bg-sky-500 shadow-sky-900/30'
+                        : 'bg-violet-600 hover:bg-violet-500 shadow-violet-900/30'
                 }`}
               >
                 {needsTargetStep
@@ -1583,7 +1733,9 @@ export function DiceRollerModal({
                     ? 'Apply Auto-Hit'
                     : calc.autoSuccess && !hideTarget
                       ? 'Resolve (Auto-Success)'
-                      : 'Roll d20'}
+                      : isInitiative
+                        ? 'Roll Initiative'
+                        : 'Roll d20'}
               </button>
             </div>
           </div>

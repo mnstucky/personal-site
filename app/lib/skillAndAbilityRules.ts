@@ -193,6 +193,14 @@ export function inferSkillStat(skill: SkillEntry): StatName {
 export interface MatchedSkillsForRoll {
   /** Unambiguous best-matching skill for this roll context, if any. */
   autoSkill: SkillEntry | null;
+  /**
+   * Combined skill steps from all exact-matching skills (clamped to [-1, 3]).
+   * Handles cases like two separate Initiative trainings stacking to Specialized (+2)
+   * or a Trained skill cancelling an Inability to 0.
+   */
+  autoSkillSteps: number;
+  /** All exact-matching skills that contributed to autoSkillSteps. */
+  autoMatchedSkills: SkillEntry[];
   /** Plausibly relevant skills (including Inabilities) to offer as quick-select chips. */
   suggestedSkills: SkillEntry[];
 }
@@ -208,7 +216,9 @@ export function getMatchingSkillsForRoll(
   const haystack = `${context.label} ${context.taskDescription ?? ''}`.toLowerCase();
   const isDefense = context.kind === 'defense' || !!context.defenseKind;
   const isInitiative =
-    context.taskType === 'initiative' || /\binitiative\b/i.test(haystack);
+    !!context.isInitiative ||
+    context.taskType === 'initiative' ||
+    /\binitiative\b/i.test(haystack);
 
   const exactMatches: SkillEntry[] = [];
   const suggested: SkillEntry[] = [];
@@ -297,13 +307,25 @@ export function getMatchingSkillsForRoll(
   }
 
   // Pick best autoSkill if there's an exact match:
-  // Prefer highest positive step; if only inabilities match, auto-apply the inability!
+  // For initiative with multiple matching skills (e.g. Trained + Inability or two Trainings),
+  // combine steps clamped to [-1, 3] per Cypher rules.
   let autoSkill: SkillEntry | null = null;
+  let autoSkillSteps = 0;
+  let autoMatchedSkills: SkillEntry[] = [];
   if (exactMatches.length > 0) {
     const sorted = [...exactMatches].sort(
       (a, b) => getSkillSteps(b.level) - getSkillSteps(a.level)
     );
-    autoSkill = sorted[0];
+    if (isInitiative && exactMatches.length > 1) {
+      const summed = exactMatches.reduce((sum, s) => sum + getSkillSteps(s.level), 0);
+      autoSkillSteps = Math.max(-1, Math.min(3, summed));
+      autoMatchedSkills = sorted;
+      autoSkill = autoSkillSteps === 0 ? null : sorted[0];
+    } else {
+      autoSkill = sorted[0];
+      autoSkillSteps = getSkillSteps(sorted[0].level);
+      autoMatchedSkills = [sorted[0]];
+    }
   }
 
   const seen = new Set<string>();
@@ -316,6 +338,8 @@ export function getMatchingSkillsForRoll(
 
   return {
     autoSkill,
+    autoSkillSteps,
+    autoMatchedSkills,
     suggestedSkills: combinedSuggested,
   };
 }
