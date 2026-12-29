@@ -597,6 +597,137 @@ export function isProficientWithWeapon(
   return false;
 }
 
+const WEAPON_GROUP_KEYWORDS: Record<string, string[]> = {
+  axes: ['axe', 'axes', 'hatchet', 'greataxe', 'battleaxe', 'handaxe', 'tomahawk'],
+  bows: ['bow', 'bows', 'longbow', 'shortbow', 'crossbow', 'recurve'],
+  spears: ['spear', 'spears', 'javelin', 'pike', 'halberd', 'lance', 'trident', 'glaive'],
+  knives: ['knife', 'knives', 'dagger', 'dirk', 'stiletto', 'kukri', 'shiv'],
+  swords: [
+    'sword',
+    'swords',
+    'rapier',
+    'katana',
+    'saber',
+    'sabre',
+    'scimitar',
+    'claymore',
+    'longsword',
+    'shortsword',
+    'greatsword',
+  ],
+  energy: ['energy', 'laser', 'plasma', 'blaster', 'phaser', 'beam', 'ray', 'ion', 'pulse'],
+  projectile: [
+    'bow',
+    'crossbow',
+    'sling',
+    'gun',
+    'pistol',
+    'rifle',
+    'shotgun',
+    'revolver',
+    'carbine',
+    'smg',
+    'sniper',
+    'firearm',
+    'dart',
+    'blowgun',
+  ],
+};
+
+/**
+ * Matches a character's attack skill (structured specialization OR species/freeform
+ * name like "Attacking (axes)", "Attacking (bows)", "Attacking (heavy melee weapons)")
+ * against a specific weapon.
+ */
+export function doesAttackSkillMatchWeapon(skill: SkillEntry, weapon: WeaponItem): boolean {
+  const weaponTraits = weapon.traits.map((t) => t.toLowerCase());
+  const weaponNameLower = weapon.name.toLowerCase();
+  const weaponHaystack = `${weaponNameLower} ${weaponTraits.join(' ')}`;
+  const mode = getWeaponAttackMode(weapon);
+
+  if (skill.specialization?.kind === 'attack') {
+    const target = skill.specialization.target;
+    if (target === 'unarmed') return weapon.weight === 'unarmed';
+    if (target === 'weapon_name') {
+      return (
+        !!skill.specialization.label &&
+        weaponNameLower.includes(skill.specialization.label.toLowerCase())
+      );
+    }
+    if (target === 'ability') return false;
+    const [w, trait] = target.split('_');
+    return w === weapon.weight && weaponTraits.includes(trait);
+  }
+
+  // Name-based fallback for skills like "Attacking (axes)", "Attacking (bows)",
+  // "Attacking (Unarmed)", "Attacking (heavy melee weapons)", "Attacking (bladed weapons)"
+  const lower = skill.name.toLowerCase();
+  if (
+    !/\b(attack|attacking|weapon|weapons|unarmed|gunnery|bashing|bladed|ranged|melee|axes?|bows?|spears?|knives|swords?)\b/.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+
+  if (/\bunarmed\b/.test(lower)) return weapon.weight === 'unarmed';
+
+  // Weapon-family keyword matches (Dwarf: axes, Elf: bows, Vendeer: spears, etc.)
+  if (/\baxes?\b/.test(lower)) {
+    return WEAPON_GROUP_KEYWORDS.axes.some((kw) => weaponHaystack.includes(kw));
+  }
+  if (/\bbows?\b/.test(lower)) {
+    return WEAPON_GROUP_KEYWORDS.bows.some((kw) => weaponHaystack.includes(kw));
+  }
+  if (/\bspears?\b/.test(lower)) {
+    return WEAPON_GROUP_KEYWORDS.spears.some((kw) => weaponHaystack.includes(kw));
+  }
+  if (/\bknives\b|\bknife\b|\bdaggers?\b/.test(lower)) {
+    return WEAPON_GROUP_KEYWORDS.knives.some((kw) => weaponHaystack.includes(kw));
+  }
+  if (/\bswords?\b/.test(lower)) {
+    return WEAPON_GROUP_KEYWORDS.swords.some((kw) => weaponHaystack.includes(kw));
+  }
+
+  // Direct substring match against weapon name (e.g. "Attacking (Battleaxe)")
+  if (weaponNameLower.length >= 3 && lower.includes(weaponNameLower)) return true;
+
+  // Weight + category / trait matches (Gnome: light melee, Orc: heavy melee, Halfling: light thrown,
+  // D'nec: light ranged energy, Zantari: ranged energy, Rigellian: ranged projectile, Drakain: bladed, Cyborg: melee)
+  const specifiesLight = /\blight\b/.test(lower);
+  const specifiesMedium = /\bmedium\b/.test(lower);
+  const specifiesHeavy = /\bheavy\b/.test(lower);
+  const specifiesWeight = specifiesLight || specifiesMedium || specifiesHeavy;
+  const weightOk =
+    !specifiesWeight ||
+    (specifiesLight && weapon.weight === 'light') ||
+    (specifiesMedium && weapon.weight === 'medium') ||
+    (specifiesHeavy && weapon.weight === 'heavy');
+
+  if (!weightOk) return false;
+
+  if (/\bthrown\b/.test(lower)) {
+    return weaponTraits.includes('thrown');
+  }
+  if (/\benergy\b/.test(lower)) {
+    const isEnergy = WEAPON_GROUP_KEYWORDS.energy.some((kw) => weaponHaystack.includes(kw));
+    return /\branged\b/.test(lower) ? mode === 'ranged' && isEnergy : isEnergy;
+  }
+  if (/\bprojectile\b/.test(lower)) {
+    const isProj =
+      weaponTraits.includes('gun') ||
+      WEAPON_GROUP_KEYWORDS.projectile.some((kw) => weaponHaystack.includes(kw));
+    return mode === 'ranged' && isProj;
+  }
+  if (/\bbashing\b/.test(lower)) return weaponTraits.includes('bashing');
+  if (/\bbladed\b/.test(lower)) return weaponTraits.includes('bladed');
+  if (/\branged\b/.test(lower)) return mode === 'ranged';
+  if (/\bmelee\b/.test(lower)) return mode === 'melee';
+  if (specifiesWeight && /\bweapons?\b/.test(lower)) return true;
+
+  return false;
+}
+
 export function getWeaponAttackModifiers(
   char: CypherCharacter,
   weapon: WeaponItem,
@@ -625,26 +756,18 @@ export function getWeaponAttackModifiers(
     notes.push(`Unproficient with ${weapon.weight} weapon (-1 hindered)`);
   }
 
-  // Find best matching attack skill
-  const weaponTraits = weapon.traits.map((t) => t.toLowerCase());
-  const matchingSkills = char.skills.filter((s) => {
-    if (s.specialization?.kind !== 'attack') return false;
-    const target = s.specialization.target;
-    if (target === 'unarmed') return weapon.weight === 'unarmed';
-    if (target === 'weapon_name') {
-      return (
-        !!s.specialization.label &&
-        weapon.name.toLowerCase().includes(s.specialization.label.toLowerCase())
-      );
-    }
-    if (target === 'ability') return false;
-    const [w, trait] = target.split('_');
-    return w === weapon.weight && weaponTraits.includes(trait);
-  });
+  // Find best matching attack skill (structured specialization OR species/name-based)
+  const matchingSkills = char.skills.filter((s) => doesAttackSkillMatchWeapon(s, weapon));
 
   let skillSteps = 0;
   if (matchingSkills.length > 0) {
-    skillSteps = Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)));
+    const best = matchingSkills.reduce((a, b) =>
+      getSkillSteps(b.level) > getSkillSteps(a.level) ? b : a
+    );
+    skillSteps = getSkillSteps(best.level);
+    if (skillSteps !== 0) {
+      notes.push(`${best.name} (${skillSteps > 0 ? `+${skillSteps}` : skillSteps})`);
+    }
   }
 
   // Passive weapon/unarmed damage bonuses from abilities & descriptors (deduplicated via sheetMods)

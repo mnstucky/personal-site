@@ -4,9 +4,8 @@ import {
   DefenseKind,
   SkillEntry,
   StatName,
-  WeaponItem,
 } from '../types/cypher';
-import { getSkillSteps, getWeaponAttackMode } from './cypherRules';
+import { doesAttackSkillMatchWeapon, getSkillSteps } from './cypherRules';
 import {
   RollContext,
   canAbilityBeRolled,
@@ -189,41 +188,6 @@ export function inferSkillStat(skill: SkillEntry): StatName {
   if (MIGHT_SKILL_RE.test(skill.name)) return 'might';
   if (SPEED_SKILL_RE.test(skill.name)) return 'speed';
   return 'intellect';
-}
-
-function doesAttackSkillMatchWeapon(skill: SkillEntry, weapon: WeaponItem): boolean {
-  const weaponTraits = weapon.traits.map((t) => t.toLowerCase());
-  if (skill.specialization?.kind === 'attack') {
-    const target = skill.specialization.target;
-    if (target === 'unarmed') return weapon.weight === 'unarmed';
-    if (target === 'weapon_name') {
-      return (
-        !!skill.specialization.label &&
-        weapon.name.toLowerCase().includes(skill.specialization.label.toLowerCase())
-      );
-    }
-    if (target === 'ability') return false;
-    const [w, trait] = target.split('_');
-    return w === weapon.weight && weaponTraits.includes(trait);
-  }
-
-  // Name-based fallback for skills like "Attacking (Unarmed)" or "Attacking (Light Bladed)"
-  const lower = skill.name.toLowerCase();
-  if (!/\b(attack|weapon|unarmed|gunnery|bashing|bladed|ranged)\b/.test(lower)) return false;
-  if (lower.includes('unarmed')) return weapon.weight === 'unarmed';
-  if (lower.includes(weapon.name.toLowerCase())) return true;
-  const mode = getWeaponAttackMode(weapon);
-  const weightMatch =
-    (weapon.weight === 'light' && lower.includes('light')) ||
-    (weapon.weight === 'medium' && lower.includes('medium')) ||
-    (weapon.weight === 'heavy' && lower.includes('heavy'));
-  if (weightMatch) {
-    if (lower.includes('bashing')) return weaponTraits.includes('bashing');
-    if (lower.includes('bladed')) return weaponTraits.includes('bladed');
-    if (lower.includes('ranged')) return mode === 'ranged';
-    if (lower.includes('weapon')) return true;
-  }
-  return false;
 }
 
 export interface MatchedSkillsForRoll {

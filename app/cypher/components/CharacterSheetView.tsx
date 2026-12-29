@@ -1325,12 +1325,19 @@ export function CharacterSheetView({
                 const nonArmorSources = def.sources.filter(
                   (s) => s.sourceId !== 'equipped_armor'
                 );
+                const noGmiSources = sheetMods.noGmiOnNaturalOne.filter(
+                  (r) => r.defenseKind === kind
+                );
                 return (
                   <button
                     key={kind}
                     type="button"
                     onClick={() => handleDefenseRoll(kind)}
-                    title={def.notes.length > 0 ? def.notes.join(' · ') : undefined}
+                    title={
+                      [...def.notes, ...noGmiSources.map((r) => r.label)].length > 0
+                        ? [...def.notes, ...noGmiSources.map((r) => r.label)].join(' · ')
+                        : undefined
+                    }
                     className={`p-2 rounded-lg text-left transition-all border ${
                       isHighlighted
                         ? 'bg-amber-950/40 border-amber-400 ring-2 ring-amber-500/40 shadow-[0_0_14px_rgba(245,158,11,0.2)]'
@@ -1370,6 +1377,14 @@ export function CharacterSheetView({
                         {nonArmorSources.map((s) => s.sourceName).join(', ')}
                       </div>
                     )}
+                    {noGmiSources.length > 0 && (
+                      <div
+                        className="mt-0.5 text-[8px] leading-tight text-amber-300/90 truncate"
+                        title={noGmiSources.map((r) => r.label).join('; ')}
+                      >
+                        No GMI on 1 · {noGmiSources.map((r) => r.sourceName).join(', ')}
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -1391,32 +1406,79 @@ export function CharacterSheetView({
           </div>
 
           {/* Recoveries (any order, 1d6 + Tier + bonus) */}
+          {(() => {
+            const effRecBonus = sheetMods.recoveries.effectiveBonus;
+            const totalRecMod = character.tier + effRecBonus;
+            const recFormula =
+              totalRecMod > 0
+                ? `1d6 + ${totalRecMod}`
+                : totalRecMod < 0
+                  ? `1d6 − ${Math.abs(totalRecMod)}`
+                  : '1d6';
+            const attributedBaseSum = sheetMods.recoveries.baseBreakdown.reduce(
+              (sum, s) => sum + s.value,
+              0
+            );
+            const unattributedBaseBonus =
+              sheetMods.recoveries.baseBonus - attributedBaseSum;
+            const hasRecDetails =
+              effRecBonus !== 0 ||
+              sheetMods.recoveries.bonusSources.length > 0 ||
+              sheetMods.recoveries.baseBreakdown.length > 0 ||
+              sheetMods.recoveries.perStatExtra.might.amount > 0 ||
+              sheetMods.recoveries.perStatExtra.speed.amount > 0 ||
+              sheetMods.recoveries.perStatExtra.intellect.amount > 0 ||
+              sheetMods.recoveries.conditionalNotes.length > 0;
+
+            return (
           <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                Recoveries (1d6 + {character.tier}
-                {sheetMods.recoveries.effectiveBonus
-                  ? ` + ${sheetMods.recoveries.effectiveBonus}`
-                  : ''}
-                , Any Order)
-              </h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                  Recoveries (
+                  <span className={effRecBonus > 0 ? 'text-emerald-300' : 'text-zinc-300'}>
+                    {recFormula}
+                  </span>
+                  , Any Order)
+                </h3>
+                {effRecBonus !== 0 && (
+                  <span className="text-[9px] text-zinc-400">
+                    Tier {character.tier}{' '}
+                    {effRecBonus > 0 ? `+ ${effRecBonus}` : `− ${Math.abs(effRecBonus)}`}
+                  </span>
+                )}
+              </div>
               <button
                 onClick={handleResetRecoveries}
-                className="text-[10px] text-zinc-500 hover:text-emerald-400"
+                className="text-[10px] text-zinc-500 hover:text-emerald-400 shrink-0"
               >
                 Reset All
               </button>
             </div>
-            {(sheetMods.recoveries.bonusSources.length > 0 ||
-              sheetMods.recoveries.perStatExtra.might.amount > 0 ||
-              sheetMods.recoveries.perStatExtra.speed.amount > 0 ||
-              sheetMods.recoveries.perStatExtra.intellect.amount > 0 ||
-              sheetMods.recoveries.conditionalNotes.length > 0) && (
+            {hasRecDetails && (
               <div className="flex flex-wrap gap-1">
+                {sheetMods.recoveries.baseBreakdown.map((src, idx) => (
+                  <span
+                    key={`rec-base-${src.sourceId}-${idx}`}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300"
+                    title={`Included in base recovery bonus from ${src.sourceKind}: ${src.sourceName}`}
+                  >
+                    {src.label}
+                  </span>
+                ))}
+                {unattributedBaseBonus !== 0 && (
+                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-zinc-300">
+                    {unattributedBaseBonus > 0
+                      ? `+${unattributedBaseBonus}`
+                      : `−${Math.abs(unattributedBaseBonus)}`}{' '}
+                    Sheet / Advancement
+                  </span>
+                )}
                 {sheetMods.recoveries.bonusSources.map((src, idx) => (
                   <span
                     key={`rec-${src.sourceId}-${idx}`}
-                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300"
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/70 text-emerald-200 font-medium"
+                    title={`Derived recovery roll bonus from ${src.sourceKind}: ${src.sourceName}`}
                   >
                     {src.label}
                   </span>
@@ -1491,9 +1553,9 @@ export function CharacterSheetView({
                   <span className="font-bold text-emerald-200">
                     {pendingRecovery.label}: Rolled {pendingRecovery.total}{' '}
                     <span className="text-[10px] text-emerald-400/80 font-normal">
-                      (d6:{pendingRecovery.rolledDie} + T{character.tier}
-                      {sheetMods.recoveries.effectiveBonus
-                        ? ` + ${sheetMods.recoveries.effectiveBonus}`
+                      (d6:{pendingRecovery.rolledDie} + {totalRecMod}
+                      {effRecBonus !== 0
+                        ? ` [T${character.tier} ${effRecBonus > 0 ? `+ ${effRecBonus}` : `− ${Math.abs(effRecBonus)}`}]`
                         : ''}
                       )
                     </span>
@@ -1572,6 +1634,8 @@ export function CharacterSheetView({
               </div>
             )}
           </div>
+            );
+          })()}
         </div>
       </div>
 

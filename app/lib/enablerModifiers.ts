@@ -671,12 +671,57 @@ function extractMinRollSpec(text: string): {
 export function extractEnablerRollModifiers(
   ability: CharacterAbility
 ): ExtractedEnablerModifier[] {
+  const rawDesc = (ability.description ?? '').trim();
+  const abKey = (ability.name ?? '').trim().toLowerCase().replace(/-v\d+$/, '');
+
+  // Explicit passive/enabler abilities whose catalog actionType may be marked 'action'
+  if (abKey === 'machine not flesh' && /\bease\s+any\s+hacking\s+tasks\b/i.test(rawDesc)) {
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['skill_specific'],
+        keywords: ['hacking'],
+        bonusLabel: '+1 ease',
+        conditionLabel: 'Hacking tasks',
+        isAutomatic: true,
+        description: rawDesc,
+      },
+    ];
+  }
+  if (
+    /\bany\s+time\s+you\s+use\s+effort\s+on\s+an\s+intellect\s+action,\s+add\s+one\s+of\s+the\s+following\s+enhancements\b/i.test(
+      rawDesc
+    ) &&
+    /\bfree\s+level\s+of\s+effort\b/i.test(rawDesc)
+  ) {
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: {
+          easeSteps: 0,
+          assetSteps: 0,
+          damageBonus: 0,
+          freeEffortLevels: 1,
+          requiresEffort: true,
+        },
+        scopes: ['stat_intellect'],
+        keywords: [],
+        bonusLabel: '+1 free Effort',
+        conditionLabel: 'When using Effort on Intellect action',
+        isAutomatic: true,
+        description: rawDesc,
+      },
+    ];
+  }
+
   if (!isEnablerOrPassiveAbility(ability)) {
     return [];
   }
 
-  const rawDesc = (ability.description ?? '').trim();
-  const normName = (ability.name ?? '').trim().toLowerCase().replace(/-v\d+$/, '');
+  const normName = abKey;
   const poolCost =
     ability.cost && ability.cost.amount > 0
       ? {
@@ -685,6 +730,49 @@ export function extractEnablerRollModifiers(
           ...(ability.cost.scalable ? { scalable: true } : {}),
         }
       : undefined;
+
+  // Speedy Threat: melee attack gains an asset if you move at least an immediate distance
+  if (
+    /\bif\s+you\s+move\s+at\s+least\s+an\s+immediate\s+distance\s+on\s+your\s+turn,\s+your\s+melee\s+attack\s+that\s+turn\s+gains\s+an\s+asset\b/i.test(
+      rawDesc
+    )
+  ) {
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['melee_attack'],
+        keywords: [],
+        bonusLabel: '+1 asset',
+        conditionLabel: 'After moving immediate distance',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+    ];
+  }
+
+  // Tough As Nails: while impaired/debilitated (major wound), Might tasks & defenses eased
+  if (
+    /\bwhen\s+you\s+are\s+impaired\s+or\s+debilitated\s+on\s+the\s+damage\s+track,\s+might-based\s+tasks\s+and\s+defense\s+rolls\s+you\s+attempt\s+are\s+eased\b/i.test(
+      rawDesc
+    )
+  ) {
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['stat_might', 'defense_block', 'defense_might'],
+        keywords: [],
+        bonusLabel: '+1 ease',
+        conditionLabel: 'While impaired (major wound)',
+        isAutomatic: true,
+        sheetCondition: 'wounded_fury',
+        description: rawDesc,
+      },
+    ];
+  }
 
   // Dedicated dual-effect handling: Beast Senses (+1 asset unconditionally; +2 assets total in beast form)
   if (
@@ -1477,6 +1565,109 @@ export function extractArtifactRollModifier(
       keywords: ['machines', 'hacking'],
       bonusLabel: '+1 asset',
       conditionLabel: 'Computerized systems / machines',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Bounding Boots: asset for jumping and running (or +2 ease at lvl 6+)
+  if (/\basset\s+for\s+jumping\s+and\s+running\b/i.test(text)) {
+    const isHigh = level >= 6;
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: {
+        easeSteps: isHigh ? 2 : 0,
+        assetSteps: isHigh ? 0 : 1,
+        damageBonus: 0,
+        freeEffortLevels: 0,
+      },
+      scopes: ['skill_specific', 'stat_might', 'stat_speed'],
+      keywords: ['athletics', 'jumping', 'running'],
+      bonusLabel: isHigh ? '+2 ease' : '+1 asset',
+      conditionLabel: 'Jumping & running',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Vorpal Six-Gun: firearm attacks eased +2 damage
+  if (/\battacks\s+made\s+with\s+it\s+are\s+automatically\s+eased\s+and\s+deal\s+an\s+additional\s+2\s+points?\s+of\s+damage\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 1, assetSteps: 0, damageBonus: 2, freeEffortLevels: 0 },
+      scopes: ['firearm_attack', 'ranged_attack'],
+      keywords: [],
+      bonusLabel: '+1 ease · +2 dmg',
+      conditionLabel: 'Attacking with Vorpal Six-Gun',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Demon Pistol: attacks eased (or +2 ease at lvl 7+)
+  if (/\battacks\s+with\s+the\s+demon\s+pistol\s+are\s+eased\b/i.test(text)) {
+    const steps = level >= 7 ? 2 : 1;
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: steps, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['firearm_attack', 'ranged_attack'],
+      keywords: [],
+      bonusLabel: `+${steps} ease`,
+      conditionLabel: 'Attacking with Demon Pistol',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Nanorifle: onboard AI grants an asset to attacks with the weapon
+  if (/\bgranting\s+an\s+asset\s+to\s+any\s+attacks\s+made\s+with\s+the\s+weapon\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['firearm_attack', 'ranged_attack'],
+      keywords: [],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'Attacking with Nanorifle',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Spear of Destiny: attacks eased (+4 dmg vs supernatural)
+  if (/\battacks\s+with\s+this\s+spear\s+are\s+eased\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['melee_attack', 'ranged_attack'],
+      keywords: [],
+      bonusLabel: '+1 ease',
+      conditionLabel: 'Spear of Destiny (+4 dmg & ignores Armor vs supernatural)',
+      isAutomatic: false,
+      description: text,
+    };
+  }
+
+  // Gate Ring: shield providing +1 asset on Speed defense rolls
+  if (/\bproviding\s+an\s+asset\s+on\s+speed\s+defense\s+rolls\s+for\s+the\s+duration\s+of\s+that\s+combat\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['defense_dodge'],
+      keywords: [],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'While Gate Ring shield active',
       isAutomatic: false,
       description: text,
     };

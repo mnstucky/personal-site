@@ -33,7 +33,10 @@ import {
   ApplicableEnablerModifier,
   getApplicableEnablerModifiers,
 } from '../../lib/enablerModifiers';
-import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
+import {
+  computeCharacterSheetModifiers,
+  getMatchingNoGmiRules,
+} from '../../lib/sheetModifiers';
 import { getMatchingSkillsForRoll } from '../../lib/skillAndAbilityRules';
 import {
   DiceRollOutcomeState,
@@ -185,6 +188,7 @@ export function DiceRollerModal({
   };
 
   const sheetMods = computeCharacterSheetModifiers(character);
+  const matchingNoGmiRules = getMatchingNoGmiRules(sheetMods.noGmiOnNaturalOne, rollContext);
   const matchedSkills = getMatchingSkillsForRoll(character, rollContext);
   const applicableEnablers = getApplicableEnablerModifiers(character, rollContext, sheetMods);
 
@@ -495,7 +499,15 @@ export function DiceRollerModal({
       ? applyMinRollFloor(rawD20, activeMinRoll?.floor)
       : { effectiveD20: rawD20, floorApplied: false };
     const d20 = floorResult.effectiveD20;
-    const outcome = evaluateD20Outcome(d20, calc, isAttack);
+    const rawOutcome = evaluateD20Outcome(d20, calc, isAttack);
+    const outcome =
+      d20 === 1 && matchingNoGmiRules.length > 0
+        ? {
+            ...rawOutcome,
+            gmIntrusion: false,
+            specialLabel: `Natural 1 — Auto-Fail (GM Intrusion prevented by ${matchingNoGmiRules.map((r) => r.sourceName).join(', ')})`,
+          }
+        : rawOutcome;
 
     let updatedChar = character;
     let poolSpent = 0;
@@ -1463,6 +1475,15 @@ export function DiceRollerModal({
                     {note}
                   </span>
                 ))}
+                {matchingNoGmiRules.map((rule, idx) => (
+                  <span
+                    key={`nogmi-${rule.sourceId}-${idx}`}
+                    className="px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-200"
+                    title={rule.label}
+                  >
+                    {rule.label}
+                  </span>
+                ))}
                 {applyActiveEffects &&
                   (character.activeEffects ?? [])
                     .filter((e) => (e.stepModifier ?? 0) !== 0)
@@ -1482,6 +1503,7 @@ export function DiceRollerModal({
                   targetGuardingPenalty === 0 &&
                   activeEnablers.length === 0 &&
                   defenseNotes.length === 0 &&
+                  matchingNoGmiRules.length === 0 &&
                   activeEffectsSteps === 0 && (
                     <span className="text-zinc-600 italic">None</span>
                   )}
