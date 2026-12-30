@@ -44,6 +44,7 @@ export default function CypherDashboard() {
   const [rollerSession, setRollerSession] = useState<RollerSession | null>(null);
   const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
   const [showNpcModal, setShowNpcModal] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const rollerKeyRef = useRef(0);
@@ -208,8 +209,14 @@ export default function CypherDashboard() {
   };
 
   const saveCharacterFromEditor = async (char: CypherCharacter) => {
-    await persistCharacter(char);
-    setEditingId(null);
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await persistCharacter(char);
+      setEditingId(null);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleSelectCharacter = (id: string) => {
@@ -341,14 +348,23 @@ export default function CypherDashboard() {
                             <button
                               type="submit"
                               form="character-sheet-editor-form"
-                              className="px-3 py-1 rounded-full bg-violet-600 text-white text-xs font-bold hover:bg-violet-500 transition-colors"
+                              disabled={isSaving}
+                              aria-busy={isSaving}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-600 text-white text-xs font-bold hover:bg-violet-500 disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
                             >
-                              Save
+                              {isSaving && (
+                                <span
+                                  className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white animate-spin"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {isSaving ? 'Saving...' : 'Save'}
                             </button>
                             <button
                               type="button"
+                              disabled={isSaving}
                               onClick={() => setEditingId(null)}
-                              className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-950 text-xs font-bold hover:bg-white transition-colors"
+                              className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-950 text-xs font-bold hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                             >
                               Cancel
                             </button>
@@ -364,8 +380,9 @@ export default function CypherDashboard() {
                         )}
                         <button
                           type="button"
+                          disabled={isSaving}
                           onClick={() => handleDeleteCharacter(expandedChar.id)}
-                          className="px-3 py-1 rounded-full border border-red-900 text-red-400 text-xs hover:bg-red-950/30 transition-colors"
+                          className="px-3 py-1 rounded-full border border-red-900 text-red-400 text-xs hover:bg-red-950/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         >
                           Delete
                         </button>
@@ -407,6 +424,7 @@ export default function CypherDashboard() {
                     formId="character-sheet-editor-form"
                     character={expandedChar}
                     onSave={saveCharacterFromEditor}
+                    isSaving={isSaving}
                   />
                 ) : (
                   expandedChar && (
