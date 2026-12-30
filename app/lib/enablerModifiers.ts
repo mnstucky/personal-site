@@ -2,13 +2,15 @@ import {
   ArtifactItem,
   CharacterAbility,
   CypherCharacter,
+  CypherItem,
   DefenseKind,
+  GearItem,
   GmTaskType,
   RollKind,
   StatName,
   WeaponItem,
 } from '../types/cypher';
-import { getWeaponAttackMode } from './cypherRules';
+import { getArmorModifiers, getSkillSteps, getWeaponAttackMode } from './cypherRules';
 import {
   ComputedSheetModifiers,
   computeCharacterSheetModifiers,
@@ -54,12 +56,25 @@ export type SheetConditionKind =
 export interface EnablerModifierEffect {
   /** Easing/hindering steps applied to situationalSteps (positive = ease, negative = hinder). */
   easeSteps: number;
-  /** Asset steps (subject to the 2-asset cap). */
+  /** Asset steps (subject to the 2-asset cap unless assetCapOverride raises it). */
   assetSteps: number;
+  /** Optional asset cap override (e.g. 3 for Improved Initiative cypher). */
+  assetCapOverride?: number;
   /** Extra damage added to attack rolls. */
   damageBonus: number;
   /** Free levels of Effort (costs 0 Pool, counts toward 6 cap). */
   freeEffortLevels: number;
+  /** Optional minimum d20 roll floor (e.g. Combat Enhancement 15/18, Incredible Instinct 9/12). */
+  minRoll?: number;
+  /** Tier scaling for minimum d20 roll floor (e.g. At tier 3: 18). */
+  minRollTierScaling?: {
+    minTier: number;
+    minRoll: number;
+  };
+  /** Extra minimum roll increase per Effort level applied (e.g. +3 per Effort). */
+  minRollEffortStep?: number;
+  /** True when the minRoll floor treats a rolled 1 as the floor value (preventing Nat 1 GMI). */
+  preventsNat1Gmi?: boolean;
   /** Optional Pool cost required to apply this enabler modifier. */
   poolCost?: {
     stat: StatName;
@@ -72,10 +87,18 @@ export interface EnablerModifierEffect {
   grantsTraining?: boolean;
 }
 
+export type RollModifierSourceKind =
+  | 'ability'
+  | 'artifact'
+  | 'species'
+  | 'descriptor'
+  | 'gear'
+  | 'cypher';
+
 export interface ExtractedEnablerModifier {
   abilityId: string;
   abilityName: string;
-  sourceKind?: 'ability' | 'artifact' | 'species' | 'descriptor';
+  sourceKind?: RollModifierSourceKind;
   effect: EnablerModifierEffect;
   scopes: RollModifierScope[];
   keywords: string[];
@@ -101,6 +124,7 @@ export interface RollContext {
   stat: StatName;
   label: string;
   isAttack: boolean;
+  isInitiative?: boolean;
   defenseKind?: DefenseKind;
   weapon?: WeaponItem;
   taskType?: GmTaskType;
@@ -113,6 +137,8 @@ export interface RollContext {
 export interface ApplicableEnablerModifier extends ExtractedEnablerModifier {
   /** Resolved effective free effort levels taking character tier into account. */
   resolvedFreeEffortLevels: number;
+  /** Resolved minimum d20 roll floor taking character tier into account. */
+  resolvedMinRoll?: number;
   /** Whether this modifier should be checked by default for this roll. */
   defaultEnabled: boolean;
   /** True if the damage bonus was already folded into weaponBaseDamage via getWeaponAttackModifiers. */
@@ -519,6 +545,8 @@ function detectNarrativeCondition(text: string, ability: CharacterAbility): stri
   if (/\busing\s+phased\s+attack\b/i.test(text)) return 'Using Phased Attack';
   if (/\byour\s+next\s+attack\s+is\s+eased\b/i.test(text)) return 'After switching weapons';
   if (/\bin\s+the\s+wilderness\b/i.test(text)) return 'In the wilderness';
+  if (/\b(?:zero-gravity|low-gravity|microgravity)\b/i.test(text)) return 'In zero/low gravity';
+  if (/\brarely\s+or\s+never\s+visited\b/i.test(text)) return 'In new/unfamiliar area';
   if (/\bintelligent\s+machines?\b/i.test(text)) return 'vs. intelligent machines';
   if (/\bplugging\s+into\s+a\s+machine\b/i.test(text)) return 'Plugged into device';
   if (/\bhit\s+a\s+foe\s+that\s+they'?ve\s+hit\b/i.test(text)) return 'Foe hit by ally this turn';
@@ -535,13 +563,20 @@ function detectNarrativeCondition(text: string, ability: CharacterAbility): stri
   }
   if (
     !ability.selectedChoice?.trim() &&
-    /\b(?:of\s+your\s+choice|choose\s+one|one\s+specific\s+type|your\s+chosen\s+weapon)\b/i.test(text)
+    /\b(?:of\s+your\s+choice|your\s+choice\s+of|choose\s+(?:one|two|from\s+the\s+following)|one\s+specific\s+type|your\s+chosen\s+weapon)\b/i.test(
+      text
+    )
   ) {
-    return 'Chosen weapon/type';
+    return 'Chosen skill/option';
   }
+  // Ignore "when you use Effort" since requiresEffort handles that condition explicitly
+  const textWithoutEffortTrigger = text.replace(
+    /\b(?:when|whenever|if)\s+you\s+(?:use|apply)\s+(?:a\s+level\s+of\s+)?effort\b/gi,
+    ''
+  );
   if (
     /\b(?:if\s+you|when\s+you\s+use|while\s+in|once\s+per\s+day|once\s+per\s+round|against\s+a\s+creature\s+that|when\s+repairing|when\s+attacking\s+from|in\s+darkness|underwater|your\s+next\s+block|your\s+next\s+attack)\b/i.test(
-      text
+      textWithoutEffortTrigger
     )
   ) {
     return 'Situational';
@@ -549,16 +584,28 @@ function detectNarrativeCondition(text: string, ability: CharacterAbility): stri
   return undefined;
 }
 
-function buildBonusLabel(effect: EnablerModifierEffect, freeEffortOverride?: number): string {
+function buildBonusLabel(
+  effect: EnablerModifierEffect,
+  freeEffortOverride?: number,
+  minRollOverride?: number
+): string {
   const parts: string[] = [];
   const freeEff = freeEffortOverride ?? effect.freeEffortLevels;
+  const minRoll = minRollOverride ?? effect.minRoll;
+  if (minRoll && minRoll > 1) {
+    parts.push(`Min roll ${minRoll}`);
+  }
   if (effect.easeSteps > 0) {
     parts.push(`+${effect.easeSteps} ease`);
   } else if (effect.easeSteps < 0) {
     parts.push(`−${Math.abs(effect.easeSteps)} hinder`);
   }
   if (effect.assetSteps > 0) {
-    parts.push(`+${effect.assetSteps} asset${effect.assetSteps > 1 ? 's' : ''}`);
+    const capSuffix =
+      effect.assetCapOverride && effect.assetCapOverride > 2
+        ? ` (cap ${effect.assetCapOverride})`
+        : '';
+    parts.push(`+${effect.assetSteps} asset${effect.assetSteps > 1 ? 's' : ''}${capSuffix}`);
   }
   if (effect.damageBonus > 0) {
     parts.push(`+${effect.damageBonus} dmg`);
@@ -574,30 +621,74 @@ function buildBonusLabel(effect: EnablerModifierEffect, freeEffortOverride?: num
   return parts.join(' · ');
 }
 
+function extractMinRollSpec(text: string): {
+  minRoll?: number;
+  minRollTierScaling?: { minTier: number; minRoll: number };
+  minRollEffortStep?: number;
+  preventsNat1Gmi?: boolean;
+} {
+  const floorMatch =
+    text.match(
+      /\b(?:roll\s+is\s+less\s+than\s+(?:a\s+)?(\d+),?\s+treat\s+(?:the\s+roll|it)\s+as\s+(?:a\s+)?(\d+)|minimum\s+(?:initiative\s+)?roll\s+(?:of\s+)?(\d+))\b/i
+    );
+  if (!floorMatch) return {};
+  const minRoll = parseInt(floorMatch[2] ?? floorMatch[3] ?? floorMatch[1], 10);
+  if (!Number.isFinite(minRoll) || minRoll <= 1 || minRoll > 20) return {};
+
+  const tierMatch = text.match(
+    /at\s+tier\s+(\d+):\s+[^.]*?\bminimum\s+number\s+rolled[^.]*?increases?\s+to\s+(\d+)\b/i
+  );
+  const minRollTierScaling = tierMatch
+    ? {
+        minTier: parseInt(tierMatch[1], 10),
+        minRoll: parseInt(tierMatch[2], 10),
+      }
+    : undefined;
+
+  const effortStepMatch = text.match(
+    /\beffort:\s+increase\s+the\s+minimum\s+number\s+rolled[^.]*?by\s+(\d+)\b/i
+  );
+  const minRollEffortStep = effortStepMatch ? parseInt(effortStepMatch[1], 10) : undefined;
+
+  const preventsNat1Gmi =
+    /\bdon't\s+get\s+a\s+gm\s+intrusion\s+if\s+you\s+roll\s+a\s+1\b/i.test(text) ||
+    minRoll > 1;
+
+  return {
+    minRoll,
+    ...(minRollTierScaling ? { minRollTierScaling } : {}),
+    ...(minRollEffortStep ? { minRollEffortStep } : {}),
+    preventsNat1Gmi,
+  };
+}
+
 /**
- * Extracts structured roll-modifier metadata from an enabler or passive ability.
- * Returns null if the ability is not an enabler/passive or does not provide a
- * recognizable roll modifier (ease, asset, damage bonus, or free Effort).
+ * Extracts one or more structured roll-modifier entries from an enabler or passive ability.
+ * Handles multi-part abilities cleanly (e.g., Beast Senses unconditional +1 asset plus
+ * conditional beast-form +1 asset; Incredible Instinct initiative min-roll floor plus
+ * surprise-attack defense ease).
  */
-export function extractEnablerRollModifier(
+export function extractEnablerRollModifiers(
   ability: CharacterAbility
-): ExtractedEnablerModifier | null {
+): ExtractedEnablerModifier[] {
   const rawDesc = (ability.description ?? '').trim();
   const abKey = (ability.name ?? '').trim().toLowerCase().replace(/-v\d+$/, '');
 
   // Explicit passive/enabler abilities whose catalog actionType may be marked 'action'
   if (abKey === 'machine not flesh' && /\bease\s+any\s+hacking\s+tasks\b/i.test(rawDesc)) {
-    return {
-      abilityId: ability.id,
-      abilityName: ability.name,
-      effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
-      scopes: ['skill_specific'],
-      keywords: ['hacking'],
-      bonusLabel: '+1 ease',
-      conditionLabel: 'Hacking tasks',
-      isAutomatic: true,
-      description: rawDesc,
-    };
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['skill_specific'],
+        keywords: ['hacking'],
+        bonusLabel: '+1 ease',
+        conditionLabel: 'Hacking tasks',
+        isAutomatic: true,
+        description: rawDesc,
+      },
+    ];
   }
   if (
     /\bany\s+time\s+you\s+use\s+effort\s+on\s+an\s+intellect\s+action,\s+add\s+one\s+of\s+the\s+following\s+enhancements\b/i.test(
@@ -605,28 +696,40 @@ export function extractEnablerRollModifier(
     ) &&
     /\bfree\s+level\s+of\s+effort\b/i.test(rawDesc)
   ) {
-    return {
-      abilityId: ability.id,
-      abilityName: ability.name,
-      effect: {
-        easeSteps: 0,
-        assetSteps: 0,
-        damageBonus: 0,
-        freeEffortLevels: 1,
-        requiresEffort: true,
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: {
+          easeSteps: 0,
+          assetSteps: 0,
+          damageBonus: 0,
+          freeEffortLevels: 1,
+          requiresEffort: true,
+        },
+        scopes: ['stat_intellect'],
+        keywords: [],
+        bonusLabel: '+1 free Effort',
+        conditionLabel: 'When using Effort on Intellect action',
+        isAutomatic: true,
+        description: rawDesc,
       },
-      scopes: ['stat_intellect'],
-      keywords: [],
-      bonusLabel: '+1 free Effort',
-      conditionLabel: 'When using Effort on Intellect action',
-      isAutomatic: true,
-      description: rawDesc,
-    };
+    ];
   }
 
   if (!isEnablerOrPassiveAbility(ability)) {
-    return null;
+    return [];
   }
+
+  const normName = abKey;
+  const poolCost =
+    ability.cost && ability.cost.amount > 0
+      ? {
+          stat: ability.cost.stat,
+          amount: ability.cost.amount,
+          ...(ability.cost.scalable ? { scalable: true } : {}),
+        }
+      : undefined;
 
   // Speedy Threat: melee attack gains an asset if you move at least an immediate distance
   if (
@@ -634,17 +737,19 @@ export function extractEnablerRollModifier(
       rawDesc
     )
   ) {
-    return {
-      abilityId: ability.id,
-      abilityName: ability.name,
-      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
-      scopes: ['melee_attack'],
-      keywords: [],
-      bonusLabel: '+1 asset',
-      conditionLabel: 'After moving immediate distance',
-      isAutomatic: false,
-      description: rawDesc,
-    };
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['melee_attack'],
+        keywords: [],
+        bonusLabel: '+1 asset',
+        conditionLabel: 'After moving immediate distance',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+    ];
   }
 
   // Tough As Nails: while impaired/debilitated (major wound), Might tasks & defenses eased
@@ -653,18 +758,113 @@ export function extractEnablerRollModifier(
       rawDesc
     )
   ) {
-    return {
-      abilityId: ability.id,
-      abilityName: ability.name,
-      effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
-      scopes: ['stat_might', 'defense_block', 'defense_might'],
-      keywords: [],
-      bonusLabel: '+1 ease',
-      conditionLabel: 'While impaired (major wound)',
-      isAutomatic: true,
-      sheetCondition: 'wounded_fury',
-      description: rawDesc,
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: { easeSteps: 1, assetSteps: 0, damageBonus: 0, freeEffortLevels: 0 },
+        scopes: ['stat_might', 'defense_block', 'defense_might'],
+        keywords: [],
+        bonusLabel: '+1 ease',
+        conditionLabel: 'While impaired (major wound)',
+        isAutomatic: true,
+        sheetCondition: 'wounded_fury',
+        description: rawDesc,
+      },
+    ];
+  }
+
+  // Dedicated dual-effect handling: Beast Senses (+1 asset unconditionally; +2 assets total in beast form)
+  if (
+    normName === 'beast senses' ||
+    (/\basset\s+to\s+perception\s+and\s+initiative\s+tasks\b/i.test(rawDesc) &&
+      /\bin\s+beast\s+form,\s+you\s+have\s+two\s+assets\b/i.test(rawDesc))
+  ) {
+    const baseEffect: EnablerModifierEffect = {
+      easeSteps: 0,
+      assetSteps: 1,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+      ...(poolCost ? { poolCost } : {}),
     };
+    const beastEffect: EnablerModifierEffect = {
+      easeSteps: 0,
+      assetSteps: 1,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+    };
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: baseEffect,
+        scopes: ['initiative', 'perception'],
+        keywords: ['perception'],
+        bonusLabel: buildBonusLabel(baseEffect),
+        conditionLabel: 'Initiative / Perception',
+        isAutomatic: !poolCost,
+        description: rawDesc,
+      },
+      {
+        abilityId: `${ability.id}_beast_form`,
+        abilityName: `${ability.name} (Beast Form)`,
+        effect: beastEffect,
+        scopes: ['initiative', 'perception'],
+        keywords: ['perception'],
+        bonusLabel: buildBonusLabel(beastEffect),
+        conditionLabel: 'While in beast form (2 assets total)',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+    ];
+  }
+
+  // Dedicated dual-effect handling: Incredible Instinct (initiative min-roll 9 / 12 at T3 + surprise defense ease)
+  const minRollSpec = extractMinRollSpec(rawDesc);
+  if (minRollSpec.minRoll && /\binitiative\b/i.test(rawDesc)) {
+    const initEffect: EnablerModifierEffect = {
+      easeSteps: 0,
+      assetSteps: 0,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+      ...minRollSpec,
+      ...(poolCost ? { poolCost } : {}),
+    };
+    const results: ExtractedEnablerModifier[] = [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: initEffect,
+        scopes: ['initiative'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(initEffect),
+        conditionLabel: initEffect.preventsNat1Gmi
+          ? 'Initiative (no Nat 1 GMI)'
+          : 'Initiative',
+        isAutomatic: !poolCost,
+        description: rawDesc,
+      },
+    ];
+    if (/\byour\s+defense\s+against\s+it\s+is\s+eased\b/i.test(rawDesc)) {
+      const defEffect: EnablerModifierEffect = {
+        easeSteps: 1,
+        assetSteps: 0,
+        damageBonus: 0,
+        freeEffortLevels: 0,
+      };
+      results.push({
+        abilityId: `${ability.id}_surprise_defense`,
+        abilityName: `${ability.name} (Surprise Defense)`,
+        effect: defEffect,
+        scopes: ['defense'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(defEffect),
+        conditionLabel: 'vs. surprise attack',
+        isAutomatic: false,
+        description: rawDesc,
+      });
+    }
+    return results;
   }
 
   // Strip parenthetical Effort explanations like "(easing your chance to hit or dealing 3 extra damage)"
@@ -693,20 +893,24 @@ export function extractEnablerRollModifier(
     usesMechanicsWeaponDamage = true;
   }
 
-  // 2. Free Effort extraction
+  // 2. Free Effort extraction (supports "an additional free level of Effort" & "when you apply a level of Effort")
   const freeEffortMatch = selfText.match(
-    /\b(a|an|one|two|three|\d+)\s+free\s+levels?\s+of\s+effort\b/i
+    /\b(a|an|one|two|three|\d+)\s+(?:additional\s+|extra\s+)?free\s+levels?\s+of\s+effort\b/i
   );
   if (freeEffortMatch) {
     freeEffortLevels = Math.max(freeEffortLevels, parseSmallNumber(freeEffortMatch[1]));
     for (const s of sentences) {
       if (/\bfree\s+levels?\s+of\s+effort\b/i.test(s)) bonusSentences.push(s);
     }
-    if (/\b(?:when|if)\s+you\s+(?:use|apply)\s+effort\b/i.test(selfText)) {
+    if (
+      /\b(?:when|whenever|if)\s+you\s+(?:use|apply)\s+(?:a\s+level\s+of\s+|at\s+least\s+one\s+level\s+of\s+)?effort\b/i.test(
+        selfText
+      )
+    ) {
       requiresEffort = true;
     }
     const tierScaleMatch = selfText.match(
-      /at\s+tier\s+(\d+):\s+[^.]*?\b(two|three|\d+)\s+free\s+levels?\s+of\s+effort\b/i
+      /at\s+tier\s+(\d+):\s+[^.]*?\b(two|three|\d+)\s+(?:additional\s+|extra\s+)?free\s+levels?\s+of\s+effort\b/i
     );
     if (tierScaleMatch) {
       tierScaling = {
@@ -716,15 +920,24 @@ export function extractEnablerRollModifier(
     }
   }
 
-  // 3. Ease extraction
+  // 3. Ease / Hinder / explicit "+N to initiative" extraction
   const easeByStepsMatch = selfText.match(
     /\b(?:eased|ease(?:s|d)?(?:\s+the\s+\w+\s+difficulty)?)\s+by\s+(?:an\s+additional\s+)?(one|two|three|1|2|3)\s+steps?\b/i
   );
+  const directInitBonusMatch = selfText.match(
+    /(?:\+(\d+)|\b(one|two|three|\d+)\s+(?:step\s+)?bonus)\s+(?:to|on|for)\s+(?:all\s+)?(?:your\s+)?initiative\b/i
+  );
   if (easeByStepsMatch) {
     easeSteps = Math.max(easeSteps, parseSmallNumber(easeByStepsMatch[1]));
+  } else if (directInitBonusMatch) {
+    const val = parseSmallNumber(directInitBonusMatch[1] ?? directInitBonusMatch[2]);
+    if (val > 0 && val <= 3) {
+      easeSteps = Math.max(easeSteps, val);
+    }
   } else if (
     /\b(?:is|are)\s+eased\b/i.test(selfText) ||
-    /\byou\s+ease\s+(?:all|your|tasks?|attacks?|defenses?|the)\b/i.test(selfText) ||
+    /\byou\s+ease\s+(?:all|your|tasks?|attacks?|defenses?|the|initiative)\b/i.test(selfText) ||
+    /\beases?\s+(?:all\s+)?(?:your\s+)?initiative\b/i.test(selfText) ||
     /\beasing\s+(?:your|all|the)\b/i.test(selfText) ||
     /\bease\s+block\s+rolls?\b/i.test(selfText) ||
     /\bdifficulty\s+of\s+[^.]{0,50}?\s+is\s+reduced\s+by\s+one\s+step\b/i.test(selfText)
@@ -733,11 +946,13 @@ export function extractEnablerRollModifier(
   }
   if (easeSteps > 0) {
     for (const s of sentences) {
-      if (/\b(eased|ease|easing|reduced\s+by\s+one\s+step)\b/i.test(s)) bonusSentences.push(s);
+      if (/\b(eased|ease|easing|reduced\s+by\s+one\s+step|bonus\s+(?:to|on|for)|(?:\+\d+)\s+(?:to|on|for))\b/i.test(s)) {
+        bonusSentences.push(s);
+      }
     }
   }
 
-  // 4. Trained / Specialized passive extraction (only if no explicit ease was already found)
+  // 4. Trained / Specialized / Inability passive extraction (only if no explicit ease was already found)
   if (easeSteps === 0) {
     if (/\b(?:you\s+are|you're|become|treated\s+as)\s+specialized\s+in\b/i.test(selfText)) {
       easeSteps = 2;
@@ -748,20 +963,35 @@ export function extractEnablerRollModifier(
     ) {
       easeSteps = 1;
       grantsTraining = true;
+    } else if (
+      /\b(?:initiative\s+(?:actions?|tasks?|rolls?)\s+(?:is|are)\s+hindered|inability\s+in\s+initiative)\b/i.test(
+        selfText
+      )
+    ) {
+      easeSteps = -1;
+      grantsTraining = true;
     }
     if (grantsTraining) {
       for (const s of sentences) {
-        if (/\b(trained|specialized)\s+in\b/i.test(s)) bonusSentences.push(s);
+        if (/\b(trained|specialized|hindered|inability)\b/i.test(s)) bonusSentences.push(s);
       }
     }
   }
 
-  // 5. Asset extraction
-  if (
-    /\b(?:gain|have|gives?\s+you|grant(?:s|ing)?(?:\s+you)?)\s+(?:an\s+(?:additional\s+)?|one\s+)asset\b/i.test(
+  // 5. Asset extraction (supports "is an asset in", "provide an asset to", "has an asset to their next...", "two assets")
+  const multiAssetMatch = selfText.match(
+    /\b(two|three|2|3)\s+assets?\s+(?:to|on|in|for)\b/i
+  );
+  if (multiAssetMatch) {
+    assetSteps = Math.max(assetSteps, parseSmallNumber(multiAssetMatch[1]));
+    for (const s of sentences) {
+      if (/\bassets?\b/i.test(s)) bonusSentences.push(s);
+    }
+  } else if (
+    /\b(?:gain|have|has|gives?\s+(?:you|the\s+wearer|a\s+target)|grant(?:s|ing)?(?:\s+you)?|provide(?:s|d)?(?:\s+you)?|is)\s+(?:an\s+(?:additional\s+)?|one\s+)asset\b/i.test(
       selfText
     ) ||
-    /\basset\s+(?:to|on)\s+(?:all\s+)?(?:tasks?|attacks?|defenses?|rolls?|attempts?|perception|initiative|athletics|block|dodge|stealth)\b/i.test(
+    /\basset\s+(?:to|on|in|for)\s+(?:(?:all|their|your)\s+)?(?:next\s+)?(?:tasks?|attacks?|defenses?|rolls?|attempts?|perception|initiative|athletics|block|dodge|stealth|intellect\s+defense)\b/i.test(
       selfText
     )
   ) {
@@ -805,28 +1035,30 @@ export function extractEnablerRollModifier(
   }
 
   if (easeSteps === 0 && assetSteps === 0 && damageBonus === 0 && freeEffortLevels === 0) {
-    return null;
+    return [];
   }
 
-  const scopeSourceText = bonusSentences.length > 0 ? bonusSentences.join(' ') : selfText;
+  // Choice-based skill-list abilities (e.g. Exploratory Experience, Pathfinder Skills):
+  // If selectedChoice is set, scope strictly to chosen skills; otherwise detect from full text.
+  const isSkillChoiceList =
+    grantsTraining &&
+    /\b(?:choose\s+from\s+the\s+following|your\s+choice\s+of\s+(?:one|two|three)\s+of\s+the\s+following)\b/i.test(
+      selfText
+    );
+  const scopeSourceText = isSkillChoiceList
+    ? ability.selectedChoice?.trim() || selfText
+    : bonusSentences.length > 0
+      ? bonusSentences.join(' ')
+      : selfText;
   const scopes = detectScopes(scopeSourceText, ability);
   if (scopes.length === 0) {
     // If we found a clear bonus but couldn't narrow the scope, default to 'any' (optional)
     scopes.push('any');
   }
 
-  const keywords = extractKeywords(selfText);
+  const keywords = extractKeywords(isSkillChoiceList && ability.selectedChoice?.trim() ? ability.selectedChoice : selfText);
   const sheetCond = detectSheetCondition(selfText);
   const narrativeCond = sheetCond.condition ? undefined : detectNarrativeCondition(selfText, ability);
-
-  const poolCost =
-    ability.cost && ability.cost.amount > 0
-      ? {
-          stat: ability.cost.stat,
-          amount: ability.cost.amount,
-          ...(ability.cost.scalable ? { scalable: true } : {}),
-        }
-      : undefined;
 
   const effect: EnablerModifierEffect = {
     easeSteps,
@@ -842,7 +1074,8 @@ export function extractEnablerRollModifier(
   // - Must have 0 Pool cost
   // - Must NOT have an uncertain narrative condition
   // - Must NOT be a broad 'any' scope without a sheet condition
-  // - Must NOT be a training-only passive (to avoid double-counting skills the PC already added to their skill list)
+  // - Must NOT be a training-only passive by default (initiative training auto-enables
+  //   dynamically in getApplicableEnablerModifiers when the PC has no Initiative skill!)
   const hasSpecificScope = scopes.some((s) => s !== 'any' && s !== 'skill_specific');
   const isAutomatic =
     !poolCost &&
@@ -855,20 +1088,34 @@ export function extractEnablerRollModifier(
     narrativeCond ??
     formatScopeSummary(scopes, keywords, ability.selectedChoice);
 
-  return {
-    abilityId: ability.id,
-    abilityName: ability.name,
-    effect,
-    scopes,
-    keywords,
-    bonusLabel: buildBonusLabel(effect),
-    conditionLabel,
-    isAutomatic,
-    ...(sheetCond.condition ? { sheetCondition: sheetCond.condition } : {}),
-    ...(tierScaling ? { tierScaling } : {}),
-    ...(usesMechanicsWeaponDamage ? { usesMechanicsWeaponDamage } : {}),
-    description: rawDesc,
-  };
+  return [
+    {
+      abilityId: ability.id,
+      abilityName: ability.name,
+      effect,
+      scopes,
+      keywords,
+      bonusLabel: buildBonusLabel(effect),
+      conditionLabel,
+      isAutomatic,
+      ...(sheetCond.condition ? { sheetCondition: sheetCond.condition } : {}),
+      ...(tierScaling ? { tierScaling } : {}),
+      ...(usesMechanicsWeaponDamage ? { usesMechanicsWeaponDamage } : {}),
+      description: rawDesc,
+    },
+  ];
+}
+
+/**
+ * Extracts primary structured roll-modifier metadata from an enabler or passive ability.
+ * Returns null if the ability is not an enabler/passive or does not provide a
+ * recognizable roll modifier.
+ */
+export function extractEnablerRollModifier(
+  ability: CharacterAbility
+): ExtractedEnablerModifier | null {
+  const mods = extractEnablerRollModifiers(ability);
+  return mods[0] ?? null;
 }
 
 function formatScopeSummary(
@@ -993,11 +1240,16 @@ function evaluateSheetCondition(
   }
 }
 
+function isInitiativeContext(context: RollContext): boolean {
+  if (context.isInitiative || context.taskType === 'initiative') return true;
+  const haystack = `${context.label} ${context.taskDescription ?? ''}`.toLowerCase();
+  return /\binitiative\b/i.test(haystack);
+}
+
 function matchesRollContext(mod: ExtractedEnablerModifier, context: RollContext): boolean {
   const haystack = `${context.label} ${context.taskDescription ?? ''}`.toLowerCase();
   const isDefense = context.kind === 'defense' || !!context.defenseKind;
-  const isInitiative =
-    context.taskType === 'initiative' || /\binitiative\b/i.test(haystack);
+  const isInitiative = isInitiativeContext(context);
 
   for (const scope of mod.scopes) {
     if (scope === 'any') return true;
@@ -1094,7 +1346,7 @@ function matchesRollContext(mod: ExtractedEnablerModifier, context: RollContext)
 }
 
 // ============================================================================
-// Artifact & Trait Roll Modifiers
+// Artifact, Trait, Gear & Cypher Roll Modifiers
 // ============================================================================
 
 /**
@@ -1108,6 +1360,22 @@ export function extractArtifactRollModifier(
   const text = (artifact.effect ?? '').trim();
   if (!text) return null;
   const level = Math.max(1, artifact.level || 1);
+
+  // Crown of Eyes: when activated, gives the wearer an asset in initiative and all perception tasks
+  if (/\basset\s+in\s+initiative\s+and\s+(?:all\s+)?perception\s+tasks\b/i.test(text)) {
+    return {
+      abilityId: artifact.id,
+      abilityName: artifact.name,
+      sourceKind: 'artifact',
+      effect: { easeSteps: 0, assetSteps: 1, damageBonus: 0, freeEffortLevels: 0 },
+      scopes: ['initiative', 'perception'],
+      keywords: ['perception'],
+      bonusLabel: '+1 asset',
+      conditionLabel: 'While activated (1 hr)',
+      isAutomatic: false,
+      description: text,
+    };
+  }
 
   // Red Riding Hood: +1 asset on all Might tasks, hindered on sneaking/hiding
   if (/\ball\s+tasks\s+involving\s+sneaking\s+and\s+hiding\s+are\s+hindered\b/i.test(text)) {
@@ -1405,23 +1673,48 @@ export function extractArtifactRollModifier(
     };
   }
 
-  // Generic passive artifact fallback (e.g. custom artifacts writing "provides an asset on X" or "eases X tasks")
-  const hasPassiveAsset = /\b(?:grants?|provides?)\s+(?:its\s+wearer\s+|the\s+user\s+|you\s+)?an?\s+asset\s+(?:to|on|for)\b/i.test(text);
-  const hasPassiveEase = /\b(?:eases?\s+(?:all\s+)?(?:your\s+|the\s+user'?s\s+)?|are\s+eased)\b/i.test(text);
-  if ((hasPassiveAsset || hasPassiveEase) && !/\b(?:armor|shield|light\s+melee|medium\s+long|heavy\s+long|fires\s+a|beam|wand\s+emits)\b/i.test(text)) {
+  // Generic passive artifact fallback (e.g. custom artifacts writing "provides an asset on X", "eases X tasks", or "+1 to initiative")
+  const hasPassiveAsset =
+    /\b(?:grants?|provides?|gives?)\s+(?:its\s+wearer\s+|the\s+wearer\s+|the\s+user\s+|you\s+)?an?\s+asset\s+(?:to|on|in|for)\b/i.test(
+      text
+    );
+  const directBonusMatch = text.match(
+    /(?:\+(\d+)|\b(one|two|three|\d+)\s+(?:step\s+)?bonus)\s+(?:to|on|for)\s+(?:all\s+)?(?:your\s+)?initiative\b/i
+  );
+  const hasPassiveEase =
+    !!directBonusMatch ||
+    /\b(?:eases?\s+(?:all\s+)?(?:your\s+|the\s+user'?s\s+|the\s+wearer'?s\s+)?|are\s+eased|is\s+eased)\b/i.test(
+      text
+    );
+  const minRollSpec = extractMinRollSpec(text);
+  if (
+    (hasPassiveAsset || hasPassiveEase || !!minRollSpec.minRoll) &&
+    !/\b(?:armor|shield|light\s+melee|medium\s+long|heavy\s+long|fires\s+a|beam|wand\s+emits)\b/i.test(
+      text
+    )
+  ) {
     const assetSteps = hasPassiveAsset ? 1 : 0;
-    const easeSteps = !hasPassiveAsset && hasPassiveEase ? 1 : 0;
+    const directSteps = directBonusMatch
+      ? Math.min(3, parseSmallNumber(directBonusMatch[1] ?? directBonusMatch[2]))
+      : 0;
+    const easeSteps = !hasPassiveAsset && hasPassiveEase ? Math.max(1, directSteps) : 0;
     const keywords = extractKeywords(text);
     const scopes: RollModifierScope[] = [];
+    if (/\binitiative\b/i.test(text)) scopes.push('initiative');
     if (/\bsocial|persuad|charm|intimidat|decept/i.test(text)) scopes.push('social');
     if (/\bstealth|sneak|hid/i.test(text)) scopes.push('stealth');
     if (/\bpercept|notic|spot|search/i.test(text)) scopes.push('perception');
     if (scopes.length === 0) scopes.push(keywords.length > 0 ? 'skill_specific' : 'any');
+    const requiresActivation =
+      /\b(?:(?:when|while)\s+(?:worn\s+and\s+)?activated|takes?\s+one\s+(?:round|action)\s+to\s+activate|activate\s+the)\b/i.test(
+        text
+      );
     const effect: EnablerModifierEffect = {
       easeSteps,
       assetSteps,
       damageBonus: 0,
       freeEffortLevels: 0,
+      ...minRollSpec,
     };
     return {
       abilityId: artifact.id,
@@ -1431,8 +1724,8 @@ export function extractArtifactRollModifier(
       scopes,
       keywords,
       bonusLabel: buildBonusLabel(effect),
-      conditionLabel: 'Artifact',
-      isAutomatic: false,
+      conditionLabel: requiresActivation ? 'Artifact (when activated)' : 'Artifact',
+      isAutomatic: !requiresActivation && scopes.includes('initiative') && !scopes.includes('any'),
       description: text,
     };
   }
@@ -1440,15 +1733,137 @@ export function extractArtifactRollModifier(
   return null;
 }
 
+/** Known CSRD descriptors that grant initiative training (+1) or inability (-1). */
+const DESCRIPTOR_INITIATIVE_TRAITS: Record<
+  string,
+  { steps: number; qualifier?: string; description: string }
+> = {
+  brash: {
+    steps: 1,
+    description: 'Brash descriptor: You are trained in initiative.',
+  },
+  impulsive: {
+    steps: 1,
+    description: "Impulsive descriptor: You're trained in initiative actions (to determine who goes first in combat).",
+  },
+  'sharp-eyed': {
+    steps: 1,
+    description: "Sharp-Eyed descriptor: You're trained in initiative actions.",
+  },
+  swift: {
+    steps: 1,
+    description: "Swift descriptor: You're trained in initiative actions (to determine who goes first in combat).",
+  },
+  'tongue-tied': {
+    steps: 1,
+    qualifier: 'non-social',
+    description: "Tongue-Tied descriptor: You are trained in initiative (unless it's a social situation).",
+  },
+  craven: {
+    steps: -1,
+    description: 'Craven descriptor: Any initiative actions (to determine who goes first in combat) are hindered.',
+  },
+  hardy: {
+    steps: -1,
+    description: 'Hardy descriptor: Your big, strong body is slow to react. Any task involving initiative is hindered.',
+  },
+  inquisitive: {
+    steps: -1,
+    description: 'Inquisitive descriptor: Initiative actions (to determine who goes first in combat) are hindered.',
+  },
+};
+
+function getCharacterInitiativeSkillFlags(character: CypherCharacter): {
+  hasPositiveSkill: boolean;
+  hasInabilitySkill: boolean;
+  skills: CypherCharacter['skills'];
+  netSkillSteps: number;
+} {
+  const matching = character.skills.filter((s) => /\binitiative\b/i.test(s.name));
+  let hasPositiveSkill = false;
+  let hasInabilitySkill = false;
+  let sum = 0;
+  for (const s of matching) {
+    const st = getSkillSteps(s.level);
+    sum += st;
+    if (st > 0) hasPositiveSkill = true;
+    if (st < 0) hasInabilitySkill = true;
+  }
+  return {
+    hasPositiveSkill,
+    hasInabilitySkill,
+    skills: matching,
+    netSkillSteps: matching.length > 0 ? Math.max(-1, Math.min(3, sum)) : 0,
+  };
+}
+
+/**
+ * Extracts roll modifiers from freeform trait text (such as custom/homebrew species summaries,
+ * species notes, or custom descriptor text) when it explicitly describes an initiative bonus/penalty.
+ */
+function extractInitiativeModifierFromTraitText(params: {
+  id: string;
+  name: string;
+  sourceKind: 'species' | 'descriptor';
+  text: string;
+}): ExtractedEnablerModifier | null {
+  const text = params.text.trim();
+  if (!text || !/\binitiative\b/i.test(text)) return null;
+
+  // Keep only sentences mentioning initiative to avoid picking up unrelated bonuses
+  const initSentences = text
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => /\binitiative\b/i.test(s));
+  if (initSentences.length === 0) return null;
+  const initText = initSentences.join(' ');
+
+  const syntheticAbility: CharacterAbility = {
+    id: params.id,
+    name: params.name,
+    actionType: 'enabler',
+    actionTiming: 'passive',
+    description: initText,
+  };
+  const extracted = extractEnablerRollModifiers(syntheticAbility);
+  if (extracted.length === 0) return null;
+  const primary = extracted[0];
+  if (!primary.scopes.includes('initiative')) {
+    primary.scopes = ['initiative', ...primary.scopes];
+  }
+  const hasSituational = /\b(?:while|when|if|unless|in\s+darkness|underwater|in\s+zero-gravity)\b/i.test(
+    initText.replace(/\bwhen\s+you\s+(?:roll|use\s+effort)\b/gi, '')
+  );
+  return {
+    ...primary,
+    abilityId: params.id,
+    abilityName: params.name,
+    sourceKind: params.sourceKind,
+    isAutomatic: !hasSituational,
+    conditionLabel: hasSituational
+      ? primary.conditionLabel ?? 'Situational'
+      : params.sourceKind === 'species'
+        ? 'Species trait'
+        : 'Descriptor trait',
+    description: initText,
+  };
+}
+
 /**
  * Extracts roll-time modifiers from character Species and Descriptor traits
- * (e.g. Delph pheromone social & camouflage stealth assets, Prota shaped-body asset).
+ * (e.g. Delph pheromone social & camouflage stealth assets, Prota shaped-body asset,
+ * custom/homebrew species traits mentioning initiative, and descriptor initiative bonuses/inabilities
+ * when not already represented on character.skills).
  */
 export function extractTraitRollModifiers(
   character: CypherCharacter
 ): ExtractedEnablerModifier[] {
   const mods: ExtractedEnablerModifier[] = [];
-  const speciesName = (character.sentence.species?.name ?? '').trim().toLowerCase();
+  const skillFlags = getCharacterInitiativeSkillFlags(character);
+
+  // 1. Species traits (catalog + custom summary/rawSourceText + Species benefit notes)
+  const speciesRef = character.sentence.species;
+  const speciesName = (speciesRef?.name ?? '').trim().toLowerCase();
 
   if (speciesName === 'delph') {
     mods.push({
@@ -1492,12 +1907,239 @@ export function extractTraitRollModifiers(
     });
   }
 
+  // Parse custom/homebrew species summary, rawSourceText, and "Species benefit/trait" note lines for initiative bonuses
+  const speciesTexts: string[] = [];
+  if (speciesRef?.summary?.trim()) speciesTexts.push(speciesRef.summary.trim());
+  if (speciesRef?.rawSourceText?.trim()) speciesTexts.push(speciesRef.rawSourceText.trim());
+  if (character.notes?.trim()) {
+    for (const line of character.notes.split(/\r?\n/)) {
+      if (/^\s*species\s+(?:benefit|trait)/i.test(line)) {
+        speciesTexts.push(line.replace(/^\s*species\s+(?:benefit|trait)[^:]*:\s*/i, '').trim());
+      }
+    }
+  }
+  if (speciesTexts.length > 0) {
+    const speciesLabel = speciesRef?.name?.trim()
+      ? `${speciesRef.name.trim()} (Species)`
+      : 'Species Trait';
+    const customSpeciesInit = extractInitiativeModifierFromTraitText({
+      id: `trait_species_init_${speciesRef?.id || speciesName || 'custom'}`,
+      name: speciesLabel,
+      sourceKind: 'species',
+      text: speciesTexts.join('\n'),
+    });
+    if (customSpeciesInit) {
+      // Avoid double-counting if species only granted a skill already present in character.skills
+      const alreadyInSkills =
+        customSpeciesInit.effect.grantsTraining &&
+        ((customSpeciesInit.effect.easeSteps > 0 && skillFlags.hasPositiveSkill) ||
+          (customSpeciesInit.effect.easeSteps < 0 && skillFlags.hasInabilitySkill));
+      if (!alreadyInSkills) {
+        mods.push(customSpeciesInit);
+      }
+    }
+  }
+
+  // 2. Descriptor traits (primary & secondary)
+  const descriptorRefs = [
+    character.sentence.descriptor,
+    character.sentence.secondaryDescriptor,
+  ].filter((d): d is NonNullable<typeof d> => !!d?.name);
+
+  for (const descRef of descriptorRefs) {
+    const dName = descRef.name.trim().toLowerCase();
+    const dId = descRef.id || `desc_${dName}`;
+    const known = DESCRIPTOR_INITIATIVE_TRAITS[dName];
+    if (known) {
+      // Only synthesize if the character's skills list doesn't already capture this initiative skill/inability
+      const alreadyInSkills =
+        (known.steps > 0 && skillFlags.hasPositiveSkill) ||
+        (known.steps < 0 && skillFlags.hasInabilitySkill);
+      if (!alreadyInSkills) {
+        const effect: EnablerModifierEffect = {
+          easeSteps: known.steps,
+          assetSteps: 0,
+          damageBonus: 0,
+          freeEffortLevels: 0,
+          grantsTraining: true,
+        };
+        mods.push({
+          abilityId: `trait_desc_init_${dId}`,
+          abilityName: `${descRef.name} (Descriptor)`,
+          sourceKind: 'descriptor',
+          effect,
+          scopes: ['initiative'],
+          keywords: [],
+          bonusLabel: buildBonusLabel(effect),
+          conditionLabel: known.qualifier
+            ? `Initiative (${known.qualifier})`
+            : 'Descriptor trait',
+          isAutomatic: true,
+          description: known.description,
+        });
+      }
+      continue;
+    }
+
+    // Custom/homebrew descriptor text mentioning initiative
+    const descText = [descRef.summary, descRef.rawSourceText].filter(Boolean).join('\n');
+    const customDescInit = extractInitiativeModifierFromTraitText({
+      id: `trait_desc_init_${dId}`,
+      name: `${descRef.name} (Descriptor)`,
+      sourceKind: 'descriptor',
+      text: descText,
+    });
+    if (customDescInit) {
+      const alreadyInSkills =
+        customDescInit.effect.grantsTraining &&
+        ((customDescInit.effect.easeSteps > 0 && skillFlags.hasPositiveSkill) ||
+          (customDescInit.effect.easeSteps < 0 && skillFlags.hasInabilitySkill));
+      if (!alreadyInSkills) {
+        mods.push(customDescInit);
+      }
+    }
+  }
+
   return mods;
 }
 
 /**
+ * Extracts roll modifiers from carried Gear items (`isAssetFor` tags or initiative descriptions).
+ */
+export function extractGearRollModifiers(gear: GearItem[]): ExtractedEnablerModifier[] {
+  const mods: ExtractedEnablerModifier[] = [];
+  for (const item of gear) {
+    const assetTags = (item.isAssetFor ?? []).map((t) => t.trim()).filter(Boolean);
+    const matchesInitTag = assetTags.some((t) => /\binitiative\b/i.test(t));
+    const desc = (item.description ?? '').trim();
+
+    if (matchesInitTag) {
+      const effect: EnablerModifierEffect = {
+        easeSteps: 0,
+        assetSteps: 1,
+        damageBonus: 0,
+        freeEffortLevels: 0,
+      };
+      mods.push({
+        abilityId: `gear_${item.id}`,
+        abilityName: item.name,
+        sourceKind: 'gear',
+        effect,
+        scopes: ['initiative'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(effect),
+        conditionLabel: 'Gear asset (Initiative)',
+        isAutomatic: true,
+        description: desc || `Asset for: ${assetTags.join(', ')}`,
+      });
+      continue;
+    }
+
+    if (desc && /\binitiative\b/i.test(desc)) {
+      const hasAsset = /\basset\b/i.test(desc);
+      const hasEase = /\b(?:ease(?:s|d)?|\+\d+\s+(?:to|on|for)\s+initiative|bonus\s+(?:to|on|for)\s+initiative)\b/i.test(
+        desc
+      );
+      if (hasAsset || hasEase) {
+        const effect: EnablerModifierEffect = {
+          easeSteps: !hasAsset && hasEase ? 1 : 0,
+          assetSteps: hasAsset ? 1 : 0,
+          damageBonus: 0,
+          freeEffortLevels: 0,
+        };
+        mods.push({
+          abilityId: `gear_${item.id}`,
+          abilityName: item.name,
+          sourceKind: 'gear',
+          effect,
+          scopes: ['initiative'],
+          keywords: [],
+          bonusLabel: buildBonusLabel(effect),
+          conditionLabel: 'Gear',
+          isAutomatic: true,
+          description: desc,
+        });
+      }
+    }
+  }
+  return mods;
+}
+
+/**
+ * Extracts opt-in (single-use) initiative roll modifiers from carried Cyphers
+ * (e.g. OG-CRD Improved Initiative: +3 assets raising cap to 3; Heart's Tart: +1 ease).
+ */
+export function extractCypherRollModifiers(cyphers: CypherItem[]): ExtractedEnablerModifier[] {
+  const mods: ExtractedEnablerModifier[] = [];
+  for (const cyp of cyphers) {
+    const text = (cyp.effect ?? '').trim();
+    if (!text || !/\binitiative\b/i.test(text)) continue;
+
+    if (
+      /\b(?:three|3)\s+assets?\s+(?:on|to|for)\s+(?:your\s+)?(?:next\s+)?initiative\b/i.test(
+        text
+      )
+    ) {
+      const effect: EnablerModifierEffect = {
+        easeSteps: 0,
+        assetSteps: 3,
+        assetCapOverride: 3,
+        damageBonus: 0,
+        freeEffortLevels: 0,
+      };
+      mods.push({
+        abilityId: `cypher_${cyp.id}`,
+        abilityName: cyp.name,
+        sourceKind: 'cypher',
+        effect,
+        scopes: ['initiative'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(effect),
+        conditionLabel: 'Single-use cypher (raises asset cap to 3)',
+        isAutomatic: false,
+        description: text,
+      });
+      continue;
+    }
+
+    const hasAsset = /\bassets?\b/i.test(text);
+    const hasTwoAssets = /\b(?:two|2)\s+assets\b/i.test(text);
+    const hasEase = /\b(?:ease(?:s|d)?|\+\d+\s+(?:to|on|for)\s+initiative)\b/i.test(text);
+    if (hasAsset || hasEase) {
+      const effect: EnablerModifierEffect = {
+        easeSteps: !hasAsset && hasEase ? 1 : 0,
+        assetSteps: hasAsset ? (hasTwoAssets ? 2 : 1) : 0,
+        damageBonus: 0,
+        freeEffortLevels: 0,
+      };
+      mods.push({
+        abilityId: `cypher_${cyp.id}`,
+        abilityName: cyp.name,
+        sourceKind: 'cypher',
+        effect,
+        scopes: ['initiative'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(effect),
+        conditionLabel: 'Single-use cypher',
+        isAutomatic: false,
+        description: text,
+      });
+    }
+  }
+  return mods;
+}
+
+/**
+ * Returns true if the ability provides a roll modifier applicable to Initiative rolls.
+ */
+export function isAbilityRelevantToInitiative(ability: CharacterAbility): boolean {
+  return extractEnablerRollModifiers(ability).some((m) => m.scopes.includes('initiative'));
+}
+
+/**
  * Returns all enabler/passive roll modifiers on the character (abilities, non-depleted artifacts,
- * and species/descriptor traits) that apply (automatically or optionally) to the given roll context.
+ * species/descriptor traits, gear assets, and single-use cyphers) that apply (automatically or
+ * optionally) to the given roll context.
  */
 export function getApplicableEnablerModifiers(
   character: CypherCharacter,
@@ -1506,6 +2148,8 @@ export function getApplicableEnablerModifiers(
 ): ApplicableEnablerModifier[] {
   const mods = sheetMods ?? computeCharacterSheetModifiers(character);
   const results: ApplicableEnablerModifier[] = [];
+  const isInitiative = isInitiativeContext(context);
+  const initSkillFlags = isInitiative ? getCharacterInitiativeSkillFlags(character) : null;
 
   const defenseAlreadyAppliedIds = new Set<string>(
     context.defenseKind ? mods.defenses[context.defenseKind].appliedSourceIds : []
@@ -1520,8 +2164,7 @@ export function getApplicableEnablerModifiers(
 
   const candidates: ExtractedEnablerModifier[] = [];
   for (const ability of character.abilities) {
-    const extracted = extractEnablerRollModifier(ability);
-    if (extracted) {
+    for (const extracted of extractEnablerRollModifiers(ability)) {
       candidates.push({ ...extracted, sourceKind: 'ability' });
     }
   }
@@ -1554,6 +2197,12 @@ export function getApplicableEnablerModifiers(
   for (const traitMod of extractTraitRollModifiers(character)) {
     candidates.push(traitMod);
   }
+  for (const gearMod of extractGearRollModifiers(character.inventory?.gear ?? [])) {
+    candidates.push(gearMod);
+  }
+  for (const cypherMod of extractCypherRollModifiers(character.cyphers ?? [])) {
+    candidates.push(cypherMod);
+  }
 
   for (const extracted of candidates) {
     if (!matchesRollContext(extracted, context)) continue;
@@ -1568,6 +2217,30 @@ export function getApplicableEnablerModifiers(
     }
 
     let defaultEnabled = extracted.isAutomatic;
+    let conditionLabel = extracted.conditionLabel;
+
+    // For initiative-training abilities (e.g. Sneak, Courageous, Preternatural Senses, Quicker Than Most):
+    // Auto-enable when the character does NOT already have an Initiative training skill on their sheet,
+    // and offer as opt-in stacking when they already do (preventing accidental double-counting).
+    if (
+      isInitiative &&
+      extracted.sourceKind === 'ability' &&
+      extracted.effect.grantsTraining &&
+      extracted.scopes.includes('initiative') &&
+      !extracted.effect.poolCost &&
+      conditionLabel !== 'Chosen skill/option' &&
+      conditionLabel !== 'Situational' &&
+      initSkillFlags
+    ) {
+      if (extracted.effect.easeSteps > 0 && !initSkillFlags.hasPositiveSkill) {
+        defaultEnabled = true;
+      } else if (extracted.effect.easeSteps < 0 && !initSkillFlags.hasInabilitySkill) {
+        defaultEnabled = true;
+      } else if (extracted.effect.easeSteps > 0 && initSkillFlags.hasPositiveSkill) {
+        defaultEnabled = false;
+        conditionLabel = 'Toggle to stack with Initiative skill if separate source';
+      }
+    }
 
     if (extracted.sheetCondition) {
       const status = evaluateSheetCondition(extracted.sheetCondition, character, context);
@@ -1588,6 +2261,14 @@ export function getApplicableEnablerModifiers(
       extracted.tierScaling && character.tier >= extracted.tierScaling.minTier
         ? Math.max(extracted.effect.freeEffortLevels, extracted.tierScaling.freeEffortLevels)
         : extracted.effect.freeEffortLevels;
+
+    const resolvedMinRoll =
+      extracted.effect.minRoll !== undefined
+        ? extracted.effect.minRollTierScaling &&
+          character.tier >= extracted.effect.minRollTierScaling.minTier
+          ? Math.max(extracted.effect.minRoll, extracted.effect.minRollTierScaling.minRoll)
+          : extracted.effect.minRoll
+        : undefined;
 
     const damageAlreadyInWeaponBase =
       !!context.weapon &&
@@ -1611,8 +2292,10 @@ export function getApplicableEnablerModifiers(
 
     results.push({
       ...extracted,
-      bonusLabel: buildBonusLabel(extracted.effect, resolvedFreeEffortLevels),
+      conditionLabel,
+      bonusLabel: buildBonusLabel(extracted.effect, resolvedFreeEffortLevels, resolvedMinRoll),
       resolvedFreeEffortLevels,
+      ...(resolvedMinRoll !== undefined ? { resolvedMinRoll } : {}),
       defaultEnabled,
       damageAlreadyInWeaponBase,
     });
@@ -1625,4 +2308,154 @@ export function getApplicableEnablerModifiers(
   });
 
   return results;
+}
+
+// ============================================================================
+// Character Sheet & Task Card Initiative Summary
+// ============================================================================
+
+export interface InitiativeSourceAttribution {
+  sourceId: string;
+  sourceName: string;
+  sourceKind: RollModifierSourceKind | 'skill' | 'wounds' | 'armor';
+  label: string;
+}
+
+export interface InitiativeSummary {
+  skillSteps: number;
+  autoEaseSteps: number;
+  autoAssetSteps: number;
+  autoFreeEffort: number;
+  majorWoundsPenalty: number;
+  unproficientArmorPenalty: number;
+  /** Net automatic step modifier applied to initiative rolls. */
+  netAutoSteps: number;
+  /** Equivalent d20 convenience bonus (netAutoSteps * 3). */
+  convenienceBonus: number;
+  /** Highest automatic minimum d20 roll floor (e.g. Incredible Instinct: 9 or 12 at T3). */
+  minRoll?: number;
+  minRollSource?: string;
+  /** Automatic bonuses/penalties currently active on Initiative rolls. */
+  sources: InitiativeSourceAttribution[];
+  /** Optional/costed/situational Initiative modifiers available in the Dice Roller. */
+  optionalSources: InitiativeSourceAttribution[];
+}
+
+/**
+ * Computes a complete summary of a character's linked Initiative bonuses and penalties
+ * from skills, abilities, species traits, descriptor traits, artifacts, gear, cyphers,
+ * wounds, and unproficient armor.
+ */
+export function getInitiativeSummary(
+  character: CypherCharacter,
+  sheetMods?: ComputedSheetModifiers
+): InitiativeSummary {
+  const mods = sheetMods ?? computeCharacterSheetModifiers(character);
+  const skillFlags = getCharacterInitiativeSkillFlags(character);
+  const armorMods = getArmorModifiers(character, mods);
+  const majorWoundsPenalty = mods.wounds.effectiveMajorWoundPenalty;
+  const unproficientArmorPenalty = armorMods.unproficientSpeedPenalty;
+
+  const applicable = getApplicableEnablerModifiers(
+    character,
+    {
+      kind: 'task',
+      stat: 'speed',
+      label: 'Initiative',
+      isAttack: false,
+      isInitiative: true,
+      taskType: 'initiative',
+      skillSteps: skillFlags.netSkillSteps,
+    },
+    mods
+  );
+
+  const sources: InitiativeSourceAttribution[] = [];
+  const optionalSources: InitiativeSourceAttribution[] = [];
+
+  for (const sk of skillFlags.skills) {
+    const steps = getSkillSteps(sk.level);
+    sources.push({
+      sourceId: sk.id,
+      sourceName: sk.name,
+      sourceKind: 'skill',
+      label: `${sk.name} (${steps > 0 ? `+${steps}` : steps})`,
+    });
+  }
+
+  let autoEaseSteps = 0;
+  let rawAutoAssetSteps = 0;
+  let assetCap = 2;
+  let autoFreeEffort = 0;
+  let minRoll: number | undefined;
+  let minRollSource: string | undefined;
+
+  for (const m of applicable) {
+    const attribution: InitiativeSourceAttribution = {
+      sourceId: m.abilityId,
+      sourceName: m.abilityName,
+      sourceKind: m.sourceKind ?? 'ability',
+      label: `${m.abilityName} (${m.bonusLabel})`,
+    };
+    if (!m.defaultEnabled) {
+      optionalSources.push(attribution);
+      continue;
+    }
+
+    autoEaseSteps += m.effect.easeSteps;
+    rawAutoAssetSteps += m.effect.assetSteps;
+    if (m.effect.assetCapOverride && m.effect.assetCapOverride > assetCap) {
+      assetCap = m.effect.assetCapOverride;
+    }
+    if (!m.effect.requiresEffort && m.resolvedFreeEffortLevels > 0) {
+      autoFreeEffort += m.resolvedFreeEffortLevels;
+    }
+    if (m.resolvedMinRoll && (!minRoll || m.resolvedMinRoll > minRoll)) {
+      minRoll = m.resolvedMinRoll;
+      minRollSource = m.abilityName;
+    }
+    sources.push(attribution);
+  }
+
+  const autoAssetSteps = Math.min(assetCap, rawAutoAssetSteps);
+  const clampedFreeEffort = Math.min(6, autoFreeEffort);
+
+  if (majorWoundsPenalty > 0) {
+    sources.push({
+      sourceId: 'major_wounds',
+      sourceName: 'Major Wounds',
+      sourceKind: 'wounds',
+      label: `Major Wounds (−${majorWoundsPenalty})`,
+    });
+  }
+  if (unproficientArmorPenalty > 0) {
+    sources.push({
+      sourceId: 'unproficient_armor',
+      sourceName: 'Unproficient Armor',
+      sourceKind: 'armor',
+      label: `Unproficient Armor (−${unproficientArmorPenalty})`,
+    });
+  }
+
+  const netAutoSteps =
+    skillFlags.netSkillSteps +
+    autoEaseSteps +
+    autoAssetSteps +
+    clampedFreeEffort -
+    majorWoundsPenalty -
+    unproficientArmorPenalty;
+
+  return {
+    skillSteps: skillFlags.netSkillSteps,
+    autoEaseSteps,
+    autoAssetSteps,
+    autoFreeEffort: clampedFreeEffort,
+    majorWoundsPenalty,
+    unproficientArmorPenalty,
+    netAutoSteps,
+    convenienceBonus: netAutoSteps * 3,
+    ...(minRoll !== undefined ? { minRoll, minRollSource } : {}),
+    sources,
+    optionalSources,
+  };
 }

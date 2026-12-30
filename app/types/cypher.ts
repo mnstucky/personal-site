@@ -485,7 +485,8 @@ export interface CypherCharacter {
 export interface TaskRollInput {
   baseDifficulty: number;     // 0–10 from GM
   skillSteps: number;         // -1 (inability) to +3 (expert)
-  assetSteps: number;         // 0 to +2
+  assetSteps: number;         // 0 to +2 (or assetCapOverride, e.g. 3 for Improved Initiative cypher)
+  assetCapOverride?: number;  // optional cap override above standard 2-asset limit
   effortLevels: number;       // 0 to 6 (applied to ease the roll)
   effortForDamageOrOther?: number; // extra Effort levels not easing the roll (damage / effect)
   freeEffortLevels?: number;  // Effort levels that do not cost Pool (still count toward 6 cap)
@@ -510,8 +511,9 @@ export interface TaskRollResult {
 }
 
 export function calculateTaskRoll(input: TaskRollInput): TaskRollResult {
+  const assetCap = Math.max(2, input.assetCapOverride ?? 2);
   const clampedSkill = Math.max(-1, Math.min(3, input.skillSteps));
-  const clampedAssets = Math.max(0, Math.min(2, input.assetSteps));
+  const clampedAssets = Math.max(0, Math.min(assetCap, input.assetSteps));
   const clampedEaseEffort = Math.max(0, Math.min(6, input.effortLevels));
   const rawOtherEffort = Math.max(0, input.effortForDamageOrOther ?? 0);
   const clampedOtherEffort = Math.min(Math.max(0, 6 - clampedEaseEffort), rawOtherEffort);
@@ -670,6 +672,9 @@ export interface GmTaskSubmission {
   poolCostNet: number;
   poolRefunded: boolean;
   d20: number;
+  rawD20?: number;
+  minRollFloor?: number;
+  minRollSource?: string;
   initiativeTotal?: number;
   effectiveDifficulty: number;
   targetNumber: number;
@@ -699,7 +704,7 @@ export interface GmTask {
   isRetry: boolean;
   isLuckyShot: boolean;
   objectArmor?: number;
-  /** Optional NPC / hazard metadata when calling for a defense roll from an NPC sheet. */
+  /** Optional NPC / hazard metadata when calling for a defense or initiative roll from an NPC sheet. */
   sourceNpcId?: string;
   sourceNpcName?: string;
   /** True for conventional attacks where the defending PC chooses Block (Might) or Dodge (Speed). */
@@ -742,6 +747,7 @@ export interface DiceRollPreset {
   isLuckyShot?: boolean;
   abilityTrained?: boolean;
   weaponTraits?: WeaponTrait[];
+  isInitiative?: boolean;
   /** If fulfilling a GM-assigned task, links the roller to that task. */
   gmTask?: GmTask;
   sourceLabel?: string;
@@ -790,6 +796,9 @@ export interface DiceRollLogEntry {
   taskType?: GmTaskType;
   stat?: StatName;
   d20?: number;
+  rawD20?: number;
+  minRollFloor?: number;
+  minRollSource?: string;
   dieLabel?: string;
   dieValue?: number;
   baseDifficulty?: number;

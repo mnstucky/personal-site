@@ -117,7 +117,9 @@ function formatEntryForDownload(entry: DiceRollLogEntry): string {
 
   const rollBadge =
     entry.d20 !== undefined
-      ? `d20: ${entry.d20}`
+      ? entry.rawD20 !== undefined
+        ? `d20: ${entry.rawD20}->${entry.d20}`
+        : `d20: ${entry.d20}`
       : entry.dieLabel
         ? `${entry.dieLabel}: ${entry.dieValue}`
         : 'ROLL';
@@ -191,21 +193,36 @@ function RollLogEntryRow({
   }
 
   if (entryType === 'task_assigned') {
+    const isInitTask = entry.taskType === 'initiative';
     return (
       <div
         className={`px-3 py-2 flex flex-col gap-1 text-xs ${
-          isTaskPending ? 'bg-amber-950/15' : ''
+          isTaskPending
+            ? isInitTask
+              ? 'bg-sky-950/20'
+              : 'bg-amber-950/15'
+            : ''
         }`}
       >
         <div className="flex items-center justify-between gap-2">
           <span
             className={`px-1.5 py-0.5 rounded border font-bold text-[10px] shrink-0 uppercase tracking-wider ${
               isTaskPending
-                ? 'bg-amber-950/70 text-amber-300 border-amber-600/80'
-                : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                ? isInitTask
+                  ? 'bg-sky-950/70 text-sky-200 border-sky-500/80'
+                  : 'bg-amber-950/70 text-amber-300 border-amber-600/80'
+                : isInitTask
+                  ? 'bg-sky-950/40 text-sky-300 border-sky-800/70'
+                  : 'bg-zinc-800 text-zinc-400 border-zinc-700'
             }`}
           >
-            {isTaskPending ? 'GM Task · Pending' : 'GM Task'}
+            {isInitTask
+              ? isTaskPending
+                ? 'Initiative · Pending'
+                : 'Initiative Request'
+              : isTaskPending
+                ? 'GM Task · Pending'
+                : 'GM Task'}
           </span>
           <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
             {formattedTime}
@@ -214,7 +231,9 @@ function RollLogEntryRow({
         <div className="min-w-0">
           <div className="font-bold text-zinc-100">
             {entry.label}{' '}
-            <span className="text-amber-300/80 font-normal">→ {entry.characterName}</span>
+            <span className={`${isInitTask ? 'text-sky-300/80' : 'text-amber-300/80'} font-normal`}>
+              → {entry.characterName}
+            </span>
           </div>
           <div className="text-[11px] text-zinc-400 break-words">
             {entry.taskType && (
@@ -230,9 +249,13 @@ function RollLogEntryRow({
                 <button
                   type="button"
                   onClick={() => onSelectTask(matchingTask)}
-                  className="px-2 py-0.5 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[10px] font-bold"
+                  className={`px-2 py-0.5 rounded text-white text-[10px] font-bold ${
+                    isInitTask
+                      ? 'bg-sky-600/80 hover:bg-sky-500'
+                      : 'bg-amber-600/80 hover:bg-amber-500'
+                  }`}
                 >
-                  Open Sheet &amp; Roll
+                  {isInitTask ? 'Roll Initiative' : 'Open Sheet & Roll'}
                 </button>
               )}
               {onCancelTask && (
@@ -373,7 +396,9 @@ function RollLogEntryRow({
         <div className="flex items-center gap-2 min-w-0">
           <span className={`px-1.5 py-0.5 rounded border font-bold text-[11px] shrink-0 ${badgeColor}`}>
             {entry.d20 !== undefined
-              ? `d20: ${entry.d20}`
+              ? entry.rawD20 !== undefined
+                ? `d20: ${entry.rawD20}→${entry.d20}`
+                : `d20: ${entry.d20}`
               : entry.dieLabel
                 ? `${entry.dieLabel}: ${entry.dieValue}`
                 : 'ROLL'}
@@ -381,6 +406,11 @@ function RollLogEntryRow({
           <span className="text-[11px] font-medium text-zinc-300 truncate">
             {entry.characterName}
           </span>
+          {entry.initiativeTotal !== undefined && (
+            <span className="px-1.5 py-0.5 rounded border border-sky-700/70 bg-sky-950/60 text-sky-200 font-bold text-[10px] shrink-0">
+              Init {entry.initiativeTotal}
+            </span>
+          )}
         </div>
         <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
           {formattedTime}

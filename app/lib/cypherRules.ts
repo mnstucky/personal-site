@@ -1052,6 +1052,28 @@ export function rollD6(): number {
   return rollDie(6);
 }
 
+/**
+ * Computes the Cypher System initiative convenience total: d20 + 3 * netSteps.
+ * Positive netSteps ease initiative (+3 each); negative netSteps hinder it (-3 each).
+ */
+export function computeInitiativeTotal(effectiveD20: number, netSteps: number): number {
+  return effectiveD20 + 3 * netSteps;
+}
+
+/**
+ * Applies an initiative minimum-roll floor (e.g. Combat Enhancement: 15/18,
+ * Incredible Instinct: 9/12) to a raw d20 roll.
+ */
+export function applyMinRollFloor(
+  rawD20: number,
+  minRollFloor?: number
+): { effectiveD20: number; floorApplied: boolean } {
+  if (!minRollFloor || minRollFloor <= 1 || rawD20 >= minRollFloor) {
+    return { effectiveD20: rawD20, floorApplied: false };
+  }
+  return { effectiveD20: minRollFloor, floorApplied: true };
+}
+
 export interface EvaluatedD20Outcome {
   succeeded: boolean;
   specialLabel?: string;
@@ -1867,6 +1889,7 @@ export function buildGmTaskPreset(
     abilityId: string;
     abilityCost: number;
     abilityTrained: boolean;
+    isInitiative: boolean;
   }>
 ): {
   label: string;
@@ -1887,10 +1910,12 @@ export function buildGmTaskPreset(
   isLuckyShot?: boolean;
   defenseKind?: DefenseKind;
   isAttack: boolean;
+  isInitiative: boolean;
   gmTask: GmTask;
 } {
   const defKind = overrides?.defenseKind ?? taskTypeToDefenseKind(task.taskType);
   const effectiveTaskType = defKind ? defenseKindToTaskType(defKind) : task.taskType;
+  const isInitiative = overrides?.isInitiative ?? effectiveTaskType === 'initiative';
   const { situationalSteps: gmEaseSteps, notes: gmNotes, coopAssetBonus } =
     getGmTaskEaseSteps(task);
 
@@ -1922,11 +1947,15 @@ export function buildGmTaskPreset(
     defNotes.push('Unaware target (GM may disallow easing)');
   }
 
+  const typeLabel = GM_TASK_TYPE_META[effectiveTaskType].label;
+  const defaultLabel =
+    task.title?.trim() ||
+    (task.description && task.description.trim() !== typeLabel
+      ? `${typeLabel}: ${task.description.slice(0, 48)}`
+      : typeLabel);
+
   return {
-    label:
-      overrides?.label ??
-      task.title?.trim() ??
-      `${GM_TASK_TYPE_META[effectiveTaskType].label}: ${task.description.slice(0, 48)}`,
+    label: overrides?.label ?? defaultLabel,
     kind: taskTypeToRollKind(effectiveTaskType),
     stat: overrides?.stat ?? defStat ?? task.stat,
     baseDifficulty: task.baseDifficulty,
@@ -1944,6 +1973,7 @@ export function buildGmTaskPreset(
     isLuckyShot: overrides?.isLuckyShot ?? task.isLuckyShot,
     defenseKind: defKind,
     isAttack: effectiveTaskType === 'attack' || effectiveTaskType === 'object_damage',
+    isInitiative,
     gmTask: task,
   };
 }

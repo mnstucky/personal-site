@@ -7,11 +7,13 @@ import {
   getNpcWoundConversionLabel,
   isNpcDefeated,
 } from '../../lib/cypherRules';
+import { GmTaskModal } from './GmTaskModal';
 import { NpcDefenseModal } from './NpcDefenseModal';
 
 interface NpcSheetViewProps {
   target: NpcTarget;
   characters?: CypherCharacter[];
+  activeCharacterIds?: string[];
   onAssignTasks?: (tasks: GmTask[]) => void;
   onUpdate: (updated: NpcTarget) => void;
   onDelete: (id: string) => void;
@@ -21,12 +23,14 @@ interface NpcSheetViewProps {
 export function NpcSheetView({
   target,
   characters = [],
+  activeCharacterIds,
   onAssignTasks,
   onUpdate,
   onDelete,
   onClose,
 }: NpcSheetViewProps) {
   const [showDefenseModal, setShowDefenseModal] = useState(false);
+  const [showInitiativeModal, setShowInitiativeModal] = useState(false);
   const defeated = isNpcDefeated(target);
   const diffMeta = getDifficultyMeta(target.level);
   const defaultWound = getNpcWoundConversionLabel(target.level);
@@ -115,6 +119,16 @@ export function NpcSheetView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onAssignTasks && target.kind === 'npc' && (
+            <button
+              type="button"
+              onClick={() => setShowInitiativeModal(true)}
+              className="px-3 py-1 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition-colors shadow shadow-sky-900/30"
+              title="Request an Initiative roll from PCs vs. this NPC's level"
+            >
+              Call for Initiative
+            </button>
+          )}
           {onAssignTasks && (
             <button
               type="button"
@@ -405,6 +419,18 @@ export function NpcSheetView({
           npc={target}
           characters={characters}
           onClose={() => setShowDefenseModal(false)}
+          onAssignTasks={onAssignTasks}
+        />
+      )}
+
+      {showInitiativeModal && onAssignTasks && (
+        <GmTaskModal
+          characters={characters}
+          activeCharacterIds={activeCharacterIds}
+          npcs={[target]}
+          initialTaskType="initiative"
+          initialSourceNpc={target}
+          onClose={() => setShowInitiativeModal(false)}
           onAssignTasks={onAssignTasks}
         />
       )}

@@ -430,6 +430,7 @@ export default function CypherDashboard() {
               key={expandedNpc.id}
               target={expandedNpc}
               characters={characters}
+              activeCharacterIds={activeCharacters.map((c) => c.id)}
               onAssignTasks={assignTasks}
               onUpdate={updateNpc}
               onDelete={handleDeleteNpc}
@@ -517,6 +518,8 @@ export default function CypherDashboard() {
       {showGmModal && (
         <GmTaskModal
           characters={characters}
+          activeCharacterIds={activeCharacters.map((c) => c.id)}
+          npcs={activeNpcs}
           defaultSelectedIds={gmDefaultSelectedIds}
           onClose={() => setShowGmModal(false)}
           onAssignTasks={assignTasks}

@@ -186,4 +186,54 @@ describe('skillAndAbilityRules: skills roll role, stat inference & matching', ()
     assert.ok(speedTaskMatch.suggestedSkills.some((s) => s.id === 'sk_stealth'));
     assert.ok(!speedTaskMatch.suggestedSkills.some((s) => s.id === 'sk_dodge'));
   });
+
+  it('stacks multiple Initiative skills and cancels Trained + Inability when isInitiative is true', () => {
+    const initTrained1: SkillEntry = {
+      id: 'sk_init_1',
+      name: 'Initiative',
+      level: 'trained',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+    const initTrained2: SkillEntry = {
+      id: 'sk_init_2',
+      name: 'Initiative (from Descriptor)',
+      level: 'trained',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+    const initInability: SkillEntry = {
+      id: 'sk_init_inab',
+      name: 'Initiative',
+      level: 'inability',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+
+    const stackedPc = createDefaultCypherCharacter({
+      skills: [stealth, initTrained1, initTrained2],
+    });
+    const stackedMatch = getMatchingSkillsForRoll(stackedPc, {
+      kind: 'task',
+      stat: 'speed',
+      label: 'Ambush at the Bridge',
+      isAttack: false,
+      isInitiative: true,
+    });
+    assert.equal(stackedMatch.autoMatchedSkills.length, 2);
+    assert.equal(stackedMatch.autoSkillSteps, 2);
+
+    const cancelledPc = createDefaultCypherCharacter({
+      skills: [initTrained1, initInability],
+    });
+    const cancelledMatch = getMatchingSkillsForRoll(cancelledPc, {
+      kind: 'task',
+      stat: 'speed',
+      label: 'Initiative',
+      isAttack: false,
+      taskType: 'initiative',
+    });
+    assert.equal(cancelledMatch.autoMatchedSkills.length, 2);
+    assert.equal(cancelledMatch.autoSkillSteps, 0);
+  });
 });
