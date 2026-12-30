@@ -55,6 +55,7 @@ interface CharacterSheetEditorProps {
   character?: CypherCharacter;
   onSave: (char: CypherCharacter) => void;
   isNew?: boolean;
+  isSaving?: boolean;
   formId?: string;
 }
 
@@ -86,6 +87,7 @@ export function CharacterSheetEditor({
   character,
   onSave,
   isNew = false,
+  isSaving = false,
   formId,
 }: CharacterSheetEditorProps) {
   const [form, setForm] = useState<CypherCharacter>(
@@ -230,6 +232,7 @@ export function CharacterSheetEditor({
       id={formId}
       onSubmit={(e) => {
         e.preventDefault();
+        if (isSaving) return;
         onSave(form);
       }}
       className="space-y-5 text-xs"
