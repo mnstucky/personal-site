@@ -989,23 +989,6 @@ export function CharacterSheetView({
         </div>
       )}
       <div className="space-y-4">
-        {/* Legacy Conversion Summary (only shown when imported 2015–2025 options have notes) */}
-        {(() => {
-          const conversionNotes = collectCharacterConversionNotes(character);
-          if (conversionNotes.length === 0) return null;
-          return (
-            <details className="px-3 py-1.5 rounded-lg bg-amber-950/25 border border-amber-800/60 text-[11px] text-amber-200">
-              <summary className="cursor-pointer font-bold text-amber-300 select-none">
-                Legacy (2015–2025) → 2026 Conversion Summary ({conversionNotes.length})
-              </summary>
-              <ul className="mt-1.5 space-y-0.5 text-[10px] text-amber-200/90 list-disc list-inside">
-                {conversionNotes.map((note, idx) => (
-                  <li key={idx}>{note}</li>
-                ))}
-              </ul>
-            </details>
-          );
-        })()}
         {/* Status / Death Banners */}
         {dead && (
           <div className="px-3 py-2 rounded-lg bg-red-950/70 border border-red-600 text-red-200 text-xs font-bold flex items-center justify-between">
@@ -3120,6 +3103,24 @@ export function CharacterSheetView({
           )}
         </div>
       )}
+
+      {/* Legacy Conversion Summary (only shown when imported 2015–2025 options have notes) */}
+      {(() => {
+        const conversionNotes = collectCharacterConversionNotes(character);
+        if (conversionNotes.length === 0) return null;
+        return (
+          <details className="px-3 py-1.5 rounded-lg bg-amber-950/25 border border-amber-800/60 text-[11px] text-amber-200">
+            <summary className="cursor-pointer font-bold text-amber-300 select-none">
+              Legacy (2015–2025) → 2026 Conversion Summary ({conversionNotes.length})
+            </summary>
+            <ul className="mt-1.5 space-y-0.5 text-[10px] text-amber-200/90 list-disc list-inside">
+              {conversionNotes.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+          </details>
+        );
+      })()}
       </div>
 
       {showFocusTreeModal && (
