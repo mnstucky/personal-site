@@ -102,6 +102,7 @@ export function GmTaskModal({
   const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
   const [customModLabel, setCustomModLabel] = useState('');
   const [customModSteps, setCustomModSteps] = useState(0);
+  const [modifiersExpanded, setModifiersExpanded] = useState(false);
 
   // Intrusion Form State
   const [intrusionTargetId, setIntrusionTargetId] = useState<string>(
@@ -282,39 +283,21 @@ export function GmTaskModal({
 
         {tab === 'task' ? (
           <div className="p-4 space-y-4">
-            <p className="text-[11px] text-zinc-400">
-              The player always rolls. Assign a Task to one or more PCs — each assigned character gets its own Task instance and sheet alert.
-            </p>
-
             {/* Initiative Roll Marker */}
             <label
-              className={`flex items-start justify-between gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+              className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
                 isInitiative
                   ? 'bg-sky-950/40 border-sky-500/80 text-sky-100'
                   : 'bg-zinc-950/60 border-zinc-800 hover:border-zinc-700 text-zinc-300'
               }`}
             >
-              <span className="flex items-start gap-2.5">
-                <input
-                  type="checkbox"
-                  checked={isInitiative}
-                  onChange={(e) => handleToggleInitiative(e.target.checked)}
-                  className="mt-0.5 accent-sky-500"
-                />
-                <span className="space-y-0.5">
-                  <span className="block text-xs font-bold">
-                    Mark as Initiative Roll
-                  </span>
-                  <span className="block text-[11px] text-zinc-400">
-                    Speed task vs. NPC level. Automatically links each PC&apos;s Initiative skills, abilities, species/descriptor traits, artifacts, and computes Initiative Total (d20 + 3×net steps).
-                  </span>
-                </span>
-              </span>
-              {isInitiative && (
-                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold shrink-0">
-                  Initiative
-                </span>
-              )}
+              <input
+                type="checkbox"
+                checked={isInitiative}
+                onChange={(e) => handleToggleInitiative(e.target.checked)}
+                className="accent-sky-500"
+              />
+              <span className="text-xs font-bold">Initiative roll</span>
             </label>
 
             {/* Optional NPC Level Match (when marking Initiative or NPCs exist) */}
@@ -553,60 +536,43 @@ export function GmTaskModal({
             {/* Situational Modifiers (Presets + Custom) */}
             <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold">
-                  Situational Modifiers
-                </label>
-                {(selectedPresets.length > 0 || customModSteps !== 0) && (
-                  <span className="text-[10px] font-bold text-amber-300">
-                    {(() => {
-                      const presetSum = PRESET_GM_MODIFIERS.filter((m) =>
-                        selectedPresets.includes(m.label)
-                      ).reduce((acc, m) => acc + m.steps, 0);
-                      const total = presetSum + customModSteps;
-                      return total === 0
-                        ? 'Net 0'
-                        : total > 0
-                          ? `Net +${total} Hinder`
-                          : `Net ${total} Ease`;
-                    })()}
+                <button
+                  type="button"
+                  onClick={() => setModifiersExpanded((prev) => !prev)}
+                  aria-expanded={modifiersExpanded}
+                  className="flex items-center gap-1.5 text-left text-[10px] uppercase tracking-widest text-zinc-400 hover:text-zinc-200 font-bold transition-colors"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block text-[9px] transition-transform ${
+                      modifiersExpanded ? 'rotate-90' : ''
+                    }`}
+                  >
+                    ▸
                   </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {PRESET_GM_MODIFIERS.map((m) => {
-                  const active = selectedPresets.includes(m.label);
-                  const isEase = m.steps < 0;
-                  return (
-                    <button
-                      type="button"
-                      key={m.label}
-                      onClick={() => togglePreset(m.label)}
-                      className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-colors ${
-                        active
-                          ? isEase
-                            ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200'
-                            : 'bg-red-950/70 border-red-500 text-red-200'
-                          : 'bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
-                      }`}
-                    >
-                      {active ? '✓ ' : ''}
-                      {m.label}{' '}
-                      <span className={isEase ? 'text-emerald-400' : 'text-red-400'}>
-                        ({m.steps > 0 ? `+${m.steps}` : m.steps})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 pt-1 border-t border-zinc-800/80">
-                <input
-                  type="text"
-                  placeholder="Custom modifier label (optional)"
-                  value={customModLabel}
-                  onChange={(e) => setCustomModLabel(e.target.value)}
-                  className="bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
-                />
+                  <span>Situational Modifiers</span>
+                  {selectedPresets.length > 0 && (
+                    <span className="ml-1 text-[10px] normal-case tracking-normal font-bold text-amber-300">
+                      ({selectedPresets.length} selected)
+                    </span>
+                  )}
+                </button>
                 <div className="flex items-center gap-1.5">
+                  {selectedPresets.length > 0 && (
+                    <span className="text-[10px] font-bold text-amber-300 mr-1">
+                      {(() => {
+                        const presetSum = PRESET_GM_MODIFIERS.filter((m) =>
+                          selectedPresets.includes(m.label)
+                        ).reduce((acc, m) => acc + m.steps, 0);
+                        const total = presetSum + customModSteps;
+                        return total === 0
+                          ? 'Net 0'
+                          : total > 0
+                            ? `Net +${total} Hinder`
+                            : `Net ${total} Ease`;
+                      })()}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => setCustomModSteps((s) => Math.max(-6, s - 1))}
@@ -640,6 +606,45 @@ export function GmTaskModal({
                   </button>
                 </div>
               </div>
+              {modifiersExpanded && (
+                <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRESET_GM_MODIFIERS.map((m) => {
+                      const active = selectedPresets.includes(m.label);
+                      const isEase = m.steps < 0;
+                      return (
+                        <button
+                          type="button"
+                          key={m.label}
+                          onClick={() => togglePreset(m.label)}
+                          className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-colors ${
+                            active
+                              ? isEase
+                                ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200'
+                                : 'bg-red-950/70 border-red-500 text-red-200'
+                              : 'bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+                          }`}
+                        >
+                          {active ? '✓ ' : ''}
+                          {m.label}{' '}
+                          <span className={isEase ? 'text-emerald-400' : 'text-red-400'}>
+                            ({m.steps > 0 ? `+${m.steps}` : m.steps})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div>
+                    <input
+                      type="text"
+                      placeholder="Custom modifier label (optional)"
+                      value={customModLabel}
+                      onChange={(e) => setCustomModLabel(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Footer */}
