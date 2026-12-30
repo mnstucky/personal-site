@@ -161,6 +161,7 @@ export function CharacterSheetView({
     needsOneHourChoice?: boolean;
     majorTaskOffered?: boolean;
     perStatBonusNotes?: string[];
+    bonusParts?: string[];
   } | null>(null);
   const [lastDepletionRoll, setLastDepletionRoll] = useState<{
     artifactId: string;
@@ -438,11 +439,39 @@ export function CharacterSheetView({
   };
 
   // --- Recovery Rolls ---
+  useEffect(() => {
+    if (!pendingRecovery) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingRecovery(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingRecovery]);
+
   const handleUseRecovery = (slot: EffectiveRecoverySlot) => {
     if (slot.used || slot.disabledBySource) return;
     const d6 = rollD6();
     const recBonus = sheetMods.recoveries.effectiveBonus;
     const total = d6 + character.tier + recBonus;
+    const fmtBonusPart = (value: number, sourceName: string) =>
+      `${value >= 0 ? `+${value}` : `−${Math.abs(value)}`} from ${sourceName}`;
+    const attributedBaseSum = sheetMods.recoveries.baseBreakdown.reduce(
+      (sum, s) => sum + s.value,
+      0
+    );
+    const unattributedBaseBonus =
+      sheetMods.recoveries.baseBonus - attributedBaseSum;
+    const bonusParts: string[] = [
+      ...sheetMods.recoveries.baseBreakdown.map((src) =>
+        fmtBonusPart(src.value, src.sourceName)
+      ),
+      ...(unattributedBaseBonus !== 0
+        ? [fmtBonusPart(unattributedBaseBonus, 'Sheet / Advancement')]
+        : []),
+      ...sheetMods.recoveries.bonusSources.map((src) =>
+        fmtBonusPart(src.value, src.sourceName)
+      ),
+    ];
     const { remaining: remainingEffects, expired } = expireActiveEffectsForRecovery(
       character.activeEffects,
       slot.duration
@@ -535,8 +564,15 @@ export function CharacterSheetView({
       needsOneHourChoice,
       majorTaskOffered,
       perStatBonusNotes: perStatBonusNotes.length > 0 ? perStatBonusNotes : undefined,
+      bonusParts: bonusParts.length > 0 ? bonusParts : undefined,
     });
 
+    const bonusDetail =
+      bonusParts.length > 0
+        ? ` ${bonusParts.map((p) => `(${p})`).join(' ')}`
+        : recBonus
+          ? ` (${recBonus > 0 ? `+${recBonus}` : `−${Math.abs(recBonus)}`})`
+          : '';
     onLogRoll({
       id: makeId('roll'),
       timestamp: new Date().toISOString(),
@@ -546,7 +582,7 @@ export function CharacterSheetView({
       label: `Recovery Roll (${slotLabel})`,
       dieLabel: '1d6',
       dieValue: d6,
-      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${recBonus ? ` + ${recBonus}` : ''})${perStatBonusNotes.length > 0 ? ` · Auto: ${perStatBonusNotes.join(', ')}` : ''}${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
+      summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${bonusDetail})${perStatBonusNotes.length > 0 ? ` · Auto: ${perStatBonusNotes.join(', ')}` : ''}${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
     });
   };
 
@@ -1614,20 +1650,6 @@ export function CharacterSheetView({
                 : totalRecMod < 0
                   ? `1d6 − ${Math.abs(totalRecMod)}`
                   : '1d6';
-            const attributedBaseSum = sheetMods.recoveries.baseBreakdown.reduce(
-              (sum, s) => sum + s.value,
-              0
-            );
-            const unattributedBaseBonus =
-              sheetMods.recoveries.baseBonus - attributedBaseSum;
-            const hasRecDetails =
-              effRecBonus !== 0 ||
-              sheetMods.recoveries.bonusSources.length > 0 ||
-              sheetMods.recoveries.baseBreakdown.length > 0 ||
-              sheetMods.recoveries.perStatExtra.might.amount > 0 ||
-              sheetMods.recoveries.perStatExtra.speed.amount > 0 ||
-              sheetMods.recoveries.perStatExtra.intellect.amount > 0 ||
-              sheetMods.recoveries.conditionalNotes.length > 0;
 
             return (
           <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
@@ -1654,54 +1676,6 @@ export function CharacterSheetView({
                 Reset All
               </button>
             </div>
-            {hasRecDetails && (
-              <div className="flex flex-wrap gap-1">
-                {sheetMods.recoveries.baseBreakdown.map((src, idx) => (
-                  <span
-                    key={`rec-base-${src.sourceId}-${idx}`}
-                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300"
-                    title={`Included in base recovery bonus from ${src.sourceKind}: ${src.sourceName}`}
-                  >
-                    {src.label}
-                  </span>
-                ))}
-                {unattributedBaseBonus !== 0 && (
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-zinc-300">
-                    {unattributedBaseBonus > 0
-                      ? `+${unattributedBaseBonus}`
-                      : `−${Math.abs(unattributedBaseBonus)}`}{' '}
-                    Sheet / Advancement
-                  </span>
-                )}
-                {sheetMods.recoveries.bonusSources.map((src, idx) => (
-                  <span
-                    key={`rec-${src.sourceId}-${idx}`}
-                    className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/70 text-emerald-200 font-medium"
-                    title={`Derived recovery roll bonus from ${src.sourceKind}: ${src.sourceName}`}
-                  >
-                    {src.label}
-                  </span>
-                ))}
-                {(['might', 'speed', 'intellect'] as StatName[]).map((st) =>
-                  sheetMods.recoveries.perStatExtra[st].sources.map((src, idx) => (
-                    <span
-                      key={`rec-stat-${st}-${src.sourceId}-${idx}`}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
-                    >
-                      {src.label}
-                    </span>
-                  ))
-                )}
-                {sheetMods.recoveries.conditionalNotes.map((note, idx) => (
-                  <span
-                    key={`rec-cond-${note.sourceId}-${idx}`}
-                    className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700/80 text-zinc-300"
-                  >
-                    {note.label}
-                  </span>
-                ))}
-              </div>
-            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {sheetMods.recoveries.slots.map((slot) => {
                 const label = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
@@ -1745,104 +1719,6 @@ export function CharacterSheetView({
                 );
               })}
             </div>
-
-            {pendingRecovery && (
-              <div className="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-700/70 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-emerald-200">
-                    {pendingRecovery.label}: Rolled {pendingRecovery.total}{' '}
-                    <span className="text-[10px] text-emerald-400/80 font-normal">
-                      (d6:{pendingRecovery.rolledDie} + {totalRecMod}
-                      {effRecBonus !== 0
-                        ? ` [T${character.tier} ${effRecBonus > 0 ? `+ ${effRecBonus}` : `− ${Math.abs(effRecBonus)}`}]`
-                        : ''}
-                      )
-                    </span>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleRerollRecovery}
-                      disabled={character.advancement.xpCurrent < 1}
-                      className="px-2 py-0.5 rounded border border-amber-700/70 bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[10px] font-bold text-amber-200"
-                      title="Spend 1 XP to reroll 1d6 and keep the higher result"
-                    >
-                      Reroll (1 XP)
-                    </button>
-                    <button
-                      onClick={() => setPendingRecovery(null)}
-                      className="text-[10px] text-zinc-400 hover:text-white"
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-                {pendingRecovery.perStatBonusNotes && pendingRecovery.perStatBonusNotes.length > 0 && (
-                  <div className="text-[10px] text-violet-300 font-medium">
-                    Auto-restored: {pendingRecovery.perStatBonusNotes.join(' · ')}
-                  </div>
-                )}
-                {pendingRecovery.woundSummary && (
-                  <div className="text-[10px] text-emerald-300 font-medium">
-                    Wounds: {pendingRecovery.woundSummary}
-                  </div>
-                )}
-                {pendingRecovery.needsOneHourChoice && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="text-[10px] text-zinc-300">Wound removal choice:</span>
-                    <button
-                      onClick={() => handleOneHourWoundChoice('moderate')}
-                      disabled={character.wounds.moderate.current <= 0}
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-orange-700/60 hover:bg-orange-950/60 text-orange-300 disabled:opacity-40 text-[10px] font-bold"
-                    >
-                      −1 Moderate ({character.wounds.moderate.current})
-                    </button>
-                    <button
-                      onClick={() => handleOneHourWoundChoice('minor')}
-                      disabled={character.wounds.minor.current <= 0}
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 disabled:opacity-40 text-[10px] font-bold"
-                    >
-                      −All Minor ({character.wounds.minor.current})
-                    </button>
-                  </div>
-                )}
-                {pendingRecovery.majorTaskOffered && character.wounds.major.current > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="text-[10px] text-zinc-300">Major wound:</span>
-                    <button
-                      onClick={handleTenHourMajorTask}
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-red-700/60 hover:bg-red-950/60 text-red-300 text-[10px] font-bold"
-                    >
-                      Roll D6 Might (−1 Major)
-                    </button>
-                  </div>
-                )}
-                {pendingRecovery.expiredNames.length > 0 && (
-                  <div className="text-[10px] text-amber-300">
-                    Ended effects: {pendingRecovery.expiredNames.join(', ')}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] text-zinc-300">
-                    Left: <strong>{pendingRecovery.remaining}</strong> →
-                  </span>
-                  {(['might', 'speed', 'intellect'] as StatName[]).map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => allocateRecoveryPoint(s)}
-                      disabled={
-                        pendingRecovery.remaining <= 0 ||
-                        character.stats[s].currentPool >= sheetMods.stats[s].effectiveMaxPool
-                      }
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 hover:border-emerald-500 disabled:opacity-40 text-[10px] font-bold"
-                    >
-                      +1 {STAT_CONFIG[s].label} ({character.stats[s].currentPool}/
-                      {sheetMods.stats[s].effectiveMaxPool})
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
             );
           })()}
@@ -3303,6 +3179,144 @@ export function CharacterSheetView({
             flashNotice(`Added artifact: ${art.name}`);
           }}
         />
+      )}
+
+      {pendingRecovery && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${pendingRecovery.label} recovery roll result`}
+          onClick={() => setPendingRecovery(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-zinc-900 border border-emerald-700/70 shadow-2xl p-4 space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">
+                  {pendingRecovery.label}
+                </p>
+                <h2 className="text-lg font-bold text-emerald-100 leading-tight mt-0.5">
+                  Rolled {pendingRecovery.total}
+                </h2>
+                <p className="text-[11px] text-emerald-300/90 mt-1">
+                  1d6: {pendingRecovery.rolledDie} + Tier {character.tier}
+                  {pendingRecovery.bonusParts && pendingRecovery.bonusParts.length > 0
+                    ? ` ${pendingRecovery.bonusParts.map((part) => `(${part})`).join(' ')}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingRecovery(null)}
+                aria-label="Close"
+                className="text-zinc-400 hover:text-white text-lg leading-none px-1"
+              >
+                ×
+              </button>
+            </div>
+
+            {sheetMods.recoveries.conditionalNotes.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {sheetMods.recoveries.conditionalNotes.map((note, idx) => (
+                  <span
+                    key={`rec-cond-${note.sourceId}-${idx}`}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-950/70 border border-zinc-700/80 text-zinc-300"
+                  >
+                    {note.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {pendingRecovery.perStatBonusNotes && pendingRecovery.perStatBonusNotes.length > 0 && (
+              <div className="text-[11px] text-violet-300 font-medium">
+                Auto-restored: {pendingRecovery.perStatBonusNotes.join(' · ')}
+              </div>
+            )}
+
+            {pendingRecovery.woundSummary && (
+              <div className="text-[11px] text-emerald-300 font-medium">
+                Wounds: {pendingRecovery.woundSummary}
+              </div>
+            )}
+
+            {pendingRecovery.needsOneHourChoice && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] text-zinc-300">Wound removal choice:</span>
+                <button
+                  onClick={() => handleOneHourWoundChoice('moderate')}
+                  disabled={character.wounds.moderate.current <= 0}
+                  className="px-2 py-1 rounded bg-zinc-950 border border-orange-700/60 hover:bg-orange-950/60 text-orange-300 disabled:opacity-40 text-[10px] font-bold"
+                >
+                  −1 Moderate ({character.wounds.moderate.current})
+                </button>
+                <button
+                  onClick={() => handleOneHourWoundChoice('minor')}
+                  disabled={character.wounds.minor.current <= 0}
+                  className="px-2 py-1 rounded bg-zinc-950 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 disabled:opacity-40 text-[10px] font-bold"
+                >
+                  −All Minor ({character.wounds.minor.current})
+                </button>
+              </div>
+            )}
+
+            {pendingRecovery.majorTaskOffered && character.wounds.major.current > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] text-zinc-300">Major wound:</span>
+                <button
+                  onClick={handleTenHourMajorTask}
+                  className="px-2 py-1 rounded bg-zinc-950 border border-red-700/60 hover:bg-red-950/60 text-red-300 text-[10px] font-bold"
+                >
+                  Roll D6 Might (−1 Major)
+                </button>
+              </div>
+            )}
+
+            {pendingRecovery.expiredNames.length > 0 && (
+              <div className="text-[11px] text-amber-300">
+                Ended effects: {pendingRecovery.expiredNames.join(', ')}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-zinc-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-300">
+                  Points left: <strong className="text-emerald-200">{pendingRecovery.remaining}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRerollRecovery}
+                  disabled={character.advancement.xpCurrent < 1}
+                  className="px-2.5 py-1 rounded border border-amber-700/70 bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[10px] font-bold text-amber-200"
+                  title="Spend 1 XP to reroll 1d6 and keep the higher result"
+                >
+                  Reroll (1 XP)
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['might', 'speed', 'intellect'] as StatName[]).map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => allocateRecoveryPoint(s)}
+                    disabled={
+                      pendingRecovery.remaining <= 0 ||
+                      character.stats[s].currentPool >= sheetMods.stats[s].effectiveMaxPool
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 hover:border-emerald-500 disabled:opacity-40 text-[10px] font-bold text-zinc-100"
+                  >
+                    <div>+1 {STAT_CONFIG[s].label}</div>
+                    <div className="text-[9px] font-normal text-zinc-400">
+                      {character.stats[s].currentPool}/{sheetMods.stats[s].effectiveMaxPool}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );
