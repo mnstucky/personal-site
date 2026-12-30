@@ -11,7 +11,7 @@ import {
 import { mergeLogEntries } from '../../lib/realtimeMerge';
 import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
 import { DiceRollLogEntry } from '../../types/cypher';
-import { makeId } from '../../lib/cypherRules';
+import { makeId, rollD20 } from '../../lib/cypherRules';
 import { GAME_LOG_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
 
 interface UseGameLogOptions {
@@ -256,6 +256,26 @@ export function useGameLog({ onError }: UseGameLogOptions) {
     await persistLogEntries([entry]);
   };
 
+  const quickRollD20 = async (
+    comment?: string,
+    character?: { id: string; name: string }
+  ) => {
+    const d20 = rollD20();
+    const trimmedComment = comment?.trim();
+    const entry: DiceRollLogEntry = {
+      id: makeId('roll'),
+      timestamp: new Date().toISOString(),
+      entryType: 'roll',
+      characterId: character?.id ?? '',
+      characterName: character?.name ?? 'Straight Roll',
+      kind: 'custom',
+      label: 'Straight d20 Roll',
+      d20,
+      summary: trimmedComment || 'Straight d20 roll',
+    };
+    await persistLogEntries([entry]);
+  };
+
   const clearLog = () => {
     if (
       !confirm(
@@ -280,6 +300,7 @@ export function useGameLog({ onError }: UseGameLogOptions) {
     persistLogEntries,
     logRoll,
     addNote,
+    quickRollD20,
     clearLog,
   };
 }

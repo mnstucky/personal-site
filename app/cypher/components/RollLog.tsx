@@ -10,6 +10,7 @@ interface RollLogProps {
   isLoading?: boolean;
   onClear: () => void;
   onAddNote?: (text: string, isPrivate: boolean) => void | Promise<void>;
+  onQuickRollD20?: (comment?: string) => void | Promise<void>;
   onSelectTask?: (task: GmTask) => void;
   onCancelTask?: (taskId: string) => void;
   variant?: 'inline' | 'sidebar';
@@ -445,6 +446,7 @@ export function RollLog({
   isLoading = false,
   onClear,
   onAddNote,
+  onQuickRollD20,
   onSelectTask,
   onCancelTask,
   variant = 'inline',
@@ -544,6 +546,20 @@ export function RollLog({
     setIsSavingNote(true);
     try {
       await onAddNote(trimmed, isPrivate);
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleQuickRollD20 = async () => {
+    if (!onQuickRollD20 || isSavingNote) return;
+    const trimmed = noteText.trim();
+    if (trimmed) {
+      setNoteText('');
+    }
+    setIsSavingNote(true);
+    try {
+      await onQuickRollD20(trimmed || undefined);
     } finally {
       setIsSavingNote(false);
     }
@@ -660,6 +676,17 @@ export function RollLog({
         className="w-full resize-none rounded-md bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-violet-500"
       />
       <div className="flex items-center justify-end gap-1.5">
+        {onQuickRollD20 && (
+          <button
+            type="button"
+            onClick={() => void handleQuickRollD20()}
+            disabled={isSavingNote}
+            className="mr-auto px-2 py-1 rounded border border-violet-700/70 bg-violet-950/60 hover:bg-violet-900/70 disabled:opacity-40 disabled:cursor-not-allowed text-violet-200 text-[10px] font-bold transition-colors"
+            title="Roll a straight d20 and post to the game log (includes any comment in the input)"
+          >
+            Roll d20
+          </button>
+        )}
         <button
           type="button"
           onClick={() => submitNote(true)}

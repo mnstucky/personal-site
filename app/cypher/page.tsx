@@ -69,8 +69,15 @@ export default function CypherDashboard() {
     toggleActive: toggleNpcActive,
   } = useNpcs({ onError: setError });
 
-  const { rollLog, isLoadingLog, persistLogEntries, logRoll, addNote, clearLog } =
-    useGameLog({ onError: setError });
+  const {
+    rollLog,
+    isLoadingLog,
+    persistLogEntries,
+    logRoll,
+    addNote,
+    quickRollD20,
+    clearLog,
+  } = useGameLog({ onError: setError });
 
   const {
     pendingTasks,
@@ -249,6 +256,12 @@ export default function CypherDashboard() {
   const hiddenNpcs = npcs.filter((n) => !activeNpcIds.has(n.id));
   const expandedChar = characters.find((c) => c.id === expandedId) ?? null;
   const expandedNpc = activeNpcs.find((n) => n.id === expandedNpcId) ?? null;
+
+  const handleQuickRollD20 = (comment?: string) =>
+    quickRollD20(
+      comment,
+      expandedChar ? { id: expandedChar.id, name: expandedChar.name } : undefined
+    );
   const expandedCharPendingTasks = expandedChar
     ? pendingTasks.filter((t) => t.assignedPcId === expandedChar.id)
     : [];
@@ -475,6 +488,7 @@ export default function CypherDashboard() {
               isLoading={isLoadingLog}
               onClear={clearLog}
               onAddNote={addNote}
+              onQuickRollD20={handleQuickRollD20}
               onSelectTask={handleSelectTaskFromLog}
               onCancelTask={cancelTask}
               variant="inline"
@@ -493,6 +507,7 @@ export default function CypherDashboard() {
                 isLoading={isLoadingLog}
                 onClear={clearLog}
                 onAddNote={addNote}
+                onQuickRollD20={handleQuickRollD20}
                 onSelectTask={handleSelectTaskFromLog}
                 onCancelTask={cancelTask}
                 variant="sidebar"
