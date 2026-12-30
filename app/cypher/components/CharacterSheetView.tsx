@@ -1212,15 +1212,6 @@ export function CharacterSheetView({
                   +
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowPlayerIntrusionForm((v) => !v)}
-                disabled={character.advancement.xpCurrent < 1}
-                className="mt-1 px-1.5 py-0.5 rounded border border-amber-700/70 bg-amber-950/50 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[9px] font-bold text-amber-200 transition-colors"
-                title="OG-CRD: Spend 1 XP for a Player Intrusion (no action required)"
-              >
-                Intrusion (1 XP)
-              </button>
             </div>
             <div className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center">
               <p className="text-[9px] text-zinc-500 uppercase tracking-wider">Resources</p>
@@ -1243,46 +1234,6 @@ export function CharacterSheetView({
               </div>
             </div>
           </div>
-
-          {showPlayerIntrusionForm && (
-            <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-700/70 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                  Player Intrusion (−1 XP)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowPlayerIntrusionForm(false)}
-                  className="text-[10px] text-zinc-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-              </div>
-              <input
-                type="text"
-                value={playerIntrusionNote}
-                onChange={(e) => setPlayerIntrusionNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handlePlayerIntrusion();
-                  }
-                }}
-                placeholder="How are you altering the scene? (optional)"
-                className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-500 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handlePlayerIntrusion}
-                  disabled={character.advancement.xpCurrent < 1}
-                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-[11px] font-bold"
-                >
-                  Spend 1 XP &amp; Log Intrusion
-                </button>
-              </div>
-            </div>
-          )}
 
           {character.genre === 'superheroes' && character.superheroRank !== undefined && (
             <div className="px-3 py-1.5 rounded bg-zinc-950/60 border border-zinc-800 text-xs flex justify-between">
@@ -1483,102 +1434,81 @@ export function CharacterSheetView({
 
           </div>
 
-          {/* Initiative Quick-Roll Card */}
-          <div className="space-y-1.5">
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-              Initiative
-            </h3>
-            <button
-              type="button"
-              onClick={handleInitiativeRoll}
-              title={
-                initiativeSummary.sources.length > 0 ||
-                initiativeSummary.optionalSources.length > 0
-                  ? [
-                      ...initiativeSummary.sources.map((s) => s.label),
-                      ...initiativeSummary.optionalSources.map(
-                        (s) => `${s.label} (optional)`
-                      ),
-                    ].join(' · ')
-                  : 'Roll Speed Initiative'
-              }
-              className={`w-full p-2.5 rounded-lg text-left transition-all border ${
-                isInitiativeTaskFocused
-                  ? 'bg-sky-950/40 border-sky-400 ring-2 ring-sky-500/40 shadow-[0_0_14px_rgba(56,189,248,0.22)]'
-                  : 'bg-zinc-950/60 border-zinc-800 hover:border-sky-500/70'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-zinc-100">
-                    Roll Initiative
+          {/* Initiative & PC Intrusion */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleInitiativeRoll}
+                title={
+                  initiativeSummary.sources.length > 0 ||
+                  initiativeSummary.optionalSources.length > 0
+                    ? [
+                        ...initiativeSummary.sources.map((s) => s.label),
+                        ...initiativeSummary.optionalSources.map(
+                          (s) => `${s.label} (optional)`
+                        ),
+                      ].join(' · ')
+                    : 'Roll Speed Initiative'
+                }
+                className={`w-full px-3 py-2 rounded-lg text-center text-xs font-bold transition-all border ${
+                  isInitiativeTaskFocused
+                    ? 'bg-sky-950/40 border-sky-400 text-sky-100 ring-2 ring-sky-500/40 shadow-[0_0_14px_rgba(56,189,248,0.22)]'
+                    : 'bg-zinc-950/60 border-zinc-800 text-zinc-100 hover:border-sky-500/70'
+                }`}
+              >
+                Roll Initiative
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPlayerIntrusionForm((v) => !v)}
+                disabled={character.advancement.xpCurrent < 1}
+                className="w-full px-3 py-2 rounded-lg border border-amber-700/70 bg-amber-950/50 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-center text-xs font-bold text-amber-200 transition-colors"
+                title="OG-CRD: Spend 1 XP for a Player Intrusion (no action required)"
+              >
+                PC Intrusion
+              </button>
+            </div>
+
+            {showPlayerIntrusionForm && (
+              <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-700/70 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    Player Intrusion (−1 XP)
                   </span>
-                  <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-zinc-900 border border-emerald-500/40 text-emerald-300 font-bold">
-                    Speed
-                  </span>
-                  {isInitiativeTaskFocused && (
-                    <span className="inline-flex items-center gap-1 text-[9px] uppercase px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-                      GM Requested
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                  <span
-                    className={
-                      initiativeSummary.netAutoSteps > 0
-                        ? 'text-emerald-400'
-                        : initiativeSummary.netAutoSteps < 0
-                          ? 'text-red-400'
-                          : 'text-zinc-400'
-                    }
+                  <button
+                    type="button"
+                    onClick={() => setShowPlayerIntrusionForm(false)}
+                    className="text-[10px] text-zinc-400 hover:text-white"
                   >
-                    {initiativeSummary.netAutoSteps > 0
-                      ? `+${initiativeSummary.netAutoSteps}`
-                      : initiativeSummary.netAutoSteps === 0
-                        ? '±0'
-                        : initiativeSummary.netAutoSteps}{' '}
-                    step{Math.abs(initiativeSummary.netAutoSteps) === 1 ? '' : 's'}
-                  </span>
-                  <span className="text-sky-300">
-                    (d20
-                    {initiativeSummary.convenienceBonus > 0
-                      ? ` + ${initiativeSummary.convenienceBonus}`
-                      : initiativeSummary.convenienceBonus < 0
-                        ? ` − ${Math.abs(initiativeSummary.convenienceBonus)}`
-                        : ''}
-                    )
-                  </span>
-                  {initiativeSummary.minRoll !== undefined && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-700/60 text-sky-200">
-                      Min {initiativeSummary.minRoll}
-                    </span>
-                  )}
+                    Cancel
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={playerIntrusionNote}
+                  onChange={(e) => setPlayerIntrusionNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handlePlayerIntrusion();
+                    }
+                  }}
+                  placeholder="How are you altering the scene? (optional)"
+                  className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-500 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handlePlayerIntrusion}
+                    disabled={character.advancement.xpCurrent < 1}
+                    className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-[11px] font-bold"
+                  >
+                    Spend 1 XP &amp; Log Intrusion
+                  </button>
                 </div>
               </div>
-              {(initiativeSummary.sources.length > 0 ||
-                initiativeSummary.optionalSources.length > 0) && (
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {initiativeSummary.sources.map((src) => (
-                    <span
-                      key={`sheet-init-${src.sourceId}`}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/40 border border-sky-800/60 text-sky-200"
-                    >
-                      {src.label}
-                    </span>
-                  ))}
-                  {initiativeSummary.optionalSources.map((src) => (
-                    <span
-                      key={`sheet-init-opt-${src.sourceId}`}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/40 border border-violet-800/60 text-violet-300"
-                      title="Available as an optional toggle in the Dice Roller"
-                    >
-                      {src.label} (opt)
-                    </span>
-                  ))}
-                </div>
-              )}
-            </button>
+            )}
           </div>
 
           {/* Defense Split Quick-Roll Strip */}
@@ -1919,398 +1849,6 @@ export function CharacterSheetView({
         </div>
       </div>
 
-      {/* Proficiencies & Skills / Abilities */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Skills & Proficiencies */}
-        <div className="space-y-3">
-          <div>
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5">
-              Proficiencies (&ldquo;Freely Use&rdquo;)
-            </h3>
-            <div className="flex flex-wrap gap-1">
-              {sheetMods.proficiencies.effective.map((p) => {
-                const grantedBy = sheetMods.proficiencies.addedBySource[p];
-                const isDerivedOnly = !character.proficiencies.includes(p);
-                return (
-                  <span
-                    key={p}
-                    className={`px-2 py-0.5 rounded border text-[10px] ${
-                      isDerivedOnly
-                        ? 'bg-violet-950/50 border-violet-700/60 text-violet-200'
-                        : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-300'
-                    }`}
-                    title={
-                      grantedBy?.length
-                        ? `Granted by: ${grantedBy.map((g) => g.sourceName).join(', ')}`
-                        : undefined
-                    }
-                  >
-                    {PROFICIENCY_LABELS[p] ?? p}
-                    {isDerivedOnly && grantedBy?.[0] && (
-                      <span className="ml-1 text-[9px] text-violet-300/80">
-                        · {grantedBy[0].sourceName}
-                      </span>
-                    )}
-                  </span>
-                );
-              })}
-              {sheetMods.proficiencies.customWeapons.map((cw) => (
-                <span
-                  key={`${cw.sourceId}-${cw.label}`}
-                  className="px-2 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-[10px] text-violet-200"
-                  title={`Weapon group proficiency from ${cw.sourceKind}: ${cw.sourceName}`}
-                >
-                  {cw.label}
-                  <span className="ml-1 text-[9px] text-violet-300/80">· {cw.sourceName}</span>
-                </span>
-              ))}
-              {sheetMods.proficiencies.effective.length === 0 &&
-                sheetMods.proficiencies.customWeapons.length === 0 && (
-                  <span className="text-xs italic text-zinc-600">None listed.</span>
-                )}
-            </div>
-          </div>
-
-          <div>
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5">
-              Skills
-            </h3>
-            <div className="space-y-1.5">
-              {character.skills.map((s) => {
-                const warning = getSkillTierWarning(s, character.tier);
-                const steps = getSkillSteps(s.level);
-                const stat: StatName = inferSkillStat(s);
-                const role = getSkillRollRole(s);
-                const defKind = getDefenseKindFromSkill(s);
-                const isRelevant = focusedTask ? isSkillRelevantToTask(s, focusedTask) : false;
-                const catalogSkill = findSkillByName(s.name, crdPack);
-
-                return (
-                  <div
-                    key={s.id}
-                    className={`px-2.5 py-2 rounded border transition-all space-y-1 ${
-                      isRelevant
-                        ? 'bg-amber-950/30 border-amber-400 ring-1 ring-amber-500/40'
-                        : 'bg-zinc-950/50 border-zinc-800 hover:border-zinc-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-bold text-zinc-100">{s.name}</span>
-                          {isRelevant && (
-                            <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
-                              Suggested
-                            </span>
-                          )}
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                              s.level === 'inability'
-                                ? 'bg-red-950/50 border-red-800/60 text-red-300'
-                                : s.level === 'expert'
-                                  ? 'bg-amber-950/50 border-amber-700/60 text-amber-300'
-                                  : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
-                            }`}
-                          >
-                            {SKILL_LEVEL_LABELS[s.level]}
-                          </span>
-                          {s.specialization?.kind === 'attack' && (
-                            <span className="text-[9px] text-zinc-400">
-                              [{ATTACK_TARGET_LABELS[s.specialization.target]}
-                              {s.specialization.label ? `: ${s.specialization.label}` : ''}]
-                            </span>
-                          )}
-                          {s.specialization?.kind === 'defense' && (
-                            <span className="text-[9px] text-zinc-400">
-                              [{DEFENSE_LABELS[s.specialization.target]}]
-                            </span>
-                          )}
-                          {s.specialization?.kind === 'subskill' && (
-                            <span className="text-[9px] text-zinc-400">
-                              [{s.specialization.label}]
-                            </span>
-                          )}
-                        </div>
-                        {warning && (
-                          <div className="text-[9px] text-amber-400 mt-0.5">⚠ {warning}</div>
-                        )}
-                      </div>
-                      {role !== 'rollable' && !(isRelevant && focusedTask) ? (
-                        <span
-                          className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300 font-semibold shrink-0"
-                          title={
-                            role === 'defense_modifier'
-                              ? 'Automatically modifies matching Defense rolls'
-                              : 'Automatically modifies matching Weapon / Attack rolls'
-                          }
-                        >
-                          {role === 'defense_modifier' ? 'Modifies Defense' : 'Modifies Attacks'}
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() =>
-                            isRelevant && focusedTask
-                              ? onOpenRoller(
-                                  buildGmTaskPreset(focusedTask, character, {
-                                    label: `${s.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
-                                    stat,
-                                    skillSteps: steps,
-                                    ...(defKind ? { defenseKind: defKind } : {}),
-                                  })
-                                )
-                              : onOpenRoller({
-                                  label: s.name,
-                                  kind: s.specialization?.kind === 'attack' ? 'attack' : 'task',
-                                  stat,
-                                  baseDifficulty: 3,
-                                  skillSteps: steps,
-                                  isAttack: s.specialization?.kind === 'attack',
-                                  isInitiative: /\binitiative\b/i.test(s.name),
-                                })
-                          }
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                            isRelevant
-                              ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                              : 'bg-zinc-800 hover:bg-violet-600 text-zinc-200 hover:text-white'
-                          }`}
-                        >
-                          Roll
-                        </button>
-                      )}
-                    </div>
-                    {catalogSkill?.description && (
-                      <p className="text-xs leading-relaxed text-zinc-400">
-                        {catalogSkill.description}
-                      </p>
-                    )}
-                    {catalogSkill?.sidebar && (
-                      <details className="text-[11px] text-zinc-500">
-                        <summary className="cursor-pointer hover:text-zinc-300 select-none">
-                          Rules note
-                        </summary>
-                        <p className="mt-1 leading-relaxed text-zinc-400">
-                          {catalogSkill.sidebar}
-                        </p>
-                      </details>
-                    )}
-                  </div>
-                );
-              })}
-              {character.skills.length === 0 && (
-                <p className="text-zinc-600 italic text-xs">No skills listed.</p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Special Abilities */}
-        <div>
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-              Special Abilities
-            </h3>
-            {character.sentence.focus.name && (
-              <button
-                type="button"
-                onClick={() => setShowFocusTreeModal(true)}
-                className="px-2 py-0.5 rounded bg-violet-950/60 hover:bg-violet-900/70 border border-violet-600/60 text-violet-200 text-[10px] font-bold transition-colors"
-              >
-                Focus Tree
-              </button>
-            )}
-          </div>
-          <div className="space-y-2">
-            {character.abilities.map((a) => {
-              const effectiveCost = a.cost
-                ? getEffectivePoolCost(
-                    a.cost.amount,
-                    0,
-                    sheetMods.stats[a.cost.stat].effectiveEdge
-                  )
-                : 0;
-              const interaction = classifyAbilityInteraction(a);
-              const enablerMods = extractEnablerRollModifiers(a);
-              const isInitRelevant =
-                isInitiativeTaskFocused && isAbilityRelevantToInitiative(a);
-              const sheetBadges = sheetMods.abilityBadges[a.id] ?? [];
-              return (
-                <div
-                  key={a.id}
-                  className={`p-2.5 rounded-lg space-y-1 border transition-all ${
-                    isInitRelevant
-                      ? 'bg-sky-950/30 border-sky-400 ring-1 ring-sky-500/40'
-                      : 'bg-zinc-950/50 border-zinc-800'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h4 className="font-bold text-xs text-zinc-100">{a.name}</h4>
-                      {isInitRelevant && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold uppercase">
-                          Initiative
-                        </span>
-                      )}
-                      {a.tier && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                          T{a.tier}
-                        </span>
-                      )}
-                      <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded capitalize ${
-                          a.actionTiming === 'first_action'
-                            ? 'bg-emerald-950/60 border border-emerald-800/60 text-emerald-300'
-                            : a.actionTiming === 'last_action'
-                              ? 'bg-orange-950/60 border border-orange-800/60 text-orange-300'
-                              : 'bg-zinc-800 text-zinc-400'
-                        }`}
-                      >
-                        {a.actionTiming
-                          ? formatActionTimingLabel(a.actionTiming)
-                          : a.actionType.replace(/_/g, ' ')}
-                      </span>
-                      {a.sourcePack === 'csrd_2015' && (
-                        <span
-                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800/70 text-amber-300"
-                          title={a.rawSourceText || 'Imported from OG-CSRD (2015–2025)'}
-                        >
-                          Legacy
-                        </span>
-                      )}
-                      {a.conversionNotes && a.conversionNotes.length > 0 && (
-                        <span
-                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-700/70 text-amber-200 cursor-help"
-                          title={a.conversionNotes.join('\n')}
-                        >
-                          Converted → 2026
-                        </span>
-                      )}
-                      {a.duration && a.duration !== 'instant' && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-800/50 text-sky-300">
-                          {RECOVERY_LINKED_LABELS[a.duration]}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {a.cost && a.cost.amount > 0 && (
-                        <span className="text-[10px] bg-zinc-800 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-300">
-                          {a.cost.amount}
-                          {a.cost.scalable ? '+' : ''} {a.cost.stat.slice(0, 3).toUpperCase()}
-                          {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
-                        </span>
-                      )}
-                      {a.isTrained && (
-                        <span
-                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-emerald-950/60 border-emerald-700/70 text-emerald-300"
-                          title="Trained via Skill Training advancement (+1 step ease on rolls)"
-                        >
-                          Trained (+1)
-                        </span>
-                      )}
-                      {sheetBadges.map((badge) => (
-                        <span
-                          key={badge}
-                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-sky-950/50 border-sky-700/60 text-sky-200"
-                          title="Automatically reflected on your character sheet"
-                        >
-                          Sheet · {badge}
-                        </span>
-                      ))}
-                      {enablerMods.map((enablerMod) => (
-                        <span
-                          key={enablerMod.abilityId}
-                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
-                            enablerMod.isAutomatic
-                              ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
-                              : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
-                          }`}
-                          title={
-                            enablerMod.isAutomatic
-                              ? `Auto-applied in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
-                              : `Optional modifier in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
-                          }
-                        >
-                          {enablerMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {enablerMod.bonusLabel}
-                        </span>
-                      ))}
-                      {interaction.mode === 'use_only' && (
-                        <button
-                          onClick={() => handleUseAbility(a)}
-                          className="px-2 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
-                          title="Use this ability (no d20 roll required)"
-                        >
-                          Use
-                        </button>
-                      )}
-                      {interaction.mode === 'roll_attack' && (
-                        <button
-                          onClick={() =>
-                            isAttackTaskFocused && focusedTask
-                              ? onOpenRoller(
-                                  buildGmTaskPreset(focusedTask, character, {
-                                    label: `${a.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
-                                    stat: interaction.stat,
-                                    abilityCost: a.cost?.amount ?? 0,
-                                    abilityId: a.id,
-                                    abilityTrained: a.isTrained,
-                                    weaponBaseDamage: interaction.baseDamage ?? 0,
-                                  })
-                                )
-                              : onOpenRoller({
-                                  label: a.name,
-                                  kind: 'attack',
-                                  stat: interaction.stat,
-                                  baseDifficulty: 3,
-                                  abilityCost: a.cost?.amount ?? 0,
-                                  abilityId: a.id,
-                                  abilityTrained: a.isTrained,
-                                  weaponBaseDamage: interaction.baseDamage ?? 0,
-                                  isAttack: true,
-                                })
-                          }
-                          className="px-2 py-0.5 rounded bg-orange-600/80 hover:bg-orange-500 text-[10px] font-bold text-white"
-                        >
-                          Attack{interaction.baseDamage ? ` (${interaction.baseDamage})` : ''}
-                        </button>
-                      )}
-                      {interaction.mode === 'roll_task' && (
-                        <button
-                          onClick={() =>
-                            onOpenRoller({
-                              label: a.name,
-                              kind: 'task',
-                              stat: interaction.stat,
-                              baseDifficulty: 3,
-                              abilityCost: a.cost?.amount ?? 0,
-                              abilityId: a.id,
-                              abilityTrained: a.isTrained,
-                            })
-                          }
-                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
-                        >
-                          Roll
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {a.selectedChoice && (
-                    <div className="text-[10px] text-amber-300 bg-amber-950/30 border border-amber-900/40 rounded px-2 py-0.5">
-                      Choice: {a.selectedChoice}
-                    </div>
-                  )}
-                  <p className="text-xs text-zinc-400">{a.description}</p>
-                  {a.range && (
-                    <div className="text-[10px] text-zinc-500">Range: {a.range}</div>
-                  )}
-                </div>
-              );
-            })}
-            {character.abilities.length === 0 && (
-              <p className="text-zinc-600 italic text-xs">No special abilities listed.</p>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* Weapons, Armor, Shields */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Weapons */}
@@ -2546,6 +2084,338 @@ export function CharacterSheetView({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Skills & Special Abilities */}
+      <div className="columns-1 lg:columns-2 gap-4">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-1.5 break-after-avoid">
+              Skills
+            </h3>
+              {character.skills.map((s) => {
+                const warning = getSkillTierWarning(s, character.tier);
+                const steps = getSkillSteps(s.level);
+                const stat: StatName = inferSkillStat(s);
+                const role = getSkillRollRole(s);
+                const defKind = getDefenseKindFromSkill(s);
+                const isRelevant = focusedTask ? isSkillRelevantToTask(s, focusedTask) : false;
+                const catalogSkill = findSkillByName(s.name, crdPack);
+
+                return (
+                  <div
+                    key={s.id}
+                    className={`break-inside-avoid mb-1.5 px-2.5 py-2 rounded border transition-all space-y-1 ${
+                      isRelevant
+                        ? 'bg-amber-950/30 border-amber-400 ring-1 ring-amber-500/40'
+                        : 'bg-zinc-950/50 border-zinc-800 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-bold text-zinc-100">{s.name}</span>
+                          {isRelevant && (
+                            <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
+                              Suggested
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                              s.level === 'inability'
+                                ? 'bg-red-950/50 border-red-800/60 text-red-300'
+                                : s.level === 'expert'
+                                  ? 'bg-amber-950/50 border-amber-700/60 text-amber-300'
+                                  : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
+                            }`}
+                          >
+                            {SKILL_LEVEL_LABELS[s.level]}
+                          </span>
+                          {s.specialization?.kind === 'attack' && (
+                            <span className="text-[9px] text-zinc-400">
+                              [{ATTACK_TARGET_LABELS[s.specialization.target]}
+                              {s.specialization.label ? `: ${s.specialization.label}` : ''}]
+                            </span>
+                          )}
+                          {s.specialization?.kind === 'defense' && (
+                            <span className="text-[9px] text-zinc-400">
+                              [{DEFENSE_LABELS[s.specialization.target]}]
+                            </span>
+                          )}
+                          {s.specialization?.kind === 'subskill' && (
+                            <span className="text-[9px] text-zinc-400">
+                              [{s.specialization.label}]
+                            </span>
+                          )}
+                        </div>
+                        {warning && (
+                          <div className="text-[9px] text-amber-400 mt-0.5">⚠ {warning}</div>
+                        )}
+                      </div>
+                      {role !== 'rollable' && !(isRelevant && focusedTask) ? (
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-800/60 text-emerald-300 font-semibold shrink-0"
+                          title={
+                            role === 'defense_modifier'
+                              ? 'Automatically modifies matching Defense rolls'
+                              : 'Automatically modifies matching Weapon / Attack rolls'
+                          }
+                        >
+                          {role === 'defense_modifier' ? 'Modifies Defense' : 'Modifies Attacks'}
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() =>
+                            isRelevant && focusedTask
+                              ? onOpenRoller(
+                                  buildGmTaskPreset(focusedTask, character, {
+                                    label: `${s.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
+                                    stat,
+                                    skillSteps: steps,
+                                    ...(defKind ? { defenseKind: defKind } : {}),
+                                  })
+                                )
+                              : onOpenRoller({
+                                  label: s.name,
+                                  kind: s.specialization?.kind === 'attack' ? 'attack' : 'task',
+                                  stat,
+                                  baseDifficulty: 3,
+                                  skillSteps: steps,
+                                  isAttack: s.specialization?.kind === 'attack',
+                                  isInitiative: /\binitiative\b/i.test(s.name),
+                                })
+                          }
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            isRelevant
+                              ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                              : 'bg-zinc-800 hover:bg-violet-600 text-zinc-200 hover:text-white'
+                          }`}
+                        >
+                          Roll
+                        </button>
+                      )}
+                    </div>
+                    {catalogSkill?.description && (
+                      <p className="text-xs leading-relaxed text-zinc-400">
+                        {catalogSkill.description}
+                      </p>
+                    )}
+                    {catalogSkill?.sidebar && (
+                      <details className="text-[11px] text-zinc-500">
+                        <summary className="cursor-pointer hover:text-zinc-300 select-none">
+                          Rules note
+                        </summary>
+                        <p className="mt-1 leading-relaxed text-zinc-400">
+                          {catalogSkill.sidebar}
+                        </p>
+                      </details>
+                    )}
+                  </div>
+                );
+              })}
+              {character.skills.length === 0 && (
+                <p className="text-zinc-600 italic text-xs mb-2 break-inside-avoid">No skills listed.</p>
+              )}
+
+          <div className="flex items-center justify-between gap-2 mt-3 mb-1.5 break-after-avoid">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Special Abilities
+            </h3>
+            {character.sentence.focus.name && (
+              <button
+                type="button"
+                onClick={() => setShowFocusTreeModal(true)}
+                className="px-2 py-0.5 rounded bg-violet-950/60 hover:bg-violet-900/70 border border-violet-600/60 text-violet-200 text-[10px] font-bold transition-colors"
+              >
+                Focus Tree
+              </button>
+            )}
+          </div>
+            {character.abilities.map((a) => {
+              const effectiveCost = a.cost
+                ? getEffectivePoolCost(
+                    a.cost.amount,
+                    0,
+                    sheetMods.stats[a.cost.stat].effectiveEdge
+                  )
+                : 0;
+              const interaction = classifyAbilityInteraction(a);
+              const enablerMods = extractEnablerRollModifiers(a);
+              const isInitRelevant =
+                isInitiativeTaskFocused && isAbilityRelevantToInitiative(a);
+              const sheetBadges = sheetMods.abilityBadges[a.id] ?? [];
+              return (
+                <div
+                  key={a.id}
+                  className={`break-inside-avoid mb-2 p-2.5 rounded-lg space-y-1 border transition-all ${
+                    isInitRelevant
+                      ? 'bg-sky-950/30 border-sky-400 ring-1 ring-sky-500/40'
+                      : 'bg-zinc-950/50 border-zinc-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h4 className="font-bold text-xs text-zinc-100">{a.name}</h4>
+                      {isInitRelevant && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-sky-200 font-bold uppercase">
+                          Initiative
+                        </span>
+                      )}
+                      {a.tier && (
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-400">
+                          T{a.tier}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded capitalize ${
+                          a.actionTiming === 'first_action'
+                            ? 'bg-emerald-950/60 border border-emerald-800/60 text-emerald-300'
+                            : a.actionTiming === 'last_action'
+                              ? 'bg-orange-950/60 border border-orange-800/60 text-orange-300'
+                              : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {a.actionTiming
+                          ? formatActionTimingLabel(a.actionTiming)
+                          : a.actionType.replace(/_/g, ' ')}
+                      </span>
+                      {a.sourcePack === 'csrd_2015' && (
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800/70 text-amber-300"
+                          title={a.rawSourceText || 'Imported from OG-CSRD (2015–2025)'}
+                        >
+                          Legacy
+                        </span>
+                      )}
+                      {a.conversionNotes && a.conversionNotes.length > 0 && (
+                        <span
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-700/70 text-amber-200 cursor-help"
+                          title={a.conversionNotes.join('\n')}
+                        >
+                          Converted → 2026
+                        </span>
+                      )}
+                      {a.duration && a.duration !== 'instant' && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950/50 border border-sky-800/50 text-sky-300">
+                          {RECOVERY_LINKED_LABELS[a.duration]}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {a.cost && a.cost.amount > 0 && (
+                        <span className="text-[10px] bg-zinc-800 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-300">
+                          {a.cost.amount}
+                          {a.cost.scalable ? '+' : ''} {a.cost.stat.slice(0, 3).toUpperCase()}
+                          {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
+                        </span>
+                      )}
+                      {a.isTrained && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-emerald-950/60 border-emerald-700/70 text-emerald-300"
+                          title="Trained via Skill Training advancement (+1 step ease on rolls)"
+                        >
+                          Trained (+1)
+                        </span>
+                      )}
+                      {sheetBadges.map((badge) => (
+                        <span
+                          key={badge}
+                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-sky-950/50 border-sky-700/60 text-sky-200"
+                          title="Automatically reflected on your character sheet"
+                        >
+                          Sheet · {badge}
+                        </span>
+                      ))}
+                      {enablerMods.map((enablerMod) => (
+                        <span
+                          key={enablerMod.abilityId}
+                          className={`text-[10px] px-1.5 py-0.5 rounded border font-semibold ${
+                            enablerMod.isAutomatic
+                              ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
+                              : 'bg-violet-950/50 border-violet-700/60 text-violet-300'
+                          }`}
+                          title={
+                            enablerMod.isAutomatic
+                              ? `Auto-applied in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
+                              : `Optional modifier in Dice Roller${enablerMod.conditionLabel ? ` (${enablerMod.conditionLabel})` : ''}`
+                          }
+                        >
+                          {enablerMod.isAutomatic ? 'Auto' : 'Roll Mod'} · {enablerMod.bonusLabel}
+                        </span>
+                      ))}
+                      {interaction.mode === 'use_only' && (
+                        <button
+                          onClick={() => handleUseAbility(a)}
+                          className="px-2 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
+                          title="Use this ability (no d20 roll required)"
+                        >
+                          Use
+                        </button>
+                      )}
+                      {interaction.mode === 'roll_attack' && (
+                        <button
+                          onClick={() =>
+                            isAttackTaskFocused && focusedTask
+                              ? onOpenRoller(
+                                  buildGmTaskPreset(focusedTask, character, {
+                                    label: `${a.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
+                                    stat: interaction.stat,
+                                    abilityCost: a.cost?.amount ?? 0,
+                                    abilityId: a.id,
+                                    abilityTrained: a.isTrained,
+                                    weaponBaseDamage: interaction.baseDamage ?? 0,
+                                  })
+                                )
+                              : onOpenRoller({
+                                  label: a.name,
+                                  kind: 'attack',
+                                  stat: interaction.stat,
+                                  baseDifficulty: 3,
+                                  abilityCost: a.cost?.amount ?? 0,
+                                  abilityId: a.id,
+                                  abilityTrained: a.isTrained,
+                                  weaponBaseDamage: interaction.baseDamage ?? 0,
+                                  isAttack: true,
+                                })
+                          }
+                          className="px-2 py-0.5 rounded bg-orange-600/80 hover:bg-orange-500 text-[10px] font-bold text-white"
+                        >
+                          Attack{interaction.baseDamage ? ` (${interaction.baseDamage})` : ''}
+                        </button>
+                      )}
+                      {interaction.mode === 'roll_task' && (
+                        <button
+                          onClick={() =>
+                            onOpenRoller({
+                              label: a.name,
+                              kind: 'task',
+                              stat: interaction.stat,
+                              baseDifficulty: 3,
+                              abilityCost: a.cost?.amount ?? 0,
+                              abilityId: a.id,
+                              abilityTrained: a.isTrained,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
+                        >
+                          Roll
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {a.selectedChoice && (
+                    <div className="text-[10px] text-amber-300 bg-amber-950/30 border border-amber-900/40 rounded px-2 py-0.5">
+                      Choice: {a.selectedChoice}
+                    </div>
+                  )}
+                  <p className="text-xs text-zinc-400">{a.description}</p>
+                  {a.range && (
+                    <div className="text-[10px] text-zinc-500">Range: {a.range}</div>
+                  )}
+                </div>
+              );
+            })}
+            {character.abilities.length === 0 && (
+              <p className="text-zinc-600 italic text-xs break-inside-avoid">No special abilities listed.</p>
+            )}
       </div>
 
       {/* Cyphers & Artifacts */}
@@ -3204,74 +3074,124 @@ export function CharacterSheetView({
           )}
         </div>
 
-        <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-          <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-            Active Effects & Gear
-          </h3>
-          {(character.activeEffects ?? []).length > 0 && (
-            <div className="space-y-1">
-              {character.activeEffects?.map((eff) => (
+        <div className="space-y-4">
+          <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Active Effects & Gear
+            </h3>
+            {(character.activeEffects ?? []).length > 0 && (
+              <div className="space-y-1">
+                {character.activeEffects?.map((eff) => (
+                  <div
+                    key={eff.id}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-violet-950/30 border border-violet-800/50 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-violet-200">{eff.name}</span>
+                      {eff.stepModifier !== undefined && eff.stepModifier !== 0 && (
+                        <span className="ml-1.5 text-[10px] text-violet-300">
+                          ({eff.stepModifier > 0 ? `+${eff.stepModifier}` : eff.stepModifier} step)
+                        </span>
+                      )}
+                      {eff.duration && (
+                        <span className="ml-1.5 text-[9px] text-zinc-400">
+                          {RECOVERY_LINKED_LABELS[eff.duration]}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => removeActiveEffect(eff.id)}
+                      className="text-zinc-500 hover:text-red-400 text-sm leading-none"
+                    >
+                      &times;
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+  
+            <div className="text-[10px] text-zinc-400">
+              Currency:{' '}
+              <strong className="text-zinc-200">
+                {character.inventory.currency.amount} {character.inventory.currency.unitName}
+              </strong>
+            </div>
+            <div className="space-y-1 max-h-36 overflow-y-auto">
+              {character.inventory.gear.map((item) => (
                 <div
-                  key={eff.id}
-                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-violet-950/30 border border-violet-800/50 text-xs"
+                  key={item.id}
+                  className="flex justify-between items-center px-2 py-1 bg-zinc-900/60 border border-zinc-800 rounded text-xs"
                 >
-                  <div>
-                    <span className="font-bold text-violet-200">{eff.name}</span>
-                    {eff.stepModifier !== undefined && eff.stepModifier !== 0 && (
-                      <span className="ml-1.5 text-[10px] text-violet-300">
-                        ({eff.stepModifier > 0 ? `+${eff.stepModifier}` : eff.stepModifier} step)
-                      </span>
-                    )}
-                    {eff.duration && (
-                      <span className="ml-1.5 text-[9px] text-zinc-400">
-                        {RECOVERY_LINKED_LABELS[eff.duration]}
-                      </span>
+                  <div className="min-w-0">
+                    <span className="font-bold text-zinc-200">
+                      {item.name}
+                      {item.quantity > 1 && ` ×${item.quantity}`}
+                    </span>
+                    {item.description && (
+                      <span className="text-[10px] text-zinc-500 ml-2">{item.description}</span>
                     )}
                   </div>
                   <button
-                    onClick={() => removeActiveEffect(eff.id)}
-                    className="text-zinc-500 hover:text-red-400 text-sm leading-none"
+                    onClick={() => removeGear(item.id)}
+                    className="text-[10px] text-zinc-500 hover:text-red-400 ml-2"
                   >
                     &times;
                   </button>
                 </div>
               ))}
+              {character.inventory.gear.length === 0 &&
+                (character.activeEffects?.length ?? 0) === 0 && (
+                  <p className="text-xs italic text-zinc-600">No gear or active effects.</p>
+                )}
             </div>
-          )}
-
-          <div className="text-[10px] text-zinc-400">
-            Currency:{' '}
-            <strong className="text-zinc-200">
-              {character.inventory.currency.amount} {character.inventory.currency.unitName}
-            </strong>
           </div>
-          <div className="space-y-1 max-h-36 overflow-y-auto">
-            {character.inventory.gear.map((item) => (
-              <div
-                key={item.id}
-                className="flex justify-between items-center px-2 py-1 bg-zinc-900/60 border border-zinc-800 rounded text-xs"
-              >
-                <div className="min-w-0">
-                  <span className="font-bold text-zinc-200">
-                    {item.name}
-                    {item.quantity > 1 && ` ×${item.quantity}`}
+
+          <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
+            <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+              Proficiencies (&ldquo;Freely Use&rdquo;)
+            </h3>
+            <div className="flex flex-wrap gap-1">
+              {sheetMods.proficiencies.effective.map((p) => {
+                const grantedBy = sheetMods.proficiencies.addedBySource[p];
+                const isDerivedOnly = !character.proficiencies.includes(p);
+                return (
+                  <span
+                    key={p}
+                    className={`px-2 py-0.5 rounded border text-[10px] ${
+                      isDerivedOnly
+                        ? 'bg-violet-950/50 border-violet-700/60 text-violet-200'
+                        : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-300'
+                    }`}
+                    title={
+                      grantedBy?.length
+                        ? `Granted by: ${grantedBy.map((g) => g.sourceName).join(', ')}`
+                        : undefined
+                    }
+                  >
+                    {PROFICIENCY_LABELS[p] ?? p}
+                    {isDerivedOnly && grantedBy?.[0] && (
+                      <span className="ml-1 text-[9px] text-violet-300/80">
+                        · {grantedBy[0].sourceName}
+                      </span>
+                    )}
                   </span>
-                  {item.description && (
-                    <span className="text-[10px] text-zinc-500 ml-2">{item.description}</span>
-                  )}
-                </div>
-                <button
-                  onClick={() => removeGear(item.id)}
-                  className="text-[10px] text-zinc-500 hover:text-red-400 ml-2"
+                );
+              })}
+              {sheetMods.proficiencies.customWeapons.map((cw) => (
+                <span
+                  key={`${cw.sourceId}-${cw.label}`}
+                  className="px-2 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-[10px] text-violet-200"
+                  title={`Weapon group proficiency from ${cw.sourceKind}: ${cw.sourceName}`}
                 >
-                  &times;
-                </button>
-              </div>
-            ))}
-            {character.inventory.gear.length === 0 &&
-              (character.activeEffects?.length ?? 0) === 0 && (
-                <p className="text-xs italic text-zinc-600">No gear or active effects.</p>
-              )}
+                  {cw.label}
+                  <span className="ml-1 text-[9px] text-violet-300/80">· {cw.sourceName}</span>
+                </span>
+              ))}
+              {sheetMods.proficiencies.effective.length === 0 &&
+                sheetMods.proficiencies.customWeapons.length === 0 && (
+                  <span className="text-xs italic text-zinc-600">None listed.</span>
+                )}
+            </div>
           </div>
         </div>
       </div>
