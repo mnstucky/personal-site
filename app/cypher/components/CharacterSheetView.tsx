@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CharacterAbility,
+  CoopAction,
   CypherCharacter,
+  CypherItem,
   DefenseKind,
   DiceRollLogEntry,
   DiceRollPreset,
@@ -22,15 +24,19 @@ import {
   RECOVERY_DURATION_LABELS,
   RECOVERY_LINKED_LABELS,
   RECOVERY_WOUND_NOTES,
+  SHIELD_MAX_WOUNDS,
   SKILL_LEVEL_LABELS,
   TREATMENT_SPECS,
   applyWound,
+  applyWoundToShield,
   buildGmTaskPreset,
+  deriveShieldStatus,
   ensureUnarmedWeapon,
   expireActiveEffectsForRecovery,
   getArmorModifiers,
   getDefenseModifiers,
   getEffectivePoolCost,
+  getShieldWounds,
   getSkillSteps,
   getSkillTierWarning,
   getWeaponActionReminder,
@@ -40,6 +46,7 @@ import {
   isSkillRelevantToTask,
   makeId,
   removeWound,
+  removeWoundFromShield,
   rollArtifactDepletion,
   rollD6,
   taskTypeToDefenseKind,
@@ -85,6 +92,8 @@ interface CharacterSheetViewProps {
   onOpenRoller: (preset: DiceRollPreset) => void;
   onLogRoll: (entry: DiceRollLogEntry) => void;
   pendingTasks?: GmTask[];
+  allCharacters?: CypherCharacter[];
+  onAddCoopAction?: (taskId: string, action: CoopAction) => void;
   onCancelTask?: (taskId: string) => void;
 }
 
@@ -125,6 +134,8 @@ export function CharacterSheetView({
   onOpenRoller,
   onLogRoll,
   pendingTasks = [],
+  allCharacters = [],
+  onAddCoopAction,
   onCancelTask,
 }: CharacterSheetViewProps) {
   const [showFocusTreeModal, setShowFocusTreeModal] = useState(false);
@@ -151,6 +162,17 @@ export function CharacterSheetView({
     majorTaskOffered?: boolean;
     perStatBonusNotes?: string[];
   } | null>(null);
+  const [lastDepletionRoll, setLastDepletionRoll] = useState<{
+    artifactId: string;
+    artifactName: string;
+    depletion: string;
+    roll: number;
+    dieLabel: string;
+    depleted: boolean;
+    summary: string;
+  } | null>(null);
+  const [showPlayerIntrusionForm, setShowPlayerIntrusionForm] = useState(false);
+  const [playerIntrusionNote, setPlayerIntrusionNote] = useState('');
 
   const [statusNotice, setStatusNotice] = useState<{ id: number; message: string } | null>(
     null
@@ -204,7 +226,6 @@ export function CharacterSheetView({
   const initiativeSummary = getInitiativeSummary(character, sheetMods);
 
   const dead = isCharacterDead(sheetMods.wounds.effectiveTrack);
-  const majorPenalty = sheetMods.wounds.effectiveMajorWoundPenalty;
 
   const flashNotice = (message: string) => {
     noticeIdRef.current += 1;
@@ -606,11 +627,66 @@ export function CharacterSheetView({
     setPendingRecovery(null);
   };
 
+  // --- Recovery Roll XP Reroll (1 XP, keep better result) ---
+  const handleRerollRecovery = () => {
+    if (!pendingRecovery) return;
+    if (character.advancement.xpCurrent < 1) {
+      flashNotice('Need at least 1 XP to reroll a recovery roll.');
+      return;
+    }
+    const newDie = rollD6();
+    const keptDie = Math.max(pendingRecovery.rolledDie, newDie);
+    const delta = keptDie - pendingRecovery.rolledDie;
+    const keptNote =
+      delta > 0
+        ? `Rerolled d6: ${newDie} (beat ${pendingRecovery.rolledDie}, +${delta} pts!)`
+        : `Rerolled d6: ${newDie} (kept previous ${pendingRecovery.rolledDie})`;
+
+    onUpdate({
+      ...character,
+      advancement: {
+        ...character.advancement,
+        xpCurrent: Math.max(0, character.advancement.xpCurrent - 1),
+      },
+    });
+
+    setPendingRecovery({
+      ...pendingRecovery,
+      rolledDie: keptDie,
+      total: pendingRecovery.total + delta,
+      remaining: pendingRecovery.remaining + delta,
+    });
+
+    flashNotice(`${pendingRecovery.label}: ${keptNote}`);
+    onLogRoll({
+      id: makeId('roll'),
+      timestamp: new Date().toISOString(),
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'recovery',
+      label: `${pendingRecovery.label} (XP Reroll)`,
+      dieLabel: 'd6',
+      dieValue: newDie,
+      succeeded: delta > 0,
+      summary: `${keptNote} · Total ${pendingRecovery.total + delta} (−1 XP)`,
+    });
+  };
+
   // --- Artifacts Depletion Roll ---
   const handleRollDepletion = (artifactId: string) => {
     const art = character.artifacts.find((a) => a.id === artifactId);
     if (!art) return;
     const res = rollArtifactDepletion(art.depletion);
+
+    setLastDepletionRoll({
+      artifactId: art.id,
+      artifactName: art.name,
+      depletion: art.depletion,
+      roll: res.roll,
+      dieLabel: res.dieLabel,
+      depleted: res.depleted,
+      summary: res.summary,
+    });
 
     if (res.depleted) {
       onUpdate({
@@ -638,28 +714,154 @@ export function CharacterSheetView({
     });
   };
 
-  // --- Shield Durability Toggle ---
-  const cycleShieldStatus = (shieldId: string) => {
-    const order: Array<'intact' | 'damaged' | 'broken'> = ['intact', 'damaged', 'broken'];
+  const handleRerollDepletion = () => {
+    if (!lastDepletionRoll) return;
+    if (character.advancement.xpCurrent < 1) {
+      flashNotice('Need at least 1 XP to reroll artifact depletion.');
+      return;
+    }
+    const art = character.artifacts.find((a) => a.id === lastDepletionRoll.artifactId);
+    if (!art) return;
+
+    const res = rollArtifactDepletion(art.depletion);
+    const savedFromDepletion = lastDepletionRoll.depleted && !res.depleted;
+    const keptDepleted = lastDepletionRoll.depleted && res.depleted;
+    const keptRoll = savedFromDepletion || !lastDepletionRoll.depleted ? res.roll : lastDepletionRoll.roll;
+    const note = savedFromDepletion
+      ? `Saved from depletion! Rolled ${res.roll} on ${res.dieLabel} (beat ${lastDepletionRoll.roll}).`
+      : keptDepleted
+        ? `Still depleted (rolled ${res.roll} on ${res.dieLabel}; kept worse/same state).`
+        : `Safe (rolled ${res.roll} on ${res.dieLabel}).`;
+
+    onUpdate({
+      ...character,
+      advancement: {
+        ...character.advancement,
+        xpCurrent: Math.max(0, character.advancement.xpCurrent - 1),
+      },
+      artifacts: savedFromDepletion
+        ? character.artifacts.map((a) =>
+            a.id === art.id ? { ...a, depleted: false } : a
+          )
+        : character.artifacts,
+    });
+
+    setLastDepletionRoll({
+      ...lastDepletionRoll,
+      roll: keptRoll,
+      depleted: keptDepleted,
+      summary: note,
+    });
+
+    flashNotice(`${art.name}: ${note}`);
+    onLogRoll({
+      id: makeId('roll'),
+      timestamp: new Date().toISOString(),
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'depletion',
+      label: `Depletion Reroll: ${art.name}`,
+      dieLabel: res.dieLabel,
+      dieValue: res.roll,
+      succeeded: !keptDepleted,
+      summary: `${note} (−1 XP)`,
+    });
+  };
+
+  // --- Shield Wound Track Controls ---
+  const handleToggleShieldWound = (
+    shieldId: string,
+    severity: 'minor' | 'moderate' | 'major',
+    pipIndex: number
+  ) => {
     onUpdate({
       ...character,
       inventory: {
         ...character.inventory,
         shields: character.inventory.shields.map((s) => {
           if (s.id !== shieldId) return s;
-          const next = order[(order.indexOf(s.status) + 1) % order.length];
-          return { ...s, status: next };
+          const current = getShieldWounds(s);
+          const filled = pipIndex < current[severity];
+          const next = filled
+            ? removeWoundFromShield(s, severity)
+            : applyWoundToShield(s, severity).shield;
+          return next;
         }),
       },
     });
   };
 
-  // --- Cypher / Artifact / Gear Removals ---
+  const handleResetShield = (shieldId: string) => {
+    onUpdate({
+      ...character,
+      inventory: {
+        ...character.inventory,
+        shields: character.inventory.shields.map((s) =>
+          s.id === shieldId
+            ? { ...s, wounds: { minor: 0, moderate: 0, major: 0 }, status: 'intact' }
+            : s
+        ),
+      },
+    });
+  };
+
+  // --- Cypher Use (logged) & Discard (silent) ---
+  const handleUseCypher = (cypher: CypherItem) => {
+    onUpdate({
+      ...character,
+      cyphers: character.cyphers.filter((c) => c.id !== cypher.id),
+    });
+    const meta = [
+      cypher.powerTier ? `${cypher.powerTier} · Lvl ${cypher.level}` : `Lvl ${cypher.level}`,
+      cypher.isPowerBoost ? 'Power Boost' : cypher.kind,
+    ].join(' · ');
+    onLogRoll({
+      id: makeId('log'),
+      timestamp: new Date().toISOString(),
+      entryType: 'cypher_used',
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'custom',
+      label: cypher.name,
+      summary: `[${meta}] ${cypher.effect}`,
+    });
+    flashNotice(`Used cypher: ${cypher.name}`);
+  };
+
   const removeCypher = (cypherId: string) => {
     onUpdate({
       ...character,
       cyphers: character.cyphers.filter((c) => c.id !== cypherId),
     });
+  };
+
+  // --- Player Intrusion (1 XP) ---
+  const handlePlayerIntrusion = () => {
+    if (character.advancement.xpCurrent < 1) {
+      flashNotice('Need at least 1 XP for a Player Intrusion.');
+      return;
+    }
+    const reason = playerIntrusionNote.trim() || 'Player altered circumstances (no action required)';
+    onUpdate({
+      ...character,
+      advancement: {
+        ...character.advancement,
+        xpCurrent: Math.max(0, character.advancement.xpCurrent - 1),
+      },
+    });
+    onLogRoll({
+      id: makeId('log'),
+      timestamp: new Date().toISOString(),
+      entryType: 'player_intrusion',
+      characterId: character.id,
+      characterName: character.name,
+      kind: 'custom',
+      label: 'Player Intrusion',
+      summary: reason,
+    });
+    setPlayerIntrusionNote('');
+    setShowPlayerIntrusionForm(false);
+    flashNotice('Player Intrusion triggered (−1 XP)');
   };
 
   const removeArtifact = (artifactId: string) => {
@@ -781,6 +983,8 @@ export function CharacterSheetView({
         pendingTasks={pendingTasks}
         focusedTask={focusedTask}
         statConfig={STAT_CONFIG}
+        allCharacters={allCharacters}
+        onAddCoopAction={onAddCoopAction}
         onSelectFocusedTask={setFocusedTaskId}
         onOpenRoller={onOpenRoller}
         onCancelTask={onCancelTask}
@@ -792,32 +996,48 @@ export function CharacterSheetView({
         <div className="space-y-4">
           {/* Stats & Pools */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
               <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
                 Stats, Pools & Edge
               </h3>
-              {character.wounds.major.current > 0 && (
-                <span
-                  className={`text-[10px] font-bold ${
-                    majorPenalty > 0 ? 'text-red-400' : 'text-emerald-400'
-                  }`}
-                  title={
-                    sheetMods.wounds.ignoredHindranceSources.length > 0
-                      ? `Base major wounds: ${character.wounds.major.current}. Reduced by: ${sheetMods.wounds.ignoredHindranceSources.map((s) => s.label).join(', ')}`
-                      : undefined
-                  }
-                >
-                  Major Wounds:{' '}
-                  {majorPenalty > 0
-                    ? `−${majorPenalty} step${majorPenalty > 1 ? 's' : ''}`
-                    : '0 penalty'}
-                  {sheetMods.wounds.ignoredMajorWoundHindrance > 0 && (
-                    <span className="text-emerald-300 font-normal ml-1">
-                      ({Math.min(character.wounds.major.current, sheetMods.wounds.ignoredMajorWoundHindrance)} ignored ·{' '}
-                      {sheetMods.wounds.ignoredHindranceSources.map((s) => s.sourceName).join(', ')})
+              {(character.wounds.major.current > 0 ||
+                sheetMods.wounds.lastModerateWoundPenalty > 0) && (
+                <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
+                  {sheetMods.wounds.lastModerateWoundPenalty > 0 && (
+                    <span
+                      className="text-amber-400"
+                      title="OG-CRD: When your last Moderate wound box is filled, all tasks are hindered by 1 step"
+                    >
+                      Last Moderate Wound: −1 step
                     </span>
                   )}
-                </span>
+                  <span
+                    className={
+                      sheetMods.wounds.effectiveTotalWoundPenalty > 0
+                        ? 'text-red-400'
+                        : 'text-emerald-400'
+                    }
+                    title={
+                      sheetMods.wounds.ignoredHindranceSources.length > 0
+                        ? `Total raw hindrance: ${character.wounds.major.current + sheetMods.wounds.lastModerateWoundPenalty}. Reduced by: ${sheetMods.wounds.ignoredHindranceSources.map((s) => s.label).join(', ')}`
+                        : undefined
+                    }
+                  >
+                    Wound Penalty:{' '}
+                    {sheetMods.wounds.effectiveTotalWoundPenalty > 0
+                      ? `−${sheetMods.wounds.effectiveTotalWoundPenalty} step${sheetMods.wounds.effectiveTotalWoundPenalty > 1 ? 's' : ''}`
+                      : '0 penalty'}
+                    {sheetMods.wounds.ignoredMajorWoundHindrance > 0 && (
+                      <span className="text-emerald-300 font-normal ml-1">
+                        ({Math.min(
+                          character.wounds.major.current + sheetMods.wounds.lastModerateWoundPenalty,
+                          sheetMods.wounds.ignoredMajorWoundHindrance
+                        )} ignored ·{' '}
+                        {sheetMods.wounds.ignoredHindranceSources.map((s) => s.sourceName).join(', ')})
+                      </span>
+                    )}
+                  </span>
+                </div>
               )}
             </div>
             <div className="space-y-2.5">
@@ -992,6 +1212,15 @@ export function CharacterSheetView({
                   +
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowPlayerIntrusionForm((v) => !v)}
+                disabled={character.advancement.xpCurrent < 1}
+                className="mt-1 px-1.5 py-0.5 rounded border border-amber-700/70 bg-amber-950/50 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[9px] font-bold text-amber-200 transition-colors"
+                title="OG-CRD: Spend 1 XP for a Player Intrusion (no action required)"
+              >
+                Intrusion (1 XP)
+              </button>
             </div>
             <div className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center">
               <p className="text-[9px] text-zinc-500 uppercase tracking-wider">Resources</p>
@@ -1014,6 +1243,46 @@ export function CharacterSheetView({
               </div>
             </div>
           </div>
+
+          {showPlayerIntrusionForm && (
+            <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-700/70 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                  Player Intrusion (−1 XP)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPlayerIntrusionForm(false)}
+                  className="text-[10px] text-zinc-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+              <input
+                type="text"
+                value={playerIntrusionNote}
+                onChange={(e) => setPlayerIntrusionNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handlePlayerIntrusion();
+                  }
+                }}
+                placeholder="How are you altering the scene? (optional)"
+                className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-500 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handlePlayerIntrusion}
+                  disabled={character.advancement.xpCurrent < 1}
+                  className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-[11px] font-bold"
+                >
+                  Spend 1 XP &amp; Log Intrusion
+                </button>
+              </div>
+            </div>
+          )}
 
           {character.genre === 'superheroes' && character.superheroRank !== undefined && (
             <div className="px-3 py-1.5 rounded bg-zinc-950/60 border border-zinc-800 text-xs flex justify-between">
@@ -1560,12 +1829,23 @@ export function CharacterSheetView({
                       )
                     </span>
                   </span>
-                  <button
-                    onClick={() => setPendingRecovery(null)}
-                    className="text-[10px] text-zinc-400 hover:text-white"
-                  >
-                    Done
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRerollRecovery}
+                      disabled={character.advancement.xpCurrent < 1}
+                      className="px-2 py-0.5 rounded border border-amber-700/70 bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[10px] font-bold text-amber-200"
+                      title="Spend 1 XP to reroll 1d6 and keep the higher result"
+                    >
+                      Reroll (1 XP)
+                    </button>
+                    <button
+                      onClick={() => setPendingRecovery(null)}
+                      className="text-[10px] text-zinc-400 hover:text-white"
+                    >
+                      Done
+                    </button>
+                  </div>
                 </div>
                 {pendingRecovery.perStatBonusNotes && pendingRecovery.perStatBonusNotes.length > 0 && (
                   <div className="text-[10px] text-violet-300 font-medium">
@@ -1918,6 +2198,14 @@ export function CharacterSheetView({
                           {effectiveCost !== a.cost.amount && ` (net ${effectiveCost})`}
                         </span>
                       )}
+                      {a.isTrained && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded border font-semibold bg-emerald-950/60 border-emerald-700/70 text-emerald-300"
+                          title="Trained via Skill Training advancement (+1 step ease on rolls)"
+                        >
+                          Trained (+1)
+                        </span>
+                      )}
                       {sheetBadges.map((badge) => (
                         <span
                           key={badge}
@@ -1963,6 +2251,7 @@ export function CharacterSheetView({
                                     stat: interaction.stat,
                                     abilityCost: a.cost?.amount ?? 0,
                                     abilityId: a.id,
+                                    abilityTrained: a.isTrained,
                                     weaponBaseDamage: interaction.baseDamage ?? 0,
                                   })
                                 )
@@ -1973,6 +2262,7 @@ export function CharacterSheetView({
                                   baseDifficulty: 3,
                                   abilityCost: a.cost?.amount ?? 0,
                                   abilityId: a.id,
+                                  abilityTrained: a.isTrained,
                                   weaponBaseDamage: interaction.baseDamage ?? 0,
                                   isAttack: true,
                                 })
@@ -1992,6 +2282,7 @@ export function CharacterSheetView({
                               baseDifficulty: 3,
                               abilityCost: a.cost?.amount ?? 0,
                               abilityId: a.id,
+                              abilityTrained: a.isTrained,
                             })
                           }
                           className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-violet-600 text-[10px] font-bold text-zinc-200 hover:text-white"
@@ -2056,6 +2347,11 @@ export function CharacterSheetView({
                       <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-400 capitalize">
                         {attackMode}
                       </span>
+                      {mod.isExplosive && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold">
+                          Explosive · Area
+                        </span>
+                      )}
                       <span
                         className="text-[10px] text-orange-300 font-bold"
                         title={
@@ -2107,6 +2403,8 @@ export function CharacterSheetView({
                               situationalNotes: mod.notes,
                               weaponId: w.id,
                               weaponBaseDamage: mod.totalBaseDamage,
+                              weaponTraits: w.traits,
+                              isAreaAttack: mod.isExplosive || focusedTask.isAreaAttack,
                             })
                           )
                         : onOpenRoller({
@@ -2119,6 +2417,8 @@ export function CharacterSheetView({
                             situationalNotes: mod.notes,
                             weaponId: w.id,
                             weaponBaseDamage: mod.totalBaseDamage,
+                            weaponTraits: w.traits,
+                            isAreaAttack: mod.isExplosive,
                             isAttack: true,
                           })
                     }
@@ -2174,30 +2474,75 @@ export function CharacterSheetView({
                   </span>
                 </div>
               ))}
-              {character.inventory.shields.map((s) => (
-                <div
-                  key={s.id}
-                  className="p-2 rounded bg-zinc-900/70 border border-zinc-800 text-xs flex justify-between items-center gap-2"
-                >
-                  <div>
-                    <div className="font-bold text-zinc-100">{s.name}</div>
-                    {s.notes && <div className="text-[10px] text-zinc-500">{s.notes}</div>}
-                  </div>
-                  <button
-                    onClick={() => cycleShieldStatus(s.id)}
-                    className={`text-[10px] px-2 py-0.5 rounded border font-bold capitalize ${
-                      s.status === 'intact'
-                        ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300'
-                        : s.status === 'damaged'
-                          ? 'bg-amber-950/40 border-amber-700 text-amber-300'
-                          : 'bg-red-950/50 border-red-700 text-red-300'
-                    }`}
-                    title="Click to cycle shield durability (Major wound breaks it)"
+              {character.inventory.shields.map((s) => {
+                const wounds = getShieldWounds(s);
+                const status = deriveShieldStatus(wounds);
+                const hasAnyWound = wounds.minor > 0 || wounds.moderate > 0 || wounds.major > 0;
+                return (
+                  <div
+                    key={s.id}
+                    className="p-2 rounded bg-zinc-900/70 border border-zinc-800 text-xs space-y-1.5"
                   >
-                    {s.status}
-                  </button>
-                </div>
-              ))}
+                    <div className="flex justify-between items-center gap-2">
+                      <div>
+                        <div className="font-bold text-zinc-100">{s.name}</div>
+                        {s.notes && <div className="text-[10px] text-zinc-500">{s.notes}</div>}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {hasAnyWound && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetShield(s.id)}
+                            className="text-[10px] px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+                            title="Repair all wounds on this shield"
+                          >
+                            Reset
+                          </button>
+                        )}
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded border font-bold capitalize ${
+                            status === 'intact'
+                              ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300'
+                              : status === 'damaged'
+                                ? 'bg-amber-950/40 border-amber-700 text-amber-300'
+                                : 'bg-red-950/50 border-red-700 text-red-300'
+                          }`}
+                        >
+                          {status}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[10px] text-zinc-400">
+                      {(['minor', 'moderate', 'major'] as const).map((sev) => (
+                        <div key={sev} className="flex items-center gap-1">
+                          <span className="capitalize">{sev}</span>
+                          {Array.from({ length: SHIELD_MAX_WOUNDS[sev] }).map((_, idx) => {
+                            const filled = idx < wounds[sev];
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => handleToggleShieldWound(s.id, sev, idx)}
+                                className={`w-3 h-3 rounded-sm border transition-colors ${
+                                  filled
+                                    ? sev === 'major'
+                                      ? 'bg-red-500 border-red-400'
+                                      : sev === 'moderate'
+                                        ? 'bg-amber-500 border-amber-400'
+                                        : 'bg-sky-500 border-sky-400'
+                                    : 'bg-zinc-800 border-zinc-600 hover:border-zinc-400'
+                                }`}
+                                title={`Click to ${filled ? 'remove' : 'add'} ${sev} wound on ${s.name}`}
+                                aria-label={`Shield ${s.name} ${sev} wound ${idx + 1}`}
+                              />
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -2402,12 +2747,24 @@ export function CharacterSheetView({
                       </span>
                     )}
                   </div>
-                  <button
-                    onClick={() => removeCypher(c.id)}
-                    className="text-[10px] bg-zinc-800 hover:bg-red-950/60 px-1.5 py-0.5 rounded text-zinc-400 hover:text-red-300 shrink-0"
-                  >
-                    Use/Discard
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleUseCypher(c)}
+                      className="text-[10px] bg-violet-950/70 hover:bg-violet-800/80 border border-violet-700/70 px-1.5 py-0.5 rounded text-violet-200 font-bold"
+                      title="Use this cypher (logs to Game Log and removes it)"
+                    >
+                      Use
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeCypher(c.id)}
+                      className="text-[10px] bg-zinc-800 hover:bg-red-950/60 px-1.5 py-0.5 rounded text-zinc-400 hover:text-red-300"
+                      title="Discard cypher without logging usage"
+                    >
+                      Discard
+                    </button>
+                  </div>
                 </div>
                 {c.form && <div className="text-[10px] text-zinc-500">Form: {c.form}</div>}
                 <p className="text-xs text-zinc-400">{c.effect}</p>
@@ -2542,6 +2899,38 @@ export function CharacterSheetView({
                   className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white font-bold text-[11px]"
                 >
                   Add Artifact
+                </button>
+              </div>
+            </div>
+          )}
+
+          {lastDepletionRoll && (
+            <div
+              className={`mb-2 p-2 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                lastDepletionRoll.depleted
+                  ? 'bg-red-950/45 border-red-700/80 text-red-200'
+                  : 'bg-emerald-950/35 border-emerald-700/70 text-emerald-200'
+              }`}
+            >
+              <span>
+                <strong>{lastDepletionRoll.artifactName}:</strong> {lastDepletionRoll.summary}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleRerollDepletion}
+                  disabled={character.advancement.xpCurrent < 1}
+                  className="px-2 py-0.5 rounded border border-amber-700/70 bg-amber-950/70 hover:bg-amber-900/70 disabled:opacity-35 disabled:cursor-not-allowed text-[10px] font-bold text-amber-200"
+                  title="Spend 1 XP to reroll artifact depletion (keep the better result)"
+                >
+                  Reroll (1 XP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastDepletionRoll(null)}
+                  className="text-[10px] text-zinc-400 hover:text-white px-1"
+                >
+                  Dismiss
                 </button>
               </div>
             </div>
@@ -2760,7 +3149,13 @@ export function CharacterSheetView({
                     <div className="text-zinc-200 font-medium truncate">{choice.detail}</div>
                     <div className="text-[9px] text-zinc-500">
                       {choice.xpCost > 0 ? `${choice.xpCost} XP` : 'GM Advance'}
-                      {choice.grantedResourcePoint ? ' · +1 RP' : ''}
+                      {(() => {
+                        const rp =
+                          choice.appliedDelta?.grantedResourcePoints ??
+                          choice.grantedResourcePoints ??
+                          (choice.grantedResourcePoint ? 1 : 0);
+                        return rp > 0 ? ` · +${rp} RP` : '';
+                      })()}
                     </div>
                   </div>
                   <button

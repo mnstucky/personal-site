@@ -107,6 +107,14 @@ function formatEntryForDownload(entry: DiceRollLogEntry): string {
     return `[${time}] ${privatePrefix}GM INTRUSION — ${target} ${xp}\n${entry.summary}`;
   }
 
+  if (entryType === 'player_intrusion') {
+    return `[${time}] ${privatePrefix}PLAYER INTRUSION — ${entry.characterName} (−1 XP)\n${entry.summary}`;
+  }
+
+  if (entryType === 'cypher_used') {
+    return `[${time}] ${privatePrefix}CYPHER USED — ${entry.characterName}: ${entry.label}\n${entry.summary}`;
+  }
+
   const rollBadge =
     entry.d20 !== undefined
       ? entry.rawD20 !== undefined
@@ -323,6 +331,46 @@ function RollLogEntryRow({
           ) : (
             <span className="ml-1.5 text-[10px] font-normal text-zinc-400">(0 XP)</span>
           )}
+        </div>
+        <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
+      </div>
+    );
+  }
+
+  if (entryType === 'player_intrusion') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-amber-950/15">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border border-amber-600/80 bg-amber-950/60 text-amber-300 font-bold text-[10px] uppercase tracking-wider">
+            Player Intrusion
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="font-bold text-amber-200">
+          {entry.characterName}
+          <span className="ml-1.5 text-[10px] font-normal text-zinc-400">(−1 XP)</span>
+        </div>
+        <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
+      </div>
+    );
+  }
+
+  if (entryType === 'cypher_used') {
+    return (
+      <div className="px-3 py-2 flex flex-col gap-1 text-xs bg-violet-950/15">
+        <div className="flex items-center justify-between gap-2">
+          <span className="px-1.5 py-0.5 rounded border border-violet-600/80 bg-violet-950/60 text-violet-300 font-bold text-[10px] uppercase tracking-wider">
+            Cypher Used
+          </span>
+          <span className="text-[10px] text-zinc-600 tabular-nums shrink-0">
+            {formattedTime}
+          </span>
+        </div>
+        <div className="font-bold text-violet-200">
+          {entry.label}{' '}
+          <span className="text-[10px] font-normal text-zinc-400">· {entry.characterName}</span>
         </div>
         <div className="text-[11px] text-zinc-300 break-words">{entry.summary}</div>
       </div>

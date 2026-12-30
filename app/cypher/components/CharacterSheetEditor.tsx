@@ -24,8 +24,11 @@ import {
   RECOVERY_DURATION_LABELS,
   RECOVERY_LINKED_LABELS,
   SKILL_LEVEL_LABELS,
+  SHIELD_MAX_WOUNDS,
   clampTier,
   createDefaultCypherCharacter,
+  deriveShieldStatus,
+  getShieldWounds,
   getWeaponActionReminder,
   getWeaponAttackMode,
   getWeaponBaseDamage,
@@ -1178,6 +1181,53 @@ export function CharacterSheetEditor({
                     <option value="melee">Melee</option>
                     <option value="ranged">Ranged</option>
                   </select>
+                  {attackMode === 'melee' && (
+                    <select
+                      value={w.attackStat ?? 'might'}
+                      onChange={(e) =>
+                        updateWeaponAt(i, (wpn) => ({
+                          ...wpn,
+                          attackStat: e.target.value as 'might' | 'speed',
+                        }))
+                      }
+                      className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px]"
+                      title="OG-CRD: Choose Might or Speed for melee weapon attacks"
+                    >
+                      <option value="might">Might</option>
+                      <option value="speed">Speed</option>
+                    </select>
+                  )}
+                  {!isBuiltInUnarmed && (
+                    <label
+                      className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer"
+                      title="Marks weapon as explosive (area attack, ranged)"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={w.traits.includes('explosive')}
+                        onChange={(e) =>
+                          updateWeaponAt(i, (wpn) => {
+                            const has = wpn.traits.includes('explosive');
+                            if (e.target.checked && !has) {
+                              return {
+                                ...wpn,
+                                traits: [...wpn.traits, 'explosive'],
+                              };
+                            }
+                            if (!e.target.checked && has) {
+                              return {
+                                ...wpn,
+                                traits: wpn.traits.filter((t) => t !== 'explosive'),
+                              };
+                            }
+                            return wpn;
+                          })
+                        }
+                        className="accent-amber-500"
+                      />
+                      Explosive (Area)
+                    </label>
+                  )}
                   {actionReminder && (
                     <span
                       className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
@@ -1339,47 +1389,102 @@ export function CharacterSheetEditor({
             </div>
           ))}
 
-          {form.inventory.shields.map((s, i) => (
-            <div key={s.id} className="flex gap-1.5 items-center p-2 rounded bg-zinc-900/70 border border-zinc-800">
-              <input
-                value={s.name}
-                onChange={(e) =>
-                  updateShieldAt(i, (shd) => ({ ...shd, name: e.target.value }))
-                }
-                placeholder="Shield Name"
-                className={`${inputCls} flex-1`}
-              />
-              <select
-                value={s.status}
-                onChange={(e) =>
-                  updateShieldAt(i, (shd) => ({
-                    ...shd,
-                    status: e.target.value as 'intact' | 'damaged' | 'broken',
-                  }))
-                }
-                className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-[10px]"
-              >
-                <option value="intact">Intact</option>
-                <option value="damaged">Damaged</option>
-                <option value="broken">Broken</option>
-              </select>
-              <button
-                type="button"
-                onClick={() =>
-                  setForm((prev) => ({
-                    ...prev,
-                    inventory: {
-                      ...prev.inventory,
-                      shields: removeAt(prev.inventory.shields, i),
-                    },
-                  }))
-                }
-                className="text-zinc-500 hover:text-red-400 text-base px-1"
-              >
-                &times;
-              </button>
-            </div>
-          ))}
+          {form.inventory.shields.map((s, i) => {
+            const wounds = getShieldWounds(s);
+            const status = deriveShieldStatus(wounds);
+            const updateCount = (sev: 'minor' | 'moderate' | 'major', nextVal: number) => {
+              const clamped = Math.max(0, Math.min(SHIELD_MAX_WOUNDS[sev], nextVal));
+              updateShieldAt(i, (shd) => {
+                const nextWounds = { ...getShieldWounds(shd), [sev]: clamped };
+                return {
+                  ...shd,
+                  wounds: nextWounds,
+                  status: deriveShieldStatus(nextWounds),
+                };
+              });
+            };
+            return (
+              <div key={s.id} className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1.5">
+                <div className="flex gap-1.5 items-center">
+                  <input
+                    value={s.name}
+                    onChange={(e) =>
+                      updateShieldAt(i, (shd) => ({ ...shd, name: e.target.value }))
+                    }
+                    placeholder="Shield Name"
+                    className={`${inputCls} flex-1`}
+                  />
+                  <span
+                    className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded border ${
+                      status === 'broken'
+                        ? 'bg-red-950/70 border-red-700 text-red-300'
+                        : status === 'damaged'
+                          ? 'bg-amber-950/70 border-amber-700 text-amber-300'
+                          : 'bg-emerald-950/70 border-emerald-700 text-emerald-300'
+                    }`}
+                  >
+                    {status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateShieldAt(i, (shd) => ({
+                        ...shd,
+                        wounds: { minor: 0, moderate: 0, major: 0 },
+                        status: 'intact',
+                      }))
+                    }
+                    className="text-[10px] text-zinc-400 hover:text-zinc-200 px-1"
+                    title="Repair all shield wounds"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        inventory: {
+                          ...prev.inventory,
+                          shields: removeAt(prev.inventory.shields, i),
+                        },
+                      }))
+                    }
+                    className="text-zinc-500 hover:text-red-400 text-base px-1"
+                  >
+                    &times;
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[10px] text-zinc-400">
+                  {(['minor', 'moderate', 'major'] as const).map((sev) => (
+                    <div key={sev} className="flex items-center gap-1">
+                      <span className="capitalize">{sev}:</span>
+                      {Array.from({ length: SHIELD_MAX_WOUNDS[sev] }).map((_, idx) => {
+                        const filled = idx < wounds[sev];
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => updateCount(sev, filled ? idx : idx + 1)}
+                            className={`w-3 h-3 rounded-sm border transition-colors ${
+                              filled
+                                ? sev === 'major'
+                                  ? 'bg-red-500 border-red-400'
+                                  : sev === 'moderate'
+                                    ? 'bg-amber-500 border-amber-400'
+                                    : 'bg-sky-500 border-sky-400'
+                                : 'bg-zinc-800 border-zinc-600 hover:border-zinc-400'
+                            }`}
+                            aria-label={`Toggle shield ${sev} wound ${idx + 1}`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </section>
       </div>
 

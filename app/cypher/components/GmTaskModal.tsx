@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import {
   CypherCharacter,
+  GmModifier,
   GmTask,
   GmTaskType,
   NpcTarget,
@@ -10,6 +11,8 @@ import {
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
+  PRESET_GM_MODIFIERS,
+  ensureGmModifier,
   getDifficultyMeta,
   makeId,
 } from '../../lib/cypherRules';
@@ -94,6 +97,11 @@ export function GmTaskModal({
   const [baseDifficulty, setBaseDifficulty] = useState<number>(initialSourceNpc?.level ?? 3);
   const [revealTarget, setRevealTarget] = useState<boolean>(!!initialSourceNpc?.revealTarget);
   const [isRetry, setIsRetry] = useState(false);
+  const [isAreaAttack, setIsAreaAttack] = useState(false);
+  const [isLuckyShot, setIsLuckyShot] = useState(false);
+  const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
+  const [customModLabel, setCustomModLabel] = useState('');
+  const [customModSteps, setCustomModSteps] = useState(0);
 
   // Intrusion Form State
   const [intrusionTargetId, setIntrusionTargetId] = useState<string>(
@@ -118,6 +126,12 @@ export function GmTaskModal({
     setHasCustomizedPcs(true);
     setSelectedPcIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const togglePreset = (label: string) => {
+    setSelectedPresets((prev) =>
+      prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
     );
   };
 
@@ -159,6 +173,18 @@ export function GmTaskModal({
     const now = new Date().toISOString();
     const groupId = selectedPcIds.length > 1 ? makeId('grp') : undefined;
     const taskLabel = title.trim() || GM_TASK_TYPE_META[taskType].label;
+    const gmModifiers: GmModifier[] = PRESET_GM_MODIFIERS.filter((m) =>
+      selectedPresets.includes(m.label)
+    ).map((m) => ensureGmModifier(m.label, m.steps));
+    if (customModSteps !== 0) {
+      gmModifiers.push(
+        ensureGmModifier(
+          customModLabel.trim() || (customModSteps > 0 ? 'GM Hinder' : 'GM Ease'),
+          customModSteps
+        )
+      );
+    }
+
     const tasks: GmTask[] = selectedPcIds.map((pcId) => {
       const pc = characters.find((c) => c.id === pcId);
       return {
@@ -171,11 +197,11 @@ export function GmTaskModal({
         taskType,
         stat,
         baseDifficulty,
-        gmModifiers: [],
+        gmModifiers,
         revealTarget,
-        isAreaAttack: false,
+        isAreaAttack,
         isRetry,
-        isLuckyShot: false,
+        isLuckyShot,
         ...(selectedNpc
           ? { sourceNpcId: selectedNpc.id, sourceNpcName: selectedNpc.name }
           : {}),
@@ -487,6 +513,30 @@ export function GmTaskModal({
                     />
                     Retry (1+ Effort)
                   </label>
+                  <label
+                    className="flex items-center gap-1.5 text-zinc-300 cursor-pointer"
+                    title="Marks the attack as an area effect (still deals half/partial damage or hits multiple targets per OG-CRD)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isAreaAttack}
+                      onChange={(e) => setIsAreaAttack(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    Area Attack
+                  </label>
+                  <label
+                    className="flex items-center gap-1.5 text-zinc-300 cursor-pointer"
+                    title="OG-CRD Lucky Shot (1 XP): Allows an attack roll against an otherwise unattackable target (darkness, invisible, etc.)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isLuckyShot}
+                      onChange={(e) => setIsLuckyShot(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    Lucky Shot
+                  </label>
                   <label className="flex items-center gap-1.5 text-zinc-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -496,6 +546,98 @@ export function GmTaskModal({
                     />
                     Reveal exact Difficulty &amp; TN
                   </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Situational Modifiers (Presets + Custom) */}
+            <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold">
+                  Situational Modifiers
+                </label>
+                {(selectedPresets.length > 0 || customModSteps !== 0) && (
+                  <span className="text-[10px] font-bold text-amber-300">
+                    {(() => {
+                      const presetSum = PRESET_GM_MODIFIERS.filter((m) =>
+                        selectedPresets.includes(m.label)
+                      ).reduce((acc, m) => acc + m.steps, 0);
+                      const total = presetSum + customModSteps;
+                      return total === 0
+                        ? 'Net 0'
+                        : total > 0
+                          ? `Net +${total} Hinder`
+                          : `Net ${total} Ease`;
+                    })()}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {PRESET_GM_MODIFIERS.map((m) => {
+                  const active = selectedPresets.includes(m.label);
+                  const isEase = m.steps < 0;
+                  return (
+                    <button
+                      type="button"
+                      key={m.label}
+                      onClick={() => togglePreset(m.label)}
+                      className={`px-2 py-1 rounded-md border text-[10px] font-bold transition-colors ${
+                        active
+                          ? isEase
+                            ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200'
+                            : 'bg-red-950/70 border-red-500 text-red-200'
+                          : 'bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+                      }`}
+                    >
+                      {active ? '✓ ' : ''}
+                      {m.label}{' '}
+                      <span className={isEase ? 'text-emerald-400' : 'text-red-400'}>
+                        ({m.steps > 0 ? `+${m.steps}` : m.steps})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 pt-1 border-t border-zinc-800/80">
+                <input
+                  type="text"
+                  placeholder="Custom modifier label (optional)"
+                  value={customModLabel}
+                  onChange={(e) => setCustomModLabel(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 focus:border-amber-500 rounded-lg px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCustomModSteps((s) => Math.max(-6, s - 1))}
+                    className="w-6 h-6 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-bold text-emerald-300"
+                    title="Ease (−1 step difficulty)"
+                  >
+                    −
+                  </button>
+                  <span
+                    className={`w-20 text-center text-[11px] font-bold tabular-nums ${
+                      customModSteps < 0
+                        ? 'text-emerald-300'
+                        : customModSteps > 0
+                          ? 'text-red-300'
+                          : 'text-zinc-500'
+                    }`}
+                  >
+                    {customModSteps === 0
+                      ? '0 steps'
+                      : customModSteps > 0
+                        ? `+${customModSteps} hinder`
+                        : `${customModSteps} ease`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCustomModSteps((s) => Math.min(6, s + 1))}
+                    className="w-6 h-6 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-bold text-red-300"
+                    title="Hinder (+1 step difficulty)"
+                  >
+                    +
+                  </button>
                 </div>
               </div>
             </div>

@@ -75,6 +75,7 @@ export default function CypherDashboard() {
     pendingTasks,
     pendingCountByPc,
     assignTasks,
+    addCoopAction,
     resolveTask,
     cancelTask,
   } = useGmTasks({
@@ -416,6 +417,8 @@ export default function CypherDashboard() {
                       onOpenRoller={handleOpenRoller}
                       onLogRoll={logRoll}
                       pendingTasks={expandedCharPendingTasks}
+                      allCharacters={characters}
+                      onAddCoopAction={addCoopAction}
                       onCancelTask={cancelTask}
                     />
                   )

@@ -323,4 +323,93 @@ describe('Guided advancement, undo, and dual-ruleset tier-up', () => {
     assert.equal(notes[0].abilityName, 'Wounded Fury');
     assert.ok(notes[0].text.includes('+2 damage'));
   });
+
+  it('scales RP by tier on apply and refunds exact RP on undo (T3 = +2 RP, T5 = +3 RP)', () => {
+    const t3 = { ...make2026Mage(), tier: 3 as const, advancement: { ...make2026Mage().advancement, xpCurrent: 12, resourcePoints: 0 } };
+    const r3 = applyAdvancementChoice(
+      t3,
+      { type: 'move_toward_perfection', stat: 'might' },
+      { paymentMode: 'xp', grantResourcePoint: true, crdPack, csrdPack }
+    );
+    assert.equal(r3.error, undefined);
+    assert.equal(r3.character.advancement.resourcePoints, 2);
+    const undone3 = undoAdvancementChoice(r3.character, 0);
+    assert.equal(undone3.character.advancement.resourcePoints, 0);
+
+    const t5 = { ...make2026Mage(), tier: 5 as const, advancement: { ...make2026Mage().advancement, xpCurrent: 12, resourcePoints: 1 } };
+    const r5 = applyAdvancementChoice(
+      t5,
+      { type: 'move_toward_perfection', stat: 'speed' },
+      { paymentMode: 'xp', grantResourcePoint: true, crdPack, csrdPack }
+    );
+    assert.equal(r5.error, undefined);
+    assert.equal(r5.character.advancement.resourcePoints, 4);
+    const undone5 = undoAdvancementChoice(r5.character, 0);
+    assert.equal(undone5.character.advancement.resourcePoints, 1);
+  });
+
+  it('enforces once-per-tier other limit and Tier 3+ genre_ability requirement unless GM override is set', () => {
+    let pc = make2026Mage();
+    pc.advancement.xpCurrent = 20;
+
+    // Genre ability blocked at Tier 1 without GM override
+    const blockedGenre = applyAdvancementChoice(
+      pc,
+      { type: 'other', otherKind: 'genre_ability', genreAbilityName: 'Tough' },
+      { paymentMode: 'xp', grantResourcePoint: true, crdPack, csrdPack }
+    );
+    assert.ok(blockedGenre.error);
+
+    // Allowed with GM override at Tier 1
+    const firstOther = applyAdvancementChoice(
+      pc,
+      { type: 'other', otherKind: 'genre_ability', genreAbilityName: 'Tough' },
+      { paymentMode: 'xp', grantResourcePoint: true, gmOverrideOtherLimit: true, crdPack, csrdPack }
+    );
+    assert.equal(firstOther.error, undefined);
+    pc = firstOther.character;
+    assert.ok(pc.abilities.some((a) => a.name === 'Tough'));
+
+    // Second 'other' blocked in same tier without override
+    const blockedSecond = applyAdvancementChoice(
+      pc,
+      { type: 'other', otherKind: 'recovery_bonus' },
+      { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
+    );
+    assert.ok(blockedSecond.error);
+
+    // Second 'other' allowed with GM override
+    const secondOther = applyAdvancementChoice(
+      pc,
+      { type: 'other', otherKind: 'recovery_bonus' },
+      { paymentMode: 'xp', grantResourcePoint: false, gmOverrideOtherLimit: true, crdPack, csrdPack }
+    );
+    assert.equal(secondOther.error, undefined);
+    assert.equal(secondOther.character.recoveries.bonus, 2);
+  });
+
+  it('supports train_ability under skill_training and cleanly reverts isTrained on undo', () => {
+    const pc = make2026Mage();
+    pc.advancement.xpCurrent = 8;
+    const targetAb = pc.abilities.find((a) => !a.isTrained);
+    assert.ok(targetAb);
+
+    const trained = applyAdvancementChoice(
+      pc,
+      { type: 'skill_training', mode: 'train_ability', targetAbilityId: targetAb.id },
+      { paymentMode: 'xp', grantResourcePoint: true, crdPack, csrdPack }
+    );
+    assert.equal(trained.error, undefined);
+    assert.equal(
+      trained.character.abilities.find((a) => a.id === targetAb.id)?.isTrained,
+      true
+    );
+
+    const undone = undoAdvancementChoice(trained.character, 0);
+    assert.equal(undone.error, undefined);
+    assert.equal(
+      undone.character.abilities.find((a) => a.id === targetAb.id)?.isTrained,
+      false
+    );
+  });
 });

@@ -14,6 +14,7 @@ import {
   PROFICIENCY_LABELS,
   SKILL_LEVEL_LABELS,
   clampTier,
+  getAdvancementResourcePoints,
 } from '../../lib/cypherRules';
 import {
   findAbilityByName,
@@ -37,7 +38,7 @@ import {
   resolveCatalogType,
   stripAbilityVersionSuffix,
 } from '../../lib/cypherProgression';
-import { inferSkillStat } from '../../lib/skillAndAbilityRules';
+import { classifyAbilityInteraction, inferSkillStat } from '../../lib/skillAndAbilityRules';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { FocusSkillTree } from './FocusSkillTree';
 
@@ -66,6 +67,11 @@ const OTHER_OPTIONS: Array<{
     kind: 'focus_ability',
     title: 'Focus Ability',
     subtitle: 'Pick a connected node from your Focus skill tree',
+  },
+  {
+    kind: 'genre_ability',
+    title: 'Genre Ability (Tier 3+)',
+    subtitle: 'Choose a genre ability (OG-CRD Tier 3 or higher)',
   },
   {
     kind: 'recovery_bonus',
@@ -120,13 +126,16 @@ export function AdvancementModal({
   const [paymentMode, setPaymentMode] = useState<'xp' | 'gm_advance'>(
     character.advancement.xpCurrent >= 4 ? 'xp' : 'gm_advance'
   );
+  const tierResourcePoints = getAdvancementResourcePoints(character.tier);
   const [grantResourcePoint, setGrantResourcePoint] = useState(true);
+  const [gmOverrideOtherLimit, setGmOverrideOtherLimit] = useState(false);
 
   // Step 1: Selected Advancement Choice
   const standardChoicesTaken = useMemo(
     () => new Set(currentRecord.completedChoices.map((c) => c.type)),
     [currentRecord.completedChoices]
   );
+  const otherTakenThisTier = standardChoicesTaken.has('other');
 
   const firstAvailableChoice = useMemo<AdvancementChoiceType>(() => {
     const order: AdvancementChoiceType[] = [
@@ -138,7 +147,7 @@ export function AdvancementModal({
     ];
     for (const c of order) {
       if (c === 'extra_effort' && character.maxEffort >= 6) continue;
-      if (c === 'other' || !standardChoicesTaken.has(c)) return c;
+      if (!standardChoicesTaken.has(c)) return c;
     }
     return 'other';
   }, [standardChoicesTaken, character.maxEffort]);
@@ -157,18 +166,20 @@ export function AdvancementModal({
   const [edgeStat, setEdgeStat] = useState<StatName>('might');
 
   // Config state: Skill Training
-  const [skillMode, setSkillMode] = useState<'new_skill' | 'upgrade_skill' | 'cancel_inability'>(
-    'new_skill'
-  );
+  const [skillMode, setSkillMode] = useState<
+    'new_skill' | 'upgrade_skill' | 'cancel_inability' | 'train_ability'
+  >('new_skill');
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillStatOverride, setNewSkillStatOverride] = useState<StatName | ''>('');
   const [bypassTierRestriction, setBypassTierRestriction] = useState(false);
   const [targetSkillId, setTargetSkillId] = useState('');
+  const [targetAbilityId, setTargetAbilityId] = useState('');
 
   // Config state: Other
   const [otherKind, setOtherKind] = useState<OtherAdvancementKind>('focus_ability');
   const [otherFocusAbility, setOtherFocusAbility] = useState('');
   const [otherAllowOverride, setOtherAllowOverride] = useState(false);
+  const [otherGenreAbility, setOtherGenreAbility] = useState('');
   const [otherTypeAbility, setOtherTypeAbility] = useState('');
   const [otherTypeSource, setOtherTypeSource] = useState<'type' | 'flavor'>('type');
   const [otherCustomDetail, setOtherCustomDetail] = useState('');
@@ -219,6 +230,15 @@ export function AdvancementModal({
   const inabilities = useMemo(
     () => character.skills.filter((s) => s.level === 'inability'),
     [character.skills]
+  );
+  const trainableAbilities = useMemo(
+    () =>
+      character.abilities.filter((a) => {
+        if (a.isTrained) return false;
+        const mode = classifyAbilityInteraction(a).mode;
+        return mode === 'roll_attack' || mode === 'roll_task';
+      }),
+    [character.abilities]
   );
 
   const matchedCatalogSkill = useMemo(
@@ -310,6 +330,7 @@ export function AdvancementModal({
           targetSkillId:
             targetSkillId ||
             (skillMode === 'cancel_inability' ? inabilities[0]?.id : upgradableSkills[0]?.id),
+          targetAbilityId: targetAbilityId || trainableAbilities[0]?.id,
         };
         break;
       case 'other':
@@ -318,6 +339,7 @@ export function AdvancementModal({
           otherKind,
           focusAbilityName: otherFocusAbility,
           focusSourcePack: catalogFocus?.sourcePack ?? character.sentence.focus.sourcePack,
+          genreAbilityName: otherGenreAbility,
           typeAbilityName: otherTypeAbility,
           typeAbilitySource: otherTypeSource,
           typeAbilitySourcePack:
@@ -332,6 +354,7 @@ export function AdvancementModal({
     const result = applyAdvancementChoice(character, payload, {
       paymentMode,
       grantResourcePoint,
+      gmOverrideOtherLimit,
       crdPack,
       csrdPack,
     });
@@ -535,16 +558,32 @@ export function AdvancementModal({
                     className="accent-amber-500"
                   />
                   <span>
-                    Award <strong className="text-amber-300">+1 Resource Point</strong>{' '}
-                    <span className="text-zinc-500">(2026 rule)</span>
+                    Award{' '}
+                    <strong className="text-amber-300">
+                      +{tierResourcePoints} Resource Point{tierResourcePoints === 1 ? '' : 's'}
+                    </strong>{' '}
+                    <span className="text-zinc-500">(OG-CRD T{character.tier})</span>
                   </span>
                 </label>
               </div>
 
               {/* 5 Advancement Option Cards */}
               <div className="space-y-1.5">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
-                  1. Choose Advancement Type
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+                    1. Choose Advancement Type
+                  </div>
+                  {(otherTakenThisTier || character.tier < 3) && (
+                    <label className="flex items-center gap-1.5 text-[10px] text-amber-300/90 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={gmOverrideOtherLimit}
+                        onChange={(e) => setGmOverrideOtherLimit(e.target.checked)}
+                        className="accent-amber-500"
+                      />
+                      <span>GM Override (allow extra Other / early Genre Ability)</span>
+                    </label>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {(
@@ -556,9 +595,10 @@ export function AdvancementModal({
                       'other',
                     ] as AdvancementChoiceType[]
                   ).map((choice) => {
-                    const taken = choice !== 'other' && standardChoicesTaken.has(choice);
+                    const taken = standardChoicesTaken.has(choice);
+                    const otherBlocked = choice === 'other' && otherTakenThisTier && !gmOverrideOtherLimit;
                     const effortMaxed = choice === 'extra_effort' && character.maxEffort >= 6;
-                    const disabled = taken || effortMaxed;
+                    const disabled = (choice !== 'other' && taken) || otherBlocked || effortMaxed;
                     const active = selectedChoice === choice && !disabled;
                     return (
                       <button
@@ -582,7 +622,11 @@ export function AdvancementModal({
                           {taken && <span className="text-emerald-400 text-[10px]">✓</span>}
                         </div>
                         <div className="text-[10px] text-zinc-500 mt-0.5 leading-tight">
-                          {effortMaxed ? 'Already at max (6)' : ADVANCEMENT_LABELS[choice].title}
+                          {effortMaxed
+                            ? 'Already at max (6)'
+                            : otherBlocked
+                              ? 'Taken this tier (once/tier)'
+                              : ADVANCEMENT_LABELS[choice].title}
                         </div>
                       </button>
                     );
@@ -744,6 +788,24 @@ export function AdvancementModal({
                       >
                         Cancel Inability ({inabilities.length})
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSkillMode('train_ability');
+                          if (!targetAbilityId && trainableAbilities[0]) {
+                            setTargetAbilityId(trainableAbilities[0].id);
+                          }
+                        }}
+                        disabled={trainableAbilities.length === 0}
+                        className={`px-2.5 py-1 rounded border text-[11px] font-bold disabled:opacity-40 ${
+                          skillMode === 'train_ability'
+                            ? 'bg-violet-600/30 border-violet-500 text-violet-100'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                        }`}
+                        title="OG-CRD: Train in one of your abilities that requires a roll (+1 step ease)"
+                      >
+                        Train Ability ({trainableAbilities.length})
+                      </button>
                     </div>
 
                     {skillMode === 'new_skill' && (
@@ -873,6 +935,37 @@ export function AdvancementModal({
                         })}
                       </div>
                     )}
+
+                    {skillMode === 'train_ability' && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] text-zinc-400">
+                          OG-CRD allows spending Skill Training to become trained in an ability that
+                          requires a roll (+1 step ease when using it).
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto">
+                          {trainableAbilities.map((ab) => {
+                            const selected = (targetAbilityId || trainableAbilities[0]?.id) === ab.id;
+                            return (
+                              <button
+                                key={ab.id}
+                                type="button"
+                                onClick={() => setTargetAbilityId(ab.id)}
+                                className={`p-2 rounded border text-left text-xs transition-colors ${
+                                  selected
+                                    ? 'bg-violet-950/55 border-violet-500 text-zinc-100'
+                                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-600'
+                                }`}
+                              >
+                                <div className="font-bold">{ab.name}</div>
+                                <div className="text-[10px] text-emerald-300">
+                                  Grants +1 step ease on rolls with this ability
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -956,6 +1049,49 @@ export function AdvancementModal({
                             />
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {otherKind === 'genre_ability' && (
+                      <div className="space-y-2">
+                        {character.tier < 3 && !gmOverrideOtherLimit && (
+                          <div className="p-2 rounded bg-amber-950/50 border border-amber-700/70 text-[11px] text-amber-200">
+                            Per OG-CRD, Genre Abilities require <strong>Tier 3+</strong>. Enable{' '}
+                            <strong>GM Override</strong> above to pick one earlier.
+                          </div>
+                        )}
+                        <p className="text-[11px] text-zinc-400">
+                          Search or enter a Genre ability from the OG-CRD catalog:
+                        </p>
+                        <input
+                          value={otherGenreAbility}
+                          onChange={(e) => setOtherGenreAbility(e.target.value)}
+                          list="adv-genre-abilities-list"
+                          placeholder="Search or enter genre ability name…"
+                          className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                        />
+                        <datalist id="adv-genre-abilities-list">
+                          {(crdPack?.abilities ?? []).map((a) => (
+                            <option key={a.id} value={a.name} />
+                          ))}
+                        </datalist>
+                        {otherGenreAbility.trim() && (() => {
+                          const found = crdPack
+                            ? findAbilityByName(otherGenreAbility.trim(), 'crd_2026', crdPack, csrdPack)
+                            : undefined;
+                          if (!found) return null;
+                          return (
+                            <div className="p-2 rounded bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 space-y-0.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <strong className="text-zinc-100">{found.name}</strong>
+                                <span className="text-[10px] text-violet-300">
+                                  {formatAbilityCost(found)} · {formatActionTimingLabel(found.actionType)}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-zinc-400">{found.summary}</p>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -1397,7 +1533,7 @@ export function AdvancementModal({
               ) : (
                 <span>
                   {paymentMode === 'xp' ? 'Costs 4 XP' : 'Free GM Advance (0 XP)'}
-                  {grantResourcePoint ? ' · Grants +1 RP' : ''}
+                  {grantResourcePoint ? ` · Grants +${tierResourcePoints} RP` : ''}
                 </span>
               )
             ) : (
