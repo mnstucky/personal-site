@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { NpcTarget, NpcTargetKind } from '../../types/cypher';
 import { createNpcTarget, getDifficultyMeta } from '../../lib/cypherRules';
 
+import { ModalShell } from './ui/ModalShell';
+
 interface NpcCreateModalProps {
   onClose: () => void;
   onCreate: (npc: NpcTarget) => void;
@@ -29,13 +31,9 @@ export function NpcCreateModal({ onClose, onCreate }: NpcCreateModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
-      onClick={onClose}
-    >
+    <ModalShell onClose={onClose} ariaLabel="New Target">
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100 overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
@@ -158,6 +156,6 @@ export function NpcCreateModal({ onClose, onCreate }: NpcCreateModalProps) {
           </div>
         </div>
       </form>
-    </div>
+    </ModalShell>
   );
 }

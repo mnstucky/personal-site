@@ -1,6 +1,5 @@
 'use client';
 
-import { useEffect } from 'react';
 import type { CypherCharacter } from '../../types/cypher';
 import type { CypherCatalogPack } from '../../types/cypherCatalog';
 import {
@@ -8,6 +7,7 @@ import {
   resolveCatalogFocus,
 } from '../../lib/cypherProgression';
 import { FocusSkillTree } from './FocusSkillTree';
+import { ModalShell } from './ui/ModalShell';
 
 interface FocusTreeModalProps {
   character: CypherCharacter;
@@ -26,27 +26,15 @@ export function FocusTreeModal({
   onClose,
   onOpenAdvance,
 }: FocusTreeModalProps) {
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
-
   const catalogFocus = resolveCatalogFocus(character.sentence.focus, crdPack, csrdPack);
   const { ownedFocusAbilityNames, typeGrantedAbilityNames } =
     getCharacterFocusOwnership(character);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Focus Skill Tree — ${character.sentence.focus.name}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={`Focus Skill Tree — ${character.sentence.focus.name}`}
+      backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
     >
       <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden">
         {/* Header */}
@@ -127,6 +115,6 @@ export function FocusTreeModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

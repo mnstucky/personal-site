@@ -17,6 +17,8 @@ import {
   makeId,
 } from '../../lib/cypherRules';
 
+import { ModalShell } from './ui/ModalShell';
+
 interface NpcDefenseModalProps {
   npc: NpcTarget;
   characters: CypherCharacter[];
@@ -184,14 +186,8 @@ export function NpcDefenseModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell onClose={onClose} ariaLabel={`Call for defense roll — ${npc.name}`}>
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -539,6 +535,6 @@ export function NpcDefenseModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

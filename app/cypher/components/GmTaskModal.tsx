@@ -16,6 +16,8 @@ import {
   getDifficultyMeta,
   makeId,
 } from '../../lib/cypherRules';
+import { STAT_META } from '../constants';
+import { ModalShell } from './ui/ModalShell';
 
 interface GmTaskModalProps {
   characters: CypherCharacter[];
@@ -33,27 +35,6 @@ interface GmTaskModalProps {
     awardXp: boolean;
   }) => void;
 }
-
-const STAT_META: Record<StatName, { label: string; color: string; bg: string; border: string }> = {
-  might: {
-    label: 'Might',
-    color: 'text-orange-400',
-    bg: 'bg-orange-500/10',
-    border: 'border-orange-500/60',
-  },
-  speed: {
-    label: 'Speed',
-    color: 'text-emerald-400',
-    bg: 'bg-emerald-500/10',
-    border: 'border-emerald-500/60',
-  },
-  intellect: {
-    label: 'Intellect',
-    color: 'text-sky-400',
-    bg: 'bg-sky-500/10',
-    border: 'border-sky-500/60',
-  },
-};
 
 export function GmTaskModal({
   characters,
@@ -228,14 +209,8 @@ export function GmTaskModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell onClose={onClose} ariaLabel={tab === 'intrusion' ? 'Trigger GM Intrusion' : 'Request GM Task'}>
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
           <div className="flex items-center gap-3">
@@ -754,6 +729,6 @@ export function GmTaskModal({
           </div>
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }

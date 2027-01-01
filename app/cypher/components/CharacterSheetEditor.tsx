@@ -45,6 +45,10 @@ import {
   catalogSkillToSkillEntry,
 } from '../../lib/cypherCatalog';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
+import {
+  EDITOR_INPUT_CLS as inputCls,
+  needsLegacyCatalog as checkNeedsLegacyCatalog,
+} from '../constants';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import {
   CatalogPickerModal,
@@ -94,12 +98,7 @@ export function CharacterSheetEditor({
     () => character ?? createDefaultCypherCharacter()
   );
   const [pickerKind, setPickerKind] = useState<CatalogPickerKind | null>(null);
-  const needsLegacyCatalog =
-    form.sentence.focus.sourcePack === 'csrd_2015' ||
-    form.sentence.type.sourcePack === 'csrd_2015' ||
-    form.sentence.descriptor.sourcePack === 'csrd_2015' ||
-    form.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
-    Boolean(form.sentence.flavor);
+  const needsLegacyCatalog = checkNeedsLegacyCatalog(form);
   const { crdPack, csrdPack } = useCypherCatalog(needsLegacyCatalog);
   const sheetMods = computeCharacterSheetModifiers(form, { crdPack, csrdPack });
 
@@ -2213,9 +2212,6 @@ export function CharacterSheetEditor({
     </form>
   );
 }
-
-const inputCls =
-  'w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-violet-500 transition-colors';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
