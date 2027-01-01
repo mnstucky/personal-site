@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { NPCS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { NpcTarget } from '@/app/types/cypher';
 
@@ -7,6 +8,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
@@ -33,6 +37,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
@@ -72,6 +79,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });

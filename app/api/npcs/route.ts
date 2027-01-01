@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { NPCS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { NpcTarget } from '@/app/types/cypher';
 
 export async function GET() {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const db = getDb();
     const snapshot = await db.collection(NPCS_COLLECTION).get();
     const npcs: NpcTarget[] = snapshot.docs.map((doc) => ({
@@ -20,6 +24,9 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const body = (await request.json()) as Partial<NpcTarget>;
     if (!body?.name?.trim()) {
       return NextResponse.json({ error: 'NPC name is required.' }, { status: 400 });

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { GM_TASKS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { CoopAction, GmTask, GmTaskSubmission } from '@/app/types/cypher';
 
@@ -13,6 +14,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
@@ -39,6 +43,9 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     if (!id) {
       return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });

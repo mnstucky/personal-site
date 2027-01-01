@@ -24,10 +24,10 @@ import {
   RECOVERY_DURATION_LABELS,
   RECOVERY_LINKED_LABELS,
   SKILL_LEVEL_LABELS,
-  SHIELD_MAX_WOUNDS,
   clampTier,
   createDefaultCypherCharacter,
   deriveShieldStatus,
+  getShieldMaxWounds,
   getShieldWounds,
   getWeaponActionReminder,
   getWeaponAttackMode,
@@ -1393,16 +1393,17 @@ export function CharacterSheetEditor({
           ))}
 
           {form.inventory.shields.map((s, i) => {
-            const wounds = getShieldWounds(s);
-            const status = deriveShieldStatus(wounds);
+            const shieldMaxWounds = getShieldMaxWounds(form);
+            const wounds = getShieldWounds(s, shieldMaxWounds);
+            const status = deriveShieldStatus(wounds, shieldMaxWounds);
             const updateCount = (sev: 'minor' | 'moderate' | 'major', nextVal: number) => {
-              const clamped = Math.max(0, Math.min(SHIELD_MAX_WOUNDS[sev], nextVal));
+              const clamped = Math.max(0, Math.min(shieldMaxWounds[sev], nextVal));
               updateShieldAt(i, (shd) => {
-                const nextWounds = { ...getShieldWounds(shd), [sev]: clamped };
+                const nextWounds = { ...getShieldWounds(shd, shieldMaxWounds), [sev]: clamped };
                 return {
                   ...shd,
                   wounds: nextWounds,
-                  status: deriveShieldStatus(nextWounds),
+                  status: deriveShieldStatus(nextWounds, shieldMaxWounds),
                 };
               });
             };
@@ -1462,7 +1463,7 @@ export function CharacterSheetEditor({
                   {(['minor', 'moderate', 'major'] as const).map((sev) => (
                     <div key={sev} className="flex items-center gap-1">
                       <span className="capitalize">{sev}:</span>
-                      {Array.from({ length: SHIELD_MAX_WOUNDS[sev] }).map((_, idx) => {
+                      {Array.from({ length: shieldMaxWounds[sev] }).map((_, idx) => {
                         const filled = idx < wounds[sev];
                         return (
                           <button

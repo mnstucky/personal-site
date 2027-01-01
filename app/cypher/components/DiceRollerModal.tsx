@@ -406,13 +406,13 @@ export function DiceRollerModal({
   };
 
   const togglePresetModifier = (modLabel: string, modSteps: number) => {
-    setSelectedPresetModLabels((prev) => {
-      const has = prev.includes(modLabel);
-      // Note: PRESET_GM_MODIFIERS uses positive steps for hinder, negative for ease;
-      // extraSituational uses positive for ease, negative for hinder.
-      setExtraSituational((curr) => (has ? curr + modSteps : curr - modSteps));
-      return has ? prev.filter((l) => l !== modLabel) : [...prev, modLabel];
-    });
+    const has = selectedPresetModLabels.includes(modLabel);
+    setSelectedPresetModLabels((prev) =>
+      has ? prev.filter((l) => l !== modLabel) : [...prev, modLabel]
+    );
+    // Note: PRESET_GM_MODIFIERS uses positive steps for hinder, negative for ease;
+    // extraSituational uses positive for ease, negative for hinder.
+    setExtraSituational((curr) => (has ? curr + modSteps : curr - modSteps));
   };
 
   const selectedTarget =

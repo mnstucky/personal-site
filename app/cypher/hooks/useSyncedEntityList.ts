@@ -168,20 +168,21 @@ export function useSyncedEntityList<T extends { id: string }>({
       }
     }
 
-    setItems((prev) => {
-      if (source === 'snapshot' || source === 'poll') {
-        for (const existing of prev) {
-          if (!snapshotIds.has(existing.id) && !queue.hasPending(existing.id)) {
-            queue.cancel(existing.id);
-          }
+    if (source === 'snapshot' || source === 'poll') {
+      for (const existing of itemsRef.current) {
+        if (!snapshotIds.has(existing.id) && !queue.hasPending(existing.id)) {
+          queue.cancel(existing.id);
         }
       }
-      return mergeEntitySnapshot(prev, data, {
+    }
+
+    setItems((prev) =>
+      mergeEntitySnapshot(prev, data, {
         isPending: (id) => queue.hasPending(id),
         isDeleting: (id) => deletingIdsRef.current.has(id),
         sort: sortFn,
-      });
-    });
+      })
+    );
 
     setIsLoading(false);
 
