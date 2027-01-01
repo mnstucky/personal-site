@@ -25,6 +25,8 @@ import {
 import { useArtifactCatalog } from '../hooks/useArtifactCatalog';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 
+import { ModalShell } from './ui/ModalShell';
+
 export type CatalogPickerKind =
   | 'descriptor'
   | 'species'
@@ -266,14 +268,12 @@ export function CatalogPickerModal({
   }, [kind, artifactPack, artifactGenrePack, artifactSubcategory, q]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
-      onClick={onClose}
+    <ModalShell
+      onClose={onClose}
+      ariaLabel={TITLES[kind]}
+      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
     >
-      <div
-        className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-lg bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden text-xs"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-lg bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden text-xs">
         {/* Header */}
         <div className="px-3 py-2.5 bg-zinc-800 border-b border-zinc-700 flex items-center justify-between gap-2">
           <h3 className="font-bold text-sm text-zinc-100">{TITLES[kind]}</h3>
@@ -1054,6 +1054,6 @@ export function CatalogPickerModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

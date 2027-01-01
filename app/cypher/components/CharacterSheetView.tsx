@@ -85,11 +85,13 @@ import {
   getSkillRollRole,
   inferSkillStat,
 } from '../../lib/skillAndAbilityRules';
+import { STAT_META as STAT_CONFIG, needsLegacyCatalog as checkNeedsLegacyCatalog } from '../constants';
 import { useCypherCatalog, useOgCrdReference } from '../hooks/useCypherCatalog';
 import { AdvancementModal } from './AdvancementModal';
 import { FocusTreeModal } from './FocusTreeModal';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 import { CatalogPickerModal } from './CatalogPickerModal';
+import { ModalShell } from './ui/ModalShell';
 import type { CypherKind, CypherPowerTier } from '../../types/cypher';
 
 interface CharacterSheetViewProps {
@@ -102,30 +104,6 @@ interface CharacterSheetViewProps {
   onAddCoopAction?: (taskId: string, action: CoopAction) => void;
   onCancelTask?: (taskId: string) => void;
 }
-
-const STAT_CONFIG: Record<
-  StatName,
-  { label: string; color: string; bar: string; border: string }
-> = {
-  might: {
-    label: 'Might',
-    color: 'text-orange-400',
-    bar: 'bg-orange-400',
-    border: 'border-orange-500/40',
-  },
-  speed: {
-    label: 'Speed',
-    color: 'text-emerald-400',
-    bar: 'bg-emerald-400',
-    border: 'border-emerald-500/40',
-  },
-  intellect: {
-    label: 'Intellect',
-    color: 'text-sky-400',
-    bar: 'bg-sky-400',
-    border: 'border-sky-500/40',
-  },
-};
 
 const DEFENSE_KINDS: DefenseKind[] = [
   'block',
@@ -146,14 +124,9 @@ export function CharacterSheetView({
 }: CharacterSheetViewProps) {
   const [showFocusTreeModal, setShowFocusTreeModal] = useState(false);
   const [advanceModalMode, setAdvanceModalMode] = useState<'advance' | 'tier_up' | null>(null);
-  const needsLegacyCatalog =
-    character.sentence.focus.sourcePack === 'csrd_2015' ||
-    character.sentence.type.sourcePack === 'csrd_2015' ||
-    character.sentence.descriptor.sourcePack === 'csrd_2015' ||
-    character.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
-    Boolean(character.sentence.flavor) ||
-    ((showFocusTreeModal || advanceModalMode !== null) &&
-      !character.sentence.focus.id?.startsWith('crd_'));
+  const needsLegacyCatalog = checkNeedsLegacyCatalog(character, {
+    checkFocusFallback: showFocusTreeModal || advanceModalMode !== null,
+  });
   const { crdPack, csrdPack, isLoadingCrd, isLoadingCsrd } = useCypherCatalog(needsLegacyCatalog);
   const [pendingRecovery, setPendingRecovery] = useState<{
     slotId: string;
@@ -500,15 +473,6 @@ export function CharacterSheetView({
   };
 
   // --- Recovery Rolls ---
-  useEffect(() => {
-    if (!pendingRecovery) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPendingRecovery(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingRecovery]);
-
   const handleUseRecovery = (slot: EffectiveRecoverySlot) => {
     if (slot.used || slot.disabledBySource) return;
     const d6 = rollD6();
@@ -1144,7 +1108,6 @@ export function CharacterSheetView({
         sheetMods={sheetMods}
         pendingTasks={pendingTasks}
         focusedTask={focusedTask}
-        statConfig={STAT_CONFIG}
         allCharacters={allCharacters}
         onAddCoopAction={onAddCoopAction}
         onSelectFocusedTask={setFocusedTaskId}
@@ -3508,17 +3471,11 @@ export function CharacterSheetView({
       )}
 
       {pendingRecovery && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${pendingRecovery.label} recovery roll result`}
-          onClick={() => setPendingRecovery(null)}
+        <ModalShell
+          onClose={() => setPendingRecovery(null)}
+          ariaLabel={`${pendingRecovery.label} recovery roll result`}
         >
-          <div
-            className="w-full max-w-md rounded-xl bg-zinc-900 border border-emerald-700/70 shadow-2xl p-4 space-y-3 text-xs"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="w-full max-w-md rounded-xl bg-zinc-900 border border-emerald-700/70 shadow-2xl p-4 space-y-3 text-xs">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">
@@ -3678,7 +3635,7 @@ export function CharacterSheetView({
               </div>
             </div>
           </div>
-        </div>
+        </ModalShell>
       )}
     </>
   );

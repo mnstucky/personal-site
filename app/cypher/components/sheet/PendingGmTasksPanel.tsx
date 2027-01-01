@@ -7,7 +7,6 @@ import {
   CypherCharacter,
   DiceRollPreset,
   GmTask,
-  StatName,
 } from '../../../types/cypher';
 import {
   COOP_ACTION_LABELS,
@@ -20,12 +19,7 @@ import {
 import { getInitiativeSummary } from '../../../lib/enablerModifiers';
 import type { ComputedSheetModifiers } from '../../../lib/sheetModifiers';
 
-interface StatDisplayMeta {
-  label: string;
-  color: string;
-  bar: string;
-  border: string;
-}
+import { STAT_META } from '../../constants';
 
 interface PendingGmTasksPanelProps {
   character: CypherCharacter;
@@ -33,7 +27,6 @@ interface PendingGmTasksPanelProps {
   allCharacters?: CypherCharacter[];
   pendingTasks: GmTask[];
   focusedTask: GmTask | null;
-  statConfig: Record<StatName, StatDisplayMeta>;
   onSelectFocusedTask: (taskId: string) => void;
   onOpenRoller: (preset: DiceRollPreset) => void;
   onAddCoopAction?: (taskId: string, action: CoopAction) => void;
@@ -46,7 +39,6 @@ export function PendingGmTasksPanel({
   allCharacters = [],
   pendingTasks,
   focusedTask,
-  statConfig,
   onSelectFocusedTask,
   onOpenRoller,
   onAddCoopAction,
@@ -118,7 +110,7 @@ export function PendingGmTasksPanel({
       <div className="divide-y divide-amber-800/30">
         {pendingTasks.map((task) => {
           const isFocused = focusedTask?.id === task.id;
-          const taskStatCfg = statConfig[task.stat];
+          const taskStatCfg = STAT_META[task.stat];
           const modTotal = task.gmModifiers.reduce((sum, m) => sum + m.steps, 0);
           const isDefenseTask = task.taskType.startsWith('defense_');
           const isInitiativeTask = task.taskType === 'initiative';

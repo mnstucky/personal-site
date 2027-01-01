@@ -43,11 +43,13 @@ import {
   getMatchingNoGmiRules,
 } from '../../lib/sheetModifiers';
 import { getMatchingSkillsForRoll } from '../../lib/skillAndAbilityRules';
+import { STAT_LABELS, STAT_META, needsLegacyCatalog } from '../constants';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import {
   DiceRollOutcomeState,
   DiceRollerResultOverlay,
 } from './DiceRollerResultOverlay';
+import { ModalShell } from './ui/ModalShell';
 
 interface DiceRollerModalProps {
   character: CypherCharacter;
@@ -59,33 +61,6 @@ interface DiceRollerModalProps {
   onUpdateCharacter: (updated: CypherCharacter) => void;
   onResolveTask?: (taskId: string, submission: GmTaskSubmission) => void;
 }
-
-const STAT_META: Record<StatName, { label: string; color: string; ring: string; bg: string }> = {
-  might: {
-    label: 'Might',
-    color: 'text-orange-400',
-    ring: 'border-orange-500/60',
-    bg: 'bg-orange-500/10',
-  },
-  speed: {
-    label: 'Speed',
-    color: 'text-emerald-400',
-    ring: 'border-emerald-500/60',
-    bg: 'bg-emerald-500/10',
-  },
-  intellect: {
-    label: 'Intellect',
-    color: 'text-sky-400',
-    ring: 'border-sky-500/60',
-    bg: 'bg-sky-500/10',
-  },
-};
-
-const STAT_LABELS: Record<StatName, string> = {
-  might: STAT_META.might.label,
-  speed: STAT_META.speed.label,
-  intellect: STAT_META.intellect.label,
-};
 
 export function DiceRollerModal({
   character,
@@ -188,12 +163,7 @@ export function DiceRollerModal({
   const [enablerOverrides, setEnablerOverrides] = useState<Record<string, boolean>>({});
   const [xpSpentOnTaskLuckyShot, setXpSpentOnTaskLuckyShot] = useState<boolean>(false);
 
-  const usesLegacyCatalog =
-    character.sentence.descriptor?.sourcePack === 'csrd_2015' ||
-    character.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
-    character.sentence.type?.sourcePack === 'csrd_2015' ||
-    character.sentence.focus?.sourcePack === 'csrd_2015' ||
-    character.abilities.some((a) => a.sourcePack === 'csrd_2015');
+  const usesLegacyCatalog = needsLegacyCatalog(character);
   const { crdPack, csrdPack } = useCypherCatalog(usesLegacyCatalog);
 
   const isDefenseRoll = preset?.kind === 'defense' || !!activeDefenseKind;
@@ -1387,14 +1357,8 @@ export function DiceRollerModal({
   if (!preset) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
-      onClick={onClose}
-    >
-      <div
-        className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalShell onClose={onClose} ariaLabel={label || 'Dice Roller'}>
+      <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl text-zinc-100">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-4 py-3 bg-zinc-800/80 border-b border-zinc-700">
           <div className="flex-1 min-w-0">
@@ -2518,6 +2482,6 @@ export function DiceRollerModal({
           />
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }

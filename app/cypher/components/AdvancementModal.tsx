@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   AdvancementChoiceType,
   CypherCharacter,
@@ -43,7 +43,9 @@ import {
 import { classifyAbilityInteraction, inferSkillStat } from '../../lib/skillAndAbilityRules';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { useOgCrdReference } from '../hooks/useCypherCatalog';
+import { STAT_LIST } from '../constants';
 import { FocusSkillTree } from './FocusSkillTree';
+import { ModalShell } from './ui/ModalShell';
 
 interface AdvancementModalProps {
   character: CypherCharacter;
@@ -54,12 +56,6 @@ interface AdvancementModalProps {
   onUpdate: (updated: CypherCharacter, notice?: string) => void;
   onClose: () => void;
 }
-
-const STAT_LIST: Array<{ key: StatName; label: string; accent: string }> = [
-  { key: 'might', label: 'Might', accent: 'text-orange-400' },
-  { key: 'speed', label: 'Speed', accent: 'text-emerald-400' },
-  { key: 'intellect', label: 'Intellect', accent: 'text-sky-400' },
-];
 
 const OTHER_OPTIONS: Array<{
   kind: OtherAdvancementKind;
@@ -201,14 +197,6 @@ export function AdvancementModal({
   >([]);
   const [tierUpTypeSearch, setTierUpTypeSearch] = useState('');
   const [showLegacyRoadmap, setShowLegacyRoadmap] = useState(false);
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
 
   const catalogFocus = useMemo(
     () => resolveCatalogFocus(character.sentence.focus, crdPack, csrdPack),
@@ -464,14 +452,10 @@ export function AdvancementModal({
   );
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Character Advancement"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      onClose={onClose}
+      ariaLabel="Character Advancement"
+      backdropClassName="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
     >
       <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden">
         {/* Header */}
@@ -663,7 +647,7 @@ export function AdvancementModal({
                       </span>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {STAT_LIST.map(({ key, label, accent }) => {
+                      {STAT_LIST.map(({ key, label, color }) => {
                         const baseMax = character.stats[key].maxPool;
                         const added = poolAlloc[key];
                         return (
@@ -672,7 +656,7 @@ export function AdvancementModal({
                             className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between"
                           >
                             <div>
-                              <div className={`text-xs font-bold ${accent}`}>{label}</div>
+                              <div className={`text-xs font-bold ${color}`}>{label}</div>
                               <div className="text-[11px] text-zinc-400 mt-0.5">
                                 {baseMax} →{' '}
                                 <strong className="text-zinc-100">{baseMax + added}</strong>
@@ -709,7 +693,7 @@ export function AdvancementModal({
                 {/* Moving Toward Perfection (+1 Edge) */}
                 {selectedChoice === 'move_toward_perfection' && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {STAT_LIST.map(({ key, label, accent }) => {
+                    {STAT_LIST.map(({ key, label, color }) => {
                       const active = edgeStat === key;
                       const currEdge = character.stats[key].edge;
                       return (
@@ -723,7 +707,7 @@ export function AdvancementModal({
                               : 'bg-zinc-900 border-zinc-800 hover:border-zinc-600'
                           }`}
                         >
-                          <div className={`text-xs font-bold ${accent}`}>{label} Edge</div>
+                          <div className={`text-xs font-bold ${color}`}>{label} Edge</div>
                           <div className="text-sm font-bold text-zinc-100 mt-1">
                             {currEdge} → {currEdge + 1}
                           </div>
@@ -1651,6 +1635,6 @@ export function AdvancementModal({
           </div>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

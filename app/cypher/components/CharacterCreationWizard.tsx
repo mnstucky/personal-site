@@ -28,6 +28,7 @@ import {
   mergeCatalogEntries,
 } from '../../lib/cypherCatalog';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
+import { WIZARD_INPUT_CLS as inputCls } from '../constants';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import { FocusSkillTree } from './FocusSkillTree';
 
@@ -46,9 +47,6 @@ const STEP_LABELS: Array<{ id: WizardStep; title: string }> = [
   { id: 5, title: 'Focus' },
   { id: 6, title: 'Skills & Review' },
 ];
-
-const inputCls =
-  'w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-violet-500';
 
 export function CharacterCreationWizard({
   onCreate,
