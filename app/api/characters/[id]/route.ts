@@ -11,7 +11,6 @@ import {
   toCharacterDocument,
   toCypherCharacter,
 } from '@/app/lib/characters';
-import type { LegacyCharacterRow } from '@/app/types/cypher';
 
 export async function GET(
   _request: Request,
@@ -119,7 +118,7 @@ export async function PUT(
     }
 
     // Legacy update fallback: merge onto existing document and normalize to 2026 shape.
-    const updates: Partial<LegacyCharacterRow> & Record<string, unknown> = {
+    const updates: Record<string, unknown> = {
       updatedAt: now,
     };
 
