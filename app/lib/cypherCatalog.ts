@@ -356,6 +356,7 @@ export function applyDescriptorToCharacter(
     chosenSkill?: string;
     isSecondary?: boolean;
     crdPack?: CypherCatalogPack;
+    previousDescriptor?: CatalogDescriptor;
   }
 ): CypherCharacter {
   const nextStats = {
@@ -363,6 +364,50 @@ export function applyDescriptorToCharacter(
     speed: { ...character.stats.speed },
     intellect: { ...character.stats.intellect },
   };
+
+  let nextSkills = [...character.skills];
+  let nextGear = [...character.inventory.gear];
+  let nextRecoveryBonus = character.recoveries.bonus;
+
+  // Revert previous descriptor's deterministic bonuses when swapping in Edit Mode
+  const prevDesc = options?.previousDescriptor;
+  if (prevDesc) {
+    if (prevDesc.poolBonus.kind === 'single' && prevDesc.poolBonus.stats?.[0]) {
+      const stat = prevDesc.poolBonus.stats[0];
+      const amt = prevDesc.poolBonus.amount ?? 2;
+      nextStats[stat].maxPool = Math.max(1, nextStats[stat].maxPool - amt);
+      nextStats[stat].currentPool = Math.max(
+        0,
+        Math.min(nextStats[stat].maxPool, nextStats[stat].currentPool - amt)
+      );
+    } else if (prevDesc.poolBonus.kind === 'modifiers' && prevDesc.poolBonus.modifiers) {
+      for (const stat of ['might', 'speed', 'intellect'] as StatName[]) {
+        const delta = prevDesc.poolBonus.modifiers[stat] ?? 0;
+        if (delta !== 0) {
+          nextStats[stat].maxPool = Math.max(1, nextStats[stat].maxPool - delta);
+          nextStats[stat].currentPool = Math.max(
+            0,
+            Math.min(nextStats[stat].maxPool, nextStats[stat].currentPool - delta)
+          );
+        }
+      }
+    }
+    if (prevDesc.recoveryBonus) {
+      nextRecoveryBonus = Math.max(0, nextRecoveryBonus - prevDesc.recoveryBonus);
+    }
+    const prevSkillNames = new Set(
+      [...(prevDesc.skills ?? []), ...(prevDesc.inabilities ?? [])].map((s) =>
+        s.trim().toLowerCase()
+      )
+    );
+    if (prevSkillNames.size > 0) {
+      nextSkills = nextSkills.filter((sk) => !prevSkillNames.has(sk.name.trim().toLowerCase()));
+    }
+    if (prevDesc.equipment?.length) {
+      const prevGearNames = new Set(prevDesc.equipment.map((g) => g.trim().toLowerCase()));
+      nextGear = nextGear.filter((g) => !prevGearNames.has(g.name.trim().toLowerCase()));
+    }
+  }
 
   if (descriptor.poolBonus.kind === 'single' && descriptor.poolBonus.stats?.[0]) {
     const stat = descriptor.poolBonus.stats[0];
@@ -384,25 +429,75 @@ export function applyDescriptorToCharacter(
     }
   }
 
-  const nextSkills = [...character.skills];
-  if (options?.chosenSkill?.trim()) {
-    const flags = options.crdPack
-      ? isSkillNameCombatOrRestricted(options.chosenSkill, options.crdPack)
+  const pushUniqueDescSkill = (raw: string, level: SkillEntry['level']) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (nextSkills.some((s) => s.name.trim().toLowerCase() === trimmed.toLowerCase() && s.level === level)) {
+      return;
+    }
+    const flags = options?.crdPack
+      ? isSkillNameCombatOrRestricted(trimmed, options.crdPack)
       : { isCombat: false, isTierRestricted: false };
     nextSkills.push({
       id: makeId('sk'),
-      name: options.chosenSkill.trim(),
-      level: 'trained',
+      name: trimmed,
+      level,
       isCombatSkill: flags.isCombat,
       isTierRestricted: flags.isTierRestricted,
     });
+  };
+
+  if (options?.chosenSkill?.trim()) {
+    pushUniqueDescSkill(options.chosenSkill, 'trained');
+  }
+  if (descriptor.skills?.length) {
+    for (const s of descriptor.skills) {
+      pushUniqueDescSkill(s, 'trained');
+    }
+  }
+  if (descriptor.inabilities?.length) {
+    for (const s of descriptor.inabilities) {
+      pushUniqueDescSkill(s, 'inability');
+    }
   }
 
-  const nextGear = [...character.inventory.gear];
   if (descriptor.equipment?.length) {
+    const existingGear = new Set(nextGear.map((g) => g.name.trim().toLowerCase()));
     for (const eq of descriptor.equipment) {
-      nextGear.push(makeGearFromText(eq));
+      if (!existingGear.has(eq.trim().toLowerCase())) {
+        nextGear.push(makeGearFromText(eq));
+        existingGear.add(eq.trim().toLowerCase());
+      }
     }
+  }
+
+  const prevNoteLines = (character.notes ?? '')
+    .split('\n')
+    .filter((line) => {
+      if (!prevDesc) return true;
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      if (trimmed.startsWith(`${prevDesc.name} — `)) return false;
+      if (trimmed.includes(`[Converted → 2026] ${prevDesc.name} `)) return false;
+      return true;
+    });
+  const appendUniqueNote = (line: string) => {
+    if (!prevNoteLines.some((l) => l.trim() === line.trim())) {
+      prevNoteLines.push(line);
+    }
+  };
+  if (descriptor.armorBonus) {
+    appendUniqueNote(
+      `[Converted → 2026] ${descriptor.name} legacy +${descriptor.armorBonus} Armor → apply as +${descriptor.armorBonus} Block (Might) ease (GM override available).`
+    );
+  }
+  if (descriptor.specialPool) {
+    appendUniqueNote(
+      `${descriptor.name} — ${descriptor.specialPool.name} Pool: ${descriptor.specialPool.max} pts (spend before other Pools; refreshes on recovery).`
+    );
+  }
+  for (const tr of descriptor.traits ?? []) {
+    appendUniqueNote(`${descriptor.name} — ${tr.label}: ${tr.text}`);
   }
 
   const ref = {
@@ -419,7 +514,7 @@ export function applyDescriptorToCharacter(
     stats: nextStats,
     recoveries: {
       ...character.recoveries,
-      bonus: character.recoveries.bonus + (descriptor.recoveryBonus ?? 0),
+      bonus: nextRecoveryBonus + (descriptor.recoveryBonus ?? 0),
     },
     sentence: {
       ...character.sentence,
@@ -430,6 +525,7 @@ export function applyDescriptorToCharacter(
       ...character.inventory,
       gear: nextGear,
     },
+    notes: prevNoteLines.filter((l) => l.trim().length > 0).join('\n'),
   };
 }
 
@@ -765,7 +861,7 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     input.selectedSpecies?.name.toLowerCase() === 'mutant' &&
     input.mutantBonusAbility?.trim()
   ) {
-    addAbilityByName(input.mutantBonusAbility.trim(), 'crd_2026', 'focus');
+    addAbilityByName(input.mutantBonusAbility.trim(), 'crd_2026', 'species');
   }
 
   // 6. Equipment

@@ -156,7 +156,8 @@ export function isEnablerOrPassiveAbility(ability: CharacterAbility): boolean {
   if (!ability.actionTiming && ability.actionType === 'enabler') {
     return true;
   }
-  if (/\benabler\.?\s*$/i.test((ability.description ?? '').trim())) {
+  const trimmed = (ability.description ?? '').trim();
+  if (/\benabler\.?(?:\s+at\s+tier\s+\d+\s*:[\s\S]*)?$/i.test(trimmed)) {
     return true;
   }
   return false;
@@ -675,7 +676,7 @@ export function extractEnablerRollModifiers(
   ability: CharacterAbility
 ): ExtractedEnablerModifier[] {
   const rawDesc = (ability.description ?? '').trim();
-  const abKey = (ability.name ?? '').trim().toLowerCase().replace(/-v\d+$/, '');
+  const abKey = (ability.name ?? '').trim().replace(/^⚡\s*/, '').toLowerCase().replace(/-v\d+$/, '');
 
   // Explicit passive/enabler abilities whose catalog actionType may be marked 'action'
   if (abKey === 'machine not flesh' && /\bease\s+any\s+hacking\s+tasks\b/i.test(rawDesc)) {
@@ -2456,7 +2457,7 @@ export function getInitiativeSummary(
   const mods = sheetMods ?? computeCharacterSheetModifiers(character);
   const skillFlags = getCharacterInitiativeSkillFlags(character);
   const armorMods = getArmorModifiers(character, mods);
-  const majorWoundsPenalty = mods.wounds.effectiveMajorWoundPenalty;
+  const majorWoundsPenalty = mods.wounds.effectiveTotalWoundPenalty;
   const unproficientArmorPenalty = armorMods.unproficientSpeedPenalty;
 
   const applicable = getApplicableEnablerModifiers(

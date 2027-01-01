@@ -214,7 +214,7 @@ export interface CharacterAbility {
   sourcePack?: SourcePackId;
   rawSourceText?: string;
   conversionNotes?: string[];
-  grantedBy?: 'type' | 'descriptor' | 'species' | 'focus' | 'flavor' | 'manual';
+  grantedBy?: 'type' | 'descriptor' | 'species' | 'focus' | 'flavor' | 'genre' | 'manual';
   mechanics?: {
     grantsProficiency?: ProficiencyCategory[];
     addsWoundSlots?: Partial<Record<WoundSeverity, number>>;

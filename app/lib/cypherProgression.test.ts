@@ -493,6 +493,25 @@ describe('Guided advancement, undo, and dual-ruleset tier-up', () => {
       { paymentMode: 'xp', grantResourcePoint: false, gmOverrideGenreTier: true, crdPack, csrdPack }
     );
     assert.equal(allowedWithGenreOverride.error, undefined);
-    assert.ok(allowedWithGenreOverride.character.abilities.some((a) => a.name === 'A Bit of Magic'));
+    assert.ok(
+      allowedWithGenreOverride.character.abilities.some(
+        (a) => a.name === 'A Bit of Magic' && a.grantedBy === 'genre'
+      )
+    );
+    const ownership = getCharacterFocusOwnership({
+      ...allowedWithGenreOverride.character,
+      abilities: [
+        ...allowedWithGenreOverride.character.abilities,
+        {
+          id: 'ab_mut',
+          name: 'Blast',
+          actionType: 'action',
+          description: 'Mutant blast',
+          grantedBy: 'species',
+        },
+      ],
+    });
+    assert.ok(!ownership.ownedFocusAbilityNames.includes('A Bit of Magic'));
+    assert.ok(!ownership.ownedFocusAbilityNames.includes('Blast'));
   });
 });

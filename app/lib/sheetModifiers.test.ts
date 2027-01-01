@@ -726,5 +726,46 @@ describe('sheetModifiers: species end-to-end, attack matching, No-GMI, and secon
     const bootsMod = extractArtifactRollModifier(pc.artifacts[1]);
     assert.ok(bootsMod && bootsMod.effect.easeSteps === 2);
   });
-});
 
+  it('tracks Dragonfolk chosen energy damage and strips ⚡ prefix when normalizing ability names', () => {
+    const dragonfolk = crdPack.species.find((s) => s.name === 'Dragonfolk')!;
+    const unconfigured = createDefaultCypherCharacter({
+      sentence: {
+        descriptor: { id: 'd1', name: 'Bold' },
+        species: { id: dragonfolk.id, name: dragonfolk.name, sourcePack: 'crd_2026' },
+        type: { id: 't1', name: 'Fighter' },
+        focus: { id: 'f1', name: 'Bears a Halo of Fire' },
+      },
+    });
+    const unconfMods = computeCharacterSheetModifiers(unconfigured, { crdPack, csrdPack });
+    assert.ok(
+      unconfMods.unconfiguredChoices.some((c) => c.sourceName === 'Dragonfolk'),
+      'Expected Dragonfolk chosen energy prompt in unconfiguredChoices'
+    );
+
+    const configured = {
+      ...unconfigured,
+      notes: 'Species damage (Dragonfolk): +1 damage with fire',
+    };
+    const confMods = computeCharacterSheetModifiers(configured, { crdPack, csrdPack });
+    assert.ok(
+      confMods.weaponDamageBonuses.some(
+        (b) => b.sourceName === 'Dragonfolk' && b.value === 1 && b.matchTraits.includes('fire')
+      ),
+      'Expected Dragonfolk +1 fire damage bonus when configured in notes'
+    );
+
+    const shieldMasterBolt = {
+      ...getCrdAbility('Shield Master'),
+      name: '⚡Shield Master',
+    };
+    const boltMods = computeCharacterSheetModifiers(
+      createDefaultCypherCharacter({ abilities: [shieldMasterBolt] }),
+      { crdPack, csrdPack }
+    );
+    assert.ok(
+      boltMods.abilityBadges[shieldMasterBolt.id]?.some((b) => b.includes('Shield +1 Mod Wound')),
+      'Expected ⚡-prefixed ability name to match sheetModifiers badges'
+    );
+  });
+});

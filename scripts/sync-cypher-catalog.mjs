@@ -96,15 +96,58 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
   const joined = `${explicitAction ?? ''} ${effectsText}`.trim();
   const tail = effectsText.slice(-200);
 
-  if (/\bFirst action\b/i.test(tail) || /\bFirst action\b/i.test(explicitAction ?? '')) {
-    return { actionType: 'first_action', actionText: 'First action' };
+  // Strip trailing "At tier N: ..." scaling clauses before inspecting the concluding timing sentence
+  const beforeTierScaling = effectsText
+    .replace(/\s*At\s+tier\s+\d+\s*:[\s\S]*$/i, '')
+    .trim();
+  const sentences = beforeTierScaling
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const lastSentence = (sentences[sentences.length - 1] ?? '').replace(/\.$/, '').trim();
+
+  // Check explicit concluding action-type declarations first
+  if (explicitAction) {
+    if (/\bFirst action\b/i.test(explicitAction)) {
+      return { actionType: 'first_action', actionText: 'First action' };
+    }
+    if (/\bLast action\b/i.test(explicitAction)) {
+      return { actionType: 'last_action', actionText: 'Last action' };
+    }
   }
-  if (/\bLast action\b/i.test(tail) || /\bLast action\b/i.test(explicitAction ?? '')) {
+  if (/^enabler$/i.test(lastSentence)) {
+    return { actionType: 'enabler', actionText: 'Enabler' };
+  }
+  if (/^last action$/i.test(lastSentence)) {
     return { actionType: 'last_action', actionText: 'Last action' };
   }
-  if (/\bReaction\b/i.test(tail)) {
+  if (/^first action$/i.test(lastSentence)) {
+    return { actionType: 'first_action', actionText: 'First action' };
+  }
+  if (/^reaction$/i.test(lastSentence)) {
     return { actionType: 'reaction', actionText: 'Reaction' };
   }
+  if (/^action;\s*enabler\b/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: lastSentence };
+  }
+  if (/^action\s+to\s+initiate\b/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: 'Action to initiate' };
+  }
+  if (/^action$/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: 'Action' };
+  }
+  if (
+    /^(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i.test(
+      lastSentence
+    )
+  ) {
+    return { actionType: 'extended', actionText: cleanText(lastSentence) };
+  }
+  if (/^part of (?:the |your )?action$/i.test(lastSentence)) {
+    return { actionType: 'part_of_action', actionText: 'Part of action' };
+  }
+
+  // Fallback heuristics for abilities whose timing sits mid-paragraph
   if (
     /\b(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i.test(
       tail
@@ -118,11 +161,20 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
   if (/\bAction to initiate\b/i.test(tail)) {
     return { actionType: 'action', actionText: 'Action to initiate' };
   }
+  if (/\bReaction\b/i.test(tail)) {
+    return { actionType: 'reaction', actionText: 'Reaction' };
+  }
   if (/\bAction\b/i.test(tail) && /\bEnabler\b/i.test(tail)) {
     return { actionType: 'action', actionText: 'Action / Enabler' };
   }
   if (/\bEnabler\b/i.test(tail)) {
     return { actionType: 'enabler', actionText: 'Enabler' };
+  }
+  if (/\bFirst action\b/i.test(tail)) {
+    return { actionType: 'first_action', actionText: 'First action' };
+  }
+  if (/\bLast action\b/i.test(tail)) {
+    return { actionType: 'last_action', actionText: 'Last action' };
   }
   // Ignore "one action" / "only one action" when describing recovery speed (e.g. Totally Chill)
   const tailNoRecoveryAction = tail.replace(/\bonly\s+one\s+action\b|\bone\s+action\b/gi, '');
@@ -327,15 +379,27 @@ function buildOgCrdCatalog(jsSource) {
     };
   });
 
+  const crdFocusReqFixes = {
+    'commands mental powers': { 'Mind Reding': 'Mind Reading' },
+    'speaks for the land': { 'Seeds of Fury': 'Seeds of Fury-v2' },
+  };
   const foci = raw.focusList.map((f) => {
+    const focusName = cleanText(f.name);
+    const reqFixes = crdFocusReqFixes[focusName.toLowerCase()] ?? {};
     const tiers = (Array.isArray(f.abilities) ? f.abilities : []).map((tierArr, idx) => ({
       tier: idx + 1,
-      abilities: (Array.isArray(tierArr) ? tierArr : []).map((ab) => ({
-        name: cleanText(ab.name),
-        ...(Array.isArray(ab.req) && ab.req.length > 0
-          ? { req: ab.req.map(cleanText).filter(Boolean) }
-          : {}),
-      })),
+      abilities: (Array.isArray(tierArr) ? tierArr : []).map((ab) => {
+        const reqs = Array.isArray(ab.req)
+          ? ab.req
+              .map(cleanText)
+              .filter(Boolean)
+              .map((r) => reqFixes[r] ?? r)
+          : [];
+        return {
+          name: cleanText(ab.name),
+          ...(reqs.length > 0 ? { req: reqs } : {}),
+        };
+      }),
     }));
     const gmIntrusions = extractTextBlocks(f.gmintrusions);
 
@@ -343,7 +407,7 @@ function buildOgCrdCatalog(jsSource) {
       id: `crd_focus_${slugify(f.name)}`,
       sourcePack: 'crd_2026',
       slug: slugify(f.name),
-      name: cleanText(f.name),
+      name: focusName,
       genres: (Array.isArray(f.genres) ? f.genres : []).map((g) => ({
         name: cleanText(g.name),
         ...(g.theme ? { theme: cleanText(g.theme) } : {}),
@@ -908,9 +972,10 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
         const tMatch = text.match(/^Tier\s+(\d):\s*/i);
         if (!tMatch) continue;
         const tierNum = parseInt(tMatch[1], 10);
-        const anchors = [...inner.matchAll(/<a[^>]*href="#ability-[^"]*"[^>]*>(.*?)<\/a>/gs)].map((a) =>
-          cleanText(a[1])
-        );
+        const anchors = [...inner.matchAll(/<a[^>]*href="#ability-[^"]*"[^>]*>(.*?)<\/a>/gs)].map((a) => {
+          const cleaned = cleanText(a[1]).replace(/^⚡\s*/, '').trim();
+          return cleaned === 'Venemous Strike' ? 'Venomous Strike' : cleaned;
+        });
         if (anchors.length === 0) continue;
 
         if (!tierMap.has(tierNum)) tierMap.set(tierNum, []);

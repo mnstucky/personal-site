@@ -11,10 +11,12 @@ import {
   COMBAT_MAJOR_EFFECT_EXAMPLES,
   COMBAT_MINOR_EFFECT_EXAMPLES,
   PRESET_GM_MODIFIERS,
+  RALLY_SPECS,
   applyDamageToTarget,
   applyMinRollFloor,
   applyWoundToShield,
   buildGmTaskPreset,
+  canRallyWoundInGenre,
   combineSkillSteps,
   computeInitiativeTotal,
   createDefaultCypherCharacter,
@@ -32,6 +34,7 @@ import {
   isRollBetter,
   normalizeCharacterRecord,
   removeWoundFromShield,
+  toLegacyDbPayload,
 } from './cypherRules';
 
 describe('isBaseDifficultyLocked', () => {
@@ -479,4 +482,37 @@ describe('OG-CRD audit fixes (shields, armor, skills, effects, presets, follower
     const preset = buildGmTaskPreset(task);
     assert.equal(preset.situationalSteps, -1);
   });
+
+  it('supports genre-restricted Major Wound rallying (10 Might, Superheroes) and omits inabilities from legacy payload', () => {
+    assert.equal(RALLY_SPECS.major.mightCost, 10);
+    assert.equal(RALLY_SPECS.major.genreRestricted, true);
+    assert.equal(canRallyWoundInGenre('minor', 'fantasy'), true);
+    assert.equal(canRallyWoundInGenre('moderate', 'fantasy'), true);
+    assert.equal(canRallyWoundInGenre('major', 'fantasy'), false);
+    assert.equal(canRallyWoundInGenre('major', 'superheroes'), true);
+
+    const pc = createDefaultCypherCharacter({
+      skills: [
+        {
+          id: 'sk_1',
+          name: 'Stealth',
+          level: 'trained',
+          isTierRestricted: false,
+          isCombatSkill: false,
+        },
+        {
+          id: 'sk_2',
+          name: 'Charm',
+          level: 'inability',
+          isTierRestricted: false,
+          isCombatSkill: false,
+        },
+      ],
+    });
+    const legacy = toLegacyDbPayload(pc);
+    assert.equal(legacy.skills.length, 1);
+    assert.equal(legacy.skills[0].name, 'Stealth');
+    assert.equal(legacy.skills[0].level, 'TRAINED');
+  });
 });
+
