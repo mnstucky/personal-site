@@ -141,3 +141,11 @@ export function isCypherCharacterShape(obj: unknown): obj is CypherCharacter {
     candidate.wounds !== null
   );
 }
+
+/**
+ * Shared impaired-wound predicate used across sheet and enabler modifiers
+ * (e.g. Tough As Nails / wounded_fury) so both agree on when the bonus activates.
+ */
+export function isCharacterImpairedByWounds(character: CypherCharacter): boolean {
+  return character.wounds.major.current >= 1 || character.wounds.moderate.current >= 3;
+}
