@@ -558,4 +558,45 @@ describe('enablerModifiers: Initiative linking (abilities, traits, artifacts, ge
     assert.ok(summary.optionalSources.some((s) => s.sourceName === 'Combat Enhancement'));
     assert.ok(summary.optionalSources.some((s) => s.sourceName.includes('Beast Senses')));
   });
+
+  it('extracts Taunting Defense and Using the Environment enablers', () => {
+    const td = getCrdAbility('Taunting Defense');
+    const pcTd = createDefaultCypherCharacter({ abilities: [td] });
+    const tdMods = getApplicableEnablerModifiers(pcTd, {
+      kind: 'defense',
+      stat: 'speed',
+      label: 'Dodge',
+      isAttack: false,
+      defenseKind: 'dodge',
+    });
+    assert.ok(tdMods.some((m) => m.abilityName === 'Taunting Defense' && m.effect.easeSteps === 1 && !m.defaultEnabled));
+
+    const ute = getCrdAbility('Using the Environment');
+    const pcUte = createDefaultCypherCharacter({ abilities: [ute] });
+    const uteAtk = getApplicableEnablerModifiers(pcUte, {
+      kind: 'attack',
+      stat: 'might',
+      label: 'Attack: Sword',
+      isAttack: true,
+      weapon: {
+        id: 'w1',
+        name: 'Sword',
+        weight: 'medium',
+        traits: ['melee', 'bladed'],
+        baseDamage: 4,
+        range: 'Immediate',
+        equipped: true,
+        quantity: 1,
+      },
+    });
+    assert.ok(uteAtk.some((m) => m.abilityName === 'Using the Environment' && m.effect.assetSteps === 1));
+    const uteDef = getApplicableEnablerModifiers(pcUte, {
+      kind: 'defense',
+      stat: 'might',
+      label: 'Block',
+      isAttack: false,
+      defenseKind: 'block',
+    });
+    assert.ok(uteDef.some((m) => m.abilityName.includes('Using the Environment') && m.effect.easeSteps === 1));
+  });
 });

@@ -412,4 +412,64 @@ describe('Guided advancement, undo, and dual-ruleset tier-up', () => {
       false
     );
   });
+
+  it('cancels inabilities instead of jumping to trained and enforces skill tier restrictions', () => {
+    const base = make2026Mage();
+    base.advancement.xpCurrent = 20;
+    base.skills.push({
+      id: 'sk_inab_swim',
+      name: 'Swimming',
+      level: 'inability',
+      isCombatSkill: false,
+      isTierRestricted: false,
+    });
+
+    // Upgrading an inability cancels it cleanly (removes it) rather than jumping to trained
+    const cancelRes = applyAdvancementChoice(
+      base,
+      { type: 'skill_training', mode: 'upgrade_skill', targetSkillId: 'sk_inab_swim' },
+      { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
+    );
+    assert.equal(cancelRes.error, undefined);
+    assert.equal(cancelRes.character.skills.some((s) => s.id === 'sk_inab_swim'), false);
+
+    // Tier 1 cannot train a tier-restricted combat skill without bypass
+    const blockedCombat = applyAdvancementChoice(
+      base,
+      { type: 'skill_training', mode: 'new_skill', newSkillName: 'Attacking' },
+      { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
+    );
+    assert.ok(blockedCombat.error?.includes('Tier 2+'));
+
+    // Tier 1 cannot specialize in a noncombat skill without bypass
+    const historySkill = base.skills.find((s) => s.name === 'Perception')!;
+    const blockedSpec = applyAdvancementChoice(
+      base,
+      { type: 'skill_training', mode: 'upgrade_skill', targetSkillId: historySkill.id },
+      { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
+    );
+    assert.ok(blockedSpec.error?.includes('Tier 2+'));
+
+    // Tier 3 cannot specialize in a combat skill without bypass
+    const t3 = {
+      ...base,
+      tier: 3 as const,
+      skills: [
+        ...base.skills,
+        {
+          id: 'sk_def',
+          name: 'Defending (Dodge)',
+          level: 'trained' as const,
+          isCombatSkill: true,
+          isTierRestricted: true,
+        },
+      ],
+    };
+    const blockedCombatSpec = applyAdvancementChoice(
+      t3,
+      { type: 'skill_training', mode: 'upgrade_skill', targetSkillId: 'sk_def' },
+      { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
+    );
+    assert.ok(blockedCombatSpec.error?.includes('Tier 4+'));
+  });
 });

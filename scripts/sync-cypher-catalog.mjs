@@ -84,17 +84,16 @@ function cleanRef(ref) {
   return t ? [t] : [];
 }
 
-function normalizeStat(raw) {
+function normalizeStats(raw) {
   const s = cleanText(raw).toLowerCase();
-  if (s.includes('might')) return 'might';
-  if (s.includes('speed')) return 'speed';
-  if (s.includes('intellect')) return 'intellect';
-  return undefined;
+  if (!s) return [];
+  const matches = [...s.matchAll(/\b(might|speed|intellect)\b/g)].map((m) => m[1]);
+  return [...new Set(matches)];
 }
 
 function parseAbilityActionTiming(effectsText, explicitAction) {
   const joined = `${explicitAction ?? ''} ${effectsText}`.trim();
-  const tail = effectsText.slice(-180);
+  const tail = effectsText.slice(-200);
 
   if (/\bFirst action\b/i.test(tail) || /\bFirst action\b/i.test(explicitAction ?? '')) {
     return { actionType: 'first_action', actionText: 'First action' };
@@ -105,11 +104,18 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
   if (/\bReaction\b/i.test(tail)) {
     return { actionType: 'reaction', actionText: 'Reaction' };
   }
+  if (
+    /\b(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i.test(
+      tail
+    )
+  ) {
+    const m = tail.match(
+      /\b(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i
+    );
+    return { actionType: 'extended', actionText: m ? cleanText(m[0]) : 'Extended' };
+  }
   if (/\bAction to initiate\b/i.test(tail)) {
     return { actionType: 'action', actionText: 'Action to initiate' };
-  }
-  if (/\bAction\b/i.test(tail) && !/\bEnabler\b/i.test(tail)) {
-    return { actionType: 'action', actionText: 'Action' };
   }
   if (/\bAction\b/i.test(tail) && /\bEnabler\b/i.test(tail)) {
     return { actionType: 'action', actionText: 'Action / Enabler' };
@@ -117,10 +123,16 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
   if (/\bEnabler\b/i.test(tail)) {
     return { actionType: 'enabler', actionText: 'Enabler' };
   }
+  // Ignore "one action" / "only one action" when describing recovery speed (e.g. Totally Chill)
+  const tailNoRecoveryAction = tail.replace(/\bonly\s+one\s+action\b|\bone\s+action\b/gi, '');
+  if (/\bAction\b/i.test(tailNoRecoveryAction)) {
+    return { actionType: 'action', actionText: 'Action' };
+  }
   if (/\bPart of (?:the |your )?action\b/i.test(joined)) {
     return { actionType: 'part_of_action', actionText: 'Part of action' };
   }
-  if (/\bAction\b/i.test(joined) && !/\bEnabler\b/i.test(joined)) {
+  const joinedNoRecoveryAction = joined.replace(/\bonly\s+one\s+action\b|\bone\s+action\b/gi, '');
+  if (/\bAction\b/i.test(joinedNoRecoveryAction) && !/\bEnabler\b/i.test(joined)) {
     return { actionType: 'action', actionText: 'Action' };
   }
   return { actionType: 'passive', actionText: undefined };
@@ -254,6 +266,7 @@ function buildOgCrdCatalog(jsSource) {
       ...(sp.nogmi ? { noGmiDefense: cleanText(sp.nogmi) } : {}),
       ...(sp.woundsminor ? { extraMinorWounds: Number(sp.woundsminor) } : {}),
       benefits: extractTextBlocks(sp.benefits),
+      ...(sp.sidebar ? { sidebar: extractTextBlocks(sp.sidebar).join(' ') } : {}),
       ref: cleanRef(sp.ref),
     };
   });
@@ -268,6 +281,10 @@ function buildOgCrdCatalog(jsSource) {
 
     const intellectBonus = Number(t.intellect ?? t.initellect ?? 0);
     const edgeVal = Number(t.edge ?? 0);
+    const startingWeaponCount =
+      typeof t.equipmentweapon === 'number' && t.equipmentweapon > 0
+        ? t.equipmentweapon
+        : undefined;
 
     return {
       id: `crd_type_${slugify(t.name)}`,
@@ -298,11 +315,13 @@ function buildOgCrdCatalog(jsSource) {
       ...(Array.isArray(t.weaponscustom) && t.weaponscustom.length > 0
         ? { customWeapons: t.weaponscustom.map(cleanText).filter(Boolean) }
         : {}),
+      ...(startingWeaponCount ? { startingWeaponCount } : {}),
       cypherLimit: 2,
       ...(t.rank ? { superheroRank: Number(t.rank) } : {}),
       ...(t.powershifts ? { powerShifts: Number(t.powershifts) } : {}),
       startingAbilities: Array.isArray(t.abilities) ? t.abilities.map(cleanText).filter(Boolean) : [],
       equipment: extractTextBlocks(t.equipment),
+      ...(t.sidebar ? { sidebar: extractTextBlocks(t.sidebar).join(' ') } : {}),
       ref: cleanRef(t.ref),
     };
   });
@@ -317,6 +336,7 @@ function buildOgCrdCatalog(jsSource) {
           : {}),
       })),
     }));
+    const gmIntrusions = extractTextBlocks(f.gmintrusions);
 
     return {
       id: `crd_focus_${slugify(f.name)}`,
@@ -330,6 +350,7 @@ function buildOgCrdCatalog(jsSource) {
       summary: extractTextBlocks(f.summary).join(' '),
       progressionMode: 'tree_choice',
       equipment: extractTextBlocks(f.equipment),
+      ...(gmIntrusions.length > 0 ? { gmIntrusions } : {}),
       tiers,
       ref: cleanRef(f.ref),
     };
@@ -339,8 +360,25 @@ function buildOgCrdCatalog(jsSource) {
     const effects = extractTextBlocks(a.effects);
     const fullText = effects.join(' ');
     const { actionType, actionText } = parseAbilityActionTiming(fullText);
-    const costPool = normalizeStat(a.pool ?? a.stat);
-    const costNum = typeof a.cost === 'number' ? a.cost : undefined;
+    const costPools = normalizeStats(a.pool ?? a.stat);
+    const costPool = costPools[0];
+
+    let costNum;
+    let costLabel;
+    let isVariableCost = Boolean(a.plus);
+    if (typeof a.cost === 'number') {
+      costNum = a.cost;
+    } else if (typeof a.cost === 'string') {
+      const trimmedCost = cleanText(a.cost);
+      if (/^\d+$/.test(trimmedCost)) {
+        costNum = parseInt(trimmedCost, 10);
+      } else if (/variable/i.test(trimmedCost)) {
+        costLabel = 'variable';
+        isVariableCost = true;
+      } else if (trimmedCost) {
+        costLabel = trimmedCost;
+      }
+    }
 
     return {
       id: `crd_ability_${slugify(a.name)}`,
@@ -349,11 +387,16 @@ function buildOgCrdCatalog(jsSource) {
       name: cleanText(a.name),
       ...(costNum !== undefined ? { cost: costNum } : {}),
       ...(costPool ? { costPool } : {}),
-      ...(a.plus ? { isVariableCost: true } : {}),
+      ...(costPools.length > 1 ? { costPools } : {}),
+      ...(costLabel ? { costLabel } : {}),
+      ...(isVariableCost ? { isVariableCost: true } : {}),
       actionType,
       ...(actionText ? { actionText } : {}),
       ...(a.gr ? { genreRestricted: true } : {}),
       ...(a.note ? { note: cleanText(a.note) } : {}),
+      ...(a.sidebar ? { sidebar: extractTextBlocks(a.sidebar).join(' ') } : {}),
+      ...(a.dupmajor ? { dupMajor: a.dupmajor } : {}),
+      ...(a.dupminor ? { dupMinor: a.dupminor } : {}),
       effects,
       summary: fullText,
       ref: cleanRef(a.ref),
@@ -642,6 +685,7 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
     const equipment = [];
     let armorBonus = 0;
     let recoveryBonus = 0;
+    let specialPool;
     const rawLines = [];
 
     for (const line of items) {
@@ -662,6 +706,14 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
       const flexMatch = text.match(/(\d+)\s+additional points? to divide among your stat Pools/i);
       if (flexMatch) {
         bonusChoicePoints += parseInt(flexMatch[1], 10);
+      }
+
+      // Special Pool (e.g. Lucky descriptor's Luck Pool)
+      const spMatch = text.match(
+        /additional Pool called\s+([A-Za-z]+)\s+that begins with\s+(\d+)\s+points?/i
+      );
+      if (spMatch) {
+        specialPool = { name: spMatch[1], max: parseInt(spMatch[2], 10) };
       }
 
       const armorMatch = text.match(/\+(\d+)\s+to\s+Armor\b/i);
@@ -716,6 +768,7 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
       ...(equipment.length > 0 ? { equipment } : {}),
       ...(armorBonus > 0 ? { armorBonus } : {}),
       ...(recoveryBonus > 0 ? { recoveryBonus } : {}),
+      ...(specialPool ? { specialPool } : {}),
       rawSourceText,
       ...(conversionNotes.length > 0 ? { conversionNotes: [...new Set(conversionNotes)] } : {}),
       ref: cleanRef(refText),
@@ -813,16 +866,22 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
     const name = (parenMatch ? parenMatch[1] : headerText).trim();
     const costRaw = parenMatch ? parenMatch[2].trim() : '';
 
-    // Parse cost, pool, variable (+)
+    // Parse cost, pool(s), variable (+)
     let cost;
     let costPool;
+    let costPools = [];
+    let costLabel;
     let isVariableCost = false;
     if (costRaw) {
+      costPools = normalizeStats(costRaw);
+      costPool = costPools[0];
       const cMatch = costRaw.match(/(\d+)(\+)?\s+(Might|Speed|Intellect)/i);
       if (cMatch) {
         cost = parseInt(cMatch[1], 10);
         isVariableCost = Boolean(cMatch[2]);
-        costPool = cMatch[3].toLowerCase();
+      } else if (/variable/i.test(costRaw)) {
+        costLabel = 'variable';
+        isVariableCost = true;
       }
     }
 
@@ -851,6 +910,8 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
       name,
       ...(cost !== undefined ? { cost } : {}),
       ...(costPool ? { costPool } : {}),
+      ...(costPools.length > 1 ? { costPools } : {}),
+      ...(costLabel ? { costLabel } : {}),
       ...(isVariableCost ? { isVariableCost: true } : {}),
       actionType,
       ...(actionText ? { actionText } : {}),

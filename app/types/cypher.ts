@@ -177,8 +177,11 @@ export type AbilityActionTiming =
 
 export interface AbilityCost {
   stat: StatName;
+  /** Additional eligible Pool(s) for choice-cost abilities (e.g. "Might or Speed"). */
+  altStats?: StatName[];
   amount: number;
   scalable?: boolean;
+  costLabel?: string;
 }
 
 export type RecoveryLinkedDuration =

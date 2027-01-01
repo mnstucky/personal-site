@@ -513,7 +513,7 @@ describe('sheetModifiers: species end-to-end, attack matching, No-GMI, and secon
     assert.equal(mods.recoveries.bonusSources.length, 1);
     assert.equal(mods.recoveries.bonusSources[0].sourceName, 'Dwarf');
 
-    // Dwarf "Attacking (axes)" should ease Battleaxe attacks (+1), not Longsword attacks
+    // Dwarf species.damage = "axes" grants +1 damage on axes (NOT trained Attacking!)
     const battleaxe: WeaponItem = {
       id: 'w_axe',
       name: 'Battleaxe',
@@ -536,23 +536,26 @@ describe('sheetModifiers: species end-to-end, attack matching, No-GMI, and secon
     };
     const axeMod = getWeaponAttackModifiers(loaded, battleaxe, mods);
     const swordMod = getWeaponAttackModifiers(loaded, longsword, mods);
-    assert.equal(axeMod.skillSteps, 1);
+    assert.equal(axeMod.skillSteps, 0);
+    assert.equal(axeMod.totalBaseDamage, 7);
+    assert.ok(axeMod.damageBonusSources.some((s) => s.sourceName === 'Dwarf' && s.value === 1));
     assert.equal(axeMod.proficient, true);
     assert.equal(swordMod.skillSteps, 0);
+    assert.equal(swordMod.totalBaseDamage, 4);
   });
 
   it('applies Orc extra minor wound dynamically when picked in Blank Editor without double-counting wizard characters', () => {
     const orc = crdPack.species.find((s) => s.name === 'Orc');
     assert.ok(orc);
 
-    // Blank Editor character starts at 3/3/3 wounds
+    // Blank Editor character starts at 3/3/3 wounds; applySpeciesToCharacter adds extraMinorWounds (+1 -> 4)
     const blankOrc = applySpeciesToCharacter(createDefaultCypherCharacter(), orc, { crdPack });
     const blankMods = computeCharacterSheetModifiers(blankOrc, { crdPack });
     assert.equal(blankMods.wounds.minor.effectiveMax, 4);
-    assert.equal(blankMods.wounds.minor.bonusMax, 1);
-    assert.equal(blankMods.wounds.minor.bonusSources[0].sourceName, 'Orc');
+    assert.equal(blankMods.wounds.minor.bonusMax, 0);
+    assert.equal(blankMods.wounds.minor.baseBreakdown[0].sourceName, 'Orc');
 
-    // Heavy melee weapon matches Orc's "Attacking (heavy melee weapons)"
+    // Heavy melee weapon matches Orc's +1 damage bonus (NOT trained Attacking!)
     const greataxe: WeaponItem = {
       id: 'w_gaxe',
       name: 'Greataxe',
@@ -563,7 +566,10 @@ describe('sheetModifiers: species end-to-end, attack matching, No-GMI, and secon
       equipped: true,
       quantity: 1,
     };
-    assert.equal(getWeaponAttackModifiers(blankOrc, greataxe, blankMods).skillSteps, 1);
+    const orcAxeMod = getWeaponAttackModifiers(blankOrc, greataxe, blankMods);
+    assert.equal(orcAxeMod.skillSteps, 0);
+    assert.equal(orcAxeMod.totalBaseDamage, 7);
+    assert.ok(orcAxeMod.damageBonusSources.some((s) => s.sourceName === 'Orc' && s.value === 1));
 
     // Wizard-built Orc already has minor.max = 4 baked in -> must NOT double count to 5
     const wizardOrc = createDefaultCypherCharacter({

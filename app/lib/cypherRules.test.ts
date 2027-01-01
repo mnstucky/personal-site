@@ -8,18 +8,28 @@ import {
   type WeaponItem,
 } from '../types/cypher';
 import {
+  COMBAT_MAJOR_EFFECT_EXAMPLES,
+  COMBAT_MINOR_EFFECT_EXAMPLES,
+  PRESET_GM_MODIFIERS,
   applyDamageToTarget,
   applyMinRollFloor,
   applyWoundToShield,
   buildGmTaskPreset,
+  combineSkillSteps,
   computeInitiativeTotal,
   createDefaultCypherCharacter,
   getAdvancementResourcePoints,
+  getDefenseModifiers,
+  getFollowerAssetGrant,
+  getFollowerDefaultDamage,
+  getFollowerDefaultHealth,
+  getShieldMaxWounds,
   getShieldWounds,
   getWeaponAttackMode,
   getWeaponAttackModifiers,
   isBaseDifficultyLocked,
   isRollBetter,
+  normalizeCharacterRecord,
   removeWoundFromShield,
 } from './cypherRules';
 
@@ -327,5 +337,101 @@ describe('Initiative roll rules & helpers', () => {
     const presetDefault = buildGmTaskPreset(defaultTitleTask, pc);
     assert.equal(presetDefault.isInitiative, true);
     assert.equal(presetDefault.label, 'Initiative');
+  });
+});
+
+describe('OG-CRD audit fixes (shields, armor, skills, effects, presets, followers)', () => {
+  it('supports Shield Master (+1 moderate shield wound slot)', () => {
+    const pc = createDefaultCypherCharacter({
+      abilities: [{ id: 'ab_sm', name: 'Shield Master', actionType: 'enabler', description: 'When you use a shield, it can take one more moderate wound.' }],
+    });
+    const maxWounds = getShieldMaxWounds(pc);
+    assert.deepEqual(maxWounds, { minor: 3, moderate: 3, major: 1 });
+    let shd: ShieldItem = { id: 's1', name: 'Heater', equipped: true, status: 'intact' };
+    for (let i = 0; i < 3; i++) {
+      const r = applyWoundToShield(shd, 'moderate', maxWounds);
+      assert.equal(r.broken, false);
+      shd = r.shield;
+    }
+    assert.equal(shd.wounds?.moderate, 3);
+    const r4 = applyWoundToShield(shd, 'moderate', maxWounds);
+    assert.equal(r4.broken, true);
+  });
+
+  it('hydrates legacy armor block/dodge to 1/1, 2/2, 3/3', () => {
+    const makeRow = (armor: number) =>
+      normalizeCharacterRecord({
+        id: `a_${armor}`,
+        createdAt: '',
+        updatedAt: '',
+        name: 'Test',
+        descriptor: 'Strong',
+        type: 'Warrior',
+        focus: 'Wanders',
+        tier: 1,
+        effort: 1,
+        xp: 0,
+        mightPool: 10,
+        mightEdge: 0,
+        mightMax: 10,
+        speedPool: 10,
+        speedEdge: 0,
+        speedMax: 10,
+        intellectPool: 10,
+        intellectEdge: 0,
+        intellectMax: 10,
+        recoveryRollsUsed: 0,
+        damageTrack: 'HALE',
+        armor,
+      });
+    assert.equal(makeRow(1).inventory.armor[0].blockModifier, 1);
+    assert.equal(makeRow(1).inventory.armor[0].dodgePenalty, 1);
+    assert.equal(makeRow(2).inventory.armor[0].blockModifier, 2);
+    assert.equal(makeRow(2).inventory.armor[0].dodgePenalty, 2);
+    assert.equal(makeRow(3).inventory.armor[0].blockModifier, 3);
+    assert.equal(makeRow(3).inventory.armor[0].dodgePenalty, 3);
+  });
+
+  it('cancels Trained + Inability on attacks and defenses', () => {
+    const pc = createDefaultCypherCharacter({
+      skills: [
+        { id: 's1', name: 'Defending (Dodge)', level: 'trained', isCombatSkill: true, isTierRestricted: true },
+        { id: 's2', name: 'Defending (Dodge)', level: 'inability', isCombatSkill: true, isTierRestricted: true },
+        { id: 's3', name: 'Attacking (axes)', level: 'trained', isCombatSkill: true, isTierRestricted: true },
+        { id: 's4', name: 'Attacking (axes)', level: 'inability', isCombatSkill: true, isTierRestricted: true },
+      ],
+    });
+    assert.equal(combineSkillSteps(pc.skills.slice(0, 2)), 0);
+    assert.equal(getDefenseModifiers(pc, 'dodge').skillSteps, 0);
+    const axe: WeaponItem = {
+      id: 'w1',
+      name: 'Battleaxe',
+      weight: 'medium',
+      traits: ['melee', 'bladed'],
+      baseDamage: 4,
+      range: 'Immediate',
+      equipped: true,
+      quantity: 1,
+    };
+    assert.equal(getWeaponAttackModifiers(pc, axe).skillSteps, 0);
+  });
+
+  it('aligns combat minor/major effect lists and expands GM preset modifiers', () => {
+    assert.ok(COMBAT_MINOR_EFFECT_EXAMPLES.some((e) => e.includes('Damage object')));
+    assert.ok(COMBAT_MINOR_EFFECT_EXAMPLES.some((e) => e.includes('Move past')));
+    assert.ok(!COMBAT_MINOR_EFFECT_EXAMPLES.some((e) => /disarm/i.test(e)));
+    assert.ok(COMBAT_MAJOR_EFFECT_EXAMPLES.some((e) => /disarm/i.test(e)));
+    assert.ok(COMBAT_MAJOR_EFFECT_EXAMPLES.some((e) => /impair/i.test(e)));
+    assert.ok(PRESET_GM_MODIFIERS.some((m) => /disarm/i.test(m.label) && m.steps === 2));
+    assert.ok(PRESET_GM_MODIFIERS.some((m) => /blind/i.test(m.label) && m.steps === 3));
+    assert.ok(PRESET_GM_MODIFIERS.some((m) => /underwater.*bashing/i.test(m.label) && m.steps === 2));
+  });
+
+  it('computes OG-CRD follower defaults and asset grants', () => {
+    assert.equal(getFollowerDefaultHealth(3), 9);
+    assert.equal(getFollowerDefaultDamage(3), 3);
+    assert.equal(getFollowerAssetGrant({ level: 2 }), 1);
+    assert.equal(getFollowerAssetGrant({ level: 5 }), 2);
+    assert.equal(getFollowerAssetGrant({ level: 2, modifications: ['Perception Lvl 5'] }), 2);
   });
 });

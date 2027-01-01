@@ -36,6 +36,10 @@ import {
   getArmorModifiers,
   getDefenseModifiers,
   getEffectivePoolCost,
+  getFollowerAssetGrant,
+  getFollowerDefaultDamage,
+  getFollowerDefaultHealth,
+  getShieldMaxWounds,
   getShieldWounds,
   getSkillSteps,
   getSkillTierWarning,
@@ -76,6 +80,7 @@ import {
 import {
   classifyAbilityInteraction,
   getDefenseKindFromSkill,
+  getMatchingSkillsForRoll,
   getSkillRollRole,
   inferSkillStat,
 } from '../../lib/skillAndAbilityRules';
@@ -159,10 +164,15 @@ export function CharacterSheetView({
     expiredNames: string[];
     woundSummary?: string;
     needsOneHourChoice?: boolean;
+    needsTenHourChoice?: boolean;
+    preTenHourWounds?: CypherCharacter['wounds'];
     majorTaskOffered?: boolean;
     perStatBonusNotes?: string[];
     bonusParts?: string[];
+    asLastAction?: boolean;
   } | null>(null);
+  const [oneActionAsLast, setOneActionAsLast] = useState(false);
+  const [currencyDelta, setCurrencyDelta] = useState('');
   const [lastDepletionRoll, setLastDepletionRoll] = useState<{
     artifactId: string;
     artifactName: string;
@@ -329,15 +339,19 @@ export function CharacterSheetView({
 
   const handleTreatRoll = (severity: WoundSeverity) => {
     const spec = TREATMENT_SPECS[severity];
-    const matchingSkill = character.skills.find((s) =>
-      /heal|medic|treat|first aid/i.test(s.name)
-    );
+    const treatLabel = `Treat ${severity.charAt(0).toUpperCase() + severity.slice(1)} Wound (${spec.time})`;
+    const matched = getMatchingSkillsForRoll(character, {
+      kind: 'treatment',
+      stat: 'intellect',
+      label: treatLabel,
+      isAttack: false,
+    });
     onOpenRoller({
-      label: `Treat ${severity.charAt(0).toUpperCase() + severity.slice(1)} Wound (${spec.time})`,
+      label: treatLabel,
       kind: 'treatment',
       stat: 'intellect',
       baseDifficulty: spec.difficulty,
-      skillSteps: matchingSkill ? getSkillSteps(matchingSkill.level) : 0,
+      skillSteps: matched.autoSkillSteps,
       treatmentSeverity: severity,
       situationalNotes: [
         spec.note,
@@ -452,7 +466,9 @@ export function CharacterSheetView({
     if (slot.used || slot.disabledBySource) return;
     const d6 = rollD6();
     const recBonus = sheetMods.recoveries.effectiveBonus;
-    const total = d6 + character.tier + recBonus;
+    const asLastAction = slot.duration === 'one_action' && oneActionAsLast;
+    const lastActionBonus = asLastAction ? 2 : 0;
+    const total = d6 + character.tier + recBonus + lastActionBonus;
     const fmtBonusPart = (value: number, sourceName: string) =>
       `${value >= 0 ? `+${value}` : `−${Math.abs(value)}`} from ${sourceName}`;
     const attributedBaseSum = sheetMods.recoveries.baseBreakdown.reduce(
@@ -471,6 +487,7 @@ export function CharacterSheetView({
       ...sheetMods.recoveries.bonusSources.map((src) =>
         fmtBonusPart(src.value, src.sourceName)
       ),
+      ...(lastActionBonus > 0 ? ['+2 from Last Action'] : []),
     ];
     const { remaining: remainingEffects, expired } = expireActiveEffectsForRecovery(
       character.activeEffects,
@@ -511,6 +528,8 @@ export function CharacterSheetView({
     let nextWounds = character.wounds;
     let woundSummary: string | undefined;
     let needsOneHourChoice = false;
+    let needsTenHourChoice = false;
+    let preTenHourWounds: CypherCharacter['wounds'] | undefined;
     let majorTaskOffered = false;
 
     if (slot.duration === 'ten_minute' && character.wounds.minor.current > 0) {
@@ -527,7 +546,15 @@ export function CharacterSheetView({
     } else if (slot.duration === 'ten_hour') {
       const minorCount = character.wounds.minor.current;
       const modCount = character.wounds.moderate.current;
-      if (minorCount > 0 || modCount > 0) {
+      if (minorCount > 0 && modCount > 0) {
+        preTenHourWounds = {
+          minor: { ...character.wounds.minor },
+          moderate: { ...character.wounds.moderate },
+          major: { ...character.wounds.major },
+          ...(character.wounds.notes ? { notes: { ...character.wounds.notes } } : {}),
+        };
+        needsTenHourChoice = true;
+      } else if (minorCount > 0 || modCount > 0) {
         nextWounds = {
           ...character.wounds,
           minor: { ...character.wounds.minor, current: 0 },
@@ -551,20 +578,27 @@ export function CharacterSheetView({
       activeEffects: remainingEffects,
     });
 
+    if (asLastAction) {
+      setOneActionAsLast(false);
+    }
+
     const slotLabel = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
     setPendingRecovery({
       slotId: slot.id,
       duration: slot.duration,
-      label: slotLabel,
+      label: asLastAction ? `${slotLabel} (Last Action)` : slotLabel,
       rolledDie: d6,
       total,
       remaining: total,
       expiredNames: expired.map((e) => e.name),
       woundSummary,
       needsOneHourChoice,
+      needsTenHourChoice,
+      preTenHourWounds,
       majorTaskOffered,
       perStatBonusNotes: perStatBonusNotes.length > 0 ? perStatBonusNotes : undefined,
       bonusParts: bonusParts.length > 0 ? bonusParts : undefined,
+      asLastAction,
     });
 
     const bonusDetail =
@@ -579,7 +613,7 @@ export function CharacterSheetView({
       characterId: character.id,
       characterName: character.name,
       kind: 'recovery',
-      label: `Recovery Roll (${slotLabel})`,
+      label: `Recovery Roll (${asLastAction ? `${slotLabel}, Last Action` : slotLabel})`,
       dieLabel: '1d6',
       dieValue: d6,
       summary: `Healed ${total} points (1d6:${d6} + Tier ${character.tier}${bonusDetail})${perStatBonusNotes.length > 0 ? ` · Auto: ${perStatBonusNotes.join(', ')}` : ''}${woundSummary ? ` · ${woundSummary}` : ''}${expired.length > 0 ? ` · Ended: ${expired.map((e) => e.name).join(', ')}` : ''}`,
@@ -610,6 +644,43 @@ export function CharacterSheetView({
         ? {
             ...prev,
             needsOneHourChoice: false,
+            woundSummary: summary,
+          }
+        : null
+    );
+  };
+
+  const handleTenHourWoundChoice = (choice: 'all' | 'swap_moderate_for_minor') => {
+    if (!pendingRecovery?.needsTenHourChoice) return;
+    const base = pendingRecovery.preTenHourWounds ?? character.wounds;
+    let nextWounds = base;
+    let summary = '';
+    if (choice === 'all') {
+      const minorCount = base.minor.current;
+      const modCount = base.moderate.current;
+      nextWounds = {
+        ...base,
+        minor: { ...base.minor, current: 0 },
+        moderate: { ...base.moderate, current: 0 },
+      };
+      summary = `Removed all minor (${minorCount}) & moderate (${modCount}) wounds`;
+    } else {
+      const minorCount = base.minor.current;
+      const nextMod = Math.max(0, base.moderate.current - 1);
+      nextWounds = {
+        ...base,
+        minor: { ...base.minor, current: 0 },
+        moderate: { ...base.moderate, current: nextMod },
+      };
+      summary = `Swapped 1 moderate removal for all minor wounds (${minorCount} minor cleared; ${nextMod} moderate remaining)`;
+    }
+    onUpdate({ ...character, wounds: nextWounds });
+    flashNotice(`10-Hour Recovery: ${summary}.`);
+    setPendingRecovery((prev) =>
+      prev
+        ? {
+            ...prev,
+            needsTenHourChoice: false,
             woundSummary: summary,
           }
         : null
@@ -810,17 +881,18 @@ export function CharacterSheetView({
     severity: 'minor' | 'moderate' | 'major',
     pipIndex: number
   ) => {
+    const maxWounds = getShieldMaxWounds(character);
     onUpdate({
       ...character,
       inventory: {
         ...character.inventory,
         shields: character.inventory.shields.map((s) => {
           if (s.id !== shieldId) return s;
-          const current = getShieldWounds(s);
+          const current = getShieldWounds(s, maxWounds);
           const filled = pipIndex < current[severity];
           const next = filled
-            ? removeWoundFromShield(s, severity)
-            : applyWoundToShield(s, severity).shield;
+            ? removeWoundFromShield(s, severity, maxWounds)
+            : applyWoundToShield(s, severity, maxWounds).shield;
           return next;
         }),
       },
@@ -949,6 +1021,27 @@ export function CharacterSheetView({
         resourcePoints: Math.max(0, character.advancement.resourcePoints + delta),
       },
     });
+  };
+
+  const adjustCurrency = (delta: number) => {
+    const prev = character.inventory.currency.amount || 0;
+    const next = Math.max(0, prev + delta);
+    if (next === prev) return;
+    onUpdate({
+      ...character,
+      inventory: {
+        ...character.inventory,
+        currency: {
+          ...character.inventory.currency,
+          amount: next,
+        },
+      },
+    });
+    const unit = character.inventory.currency.unitName || 'Currency';
+    const applied = next - prev;
+    flashNotice(
+      `${applied > 0 ? `+${applied}` : `−${Math.abs(applied)}`} ${unit} (now ${next}).`
+    );
   };
 
   const currentTierRecord = getCurrentTierRecord(character);
@@ -1652,18 +1745,38 @@ export function CharacterSheetView({
                   </span>
                 )}
               </div>
-              <button
-                onClick={handleResetRecoveries}
-                className="text-[10px] text-zinc-500 hover:text-emerald-400 shrink-0"
-              >
-                Reset All
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {sheetMods.recoveries.slots.some(
+                  (s) => s.duration === 'one_action' && !s.used && !s.disabledBySource
+                ) && (
+                  <label
+                    className="flex items-center gap-1 text-[10px] text-emerald-300/90 cursor-pointer select-none"
+                    title="OG-CRD: If used as a Last action, add +2 to the 1-Action recovery roll."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={oneActionAsLast}
+                      onChange={(e) => setOneActionAsLast(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    <span>1-Act Last (+2)</span>
+                  </label>
+                )}
+                <button
+                  onClick={handleResetRecoveries}
+                  className="text-[10px] text-zinc-500 hover:text-emerald-400 shrink-0"
+                >
+                  Reset All
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {sheetMods.recoveries.slots.map((slot) => {
                 const label = slot.label || RECOVERY_DURATION_LABELS[slot.duration];
                 const woundNote = RECOVERY_WOUND_NOTES[slot.duration];
                 const isDisabled = slot.used || Boolean(slot.disabledBySource);
+                const showsLastBonus =
+                  slot.duration === 'one_action' && oneActionAsLast && !isDisabled;
                 return (
                   <button
                     key={slot.id}
@@ -1679,12 +1792,17 @@ export function CharacterSheetView({
                         ? 'bg-zinc-900/40 border-red-900/50 text-zinc-600 line-through cursor-not-allowed'
                         : slot.used
                           ? 'bg-zinc-900/50 border-zinc-800 text-zinc-600 line-through cursor-not-allowed'
-                          : slot.sourceName
-                            ? 'bg-zinc-900 border-violet-600/70 text-emerald-200 hover:bg-violet-950/40 font-bold'
-                            : 'bg-zinc-900 border-emerald-700/50 text-emerald-300 hover:bg-emerald-950/40 font-bold'
+                          : showsLastBonus
+                            ? 'bg-emerald-950/60 border-emerald-400 text-emerald-100 hover:bg-emerald-900/60 font-bold'
+                            : slot.sourceName
+                              ? 'bg-zinc-900 border-violet-600/70 text-emerald-200 hover:bg-violet-950/40 font-bold'
+                              : 'bg-zinc-900 border-emerald-700/50 text-emerald-300 hover:bg-emerald-950/40 font-bold'
                     }`}
                   >
-                    <div>{label}</div>
+                    <div>
+                      {label}
+                      {showsLastBonus && <span className="ml-1 text-[10px] text-emerald-300">+2</span>}
+                    </div>
                     {slot.disabledBySource ? (
                       <div className="text-[8px] font-normal text-red-400/90 truncate">
                         {slot.disabledBySource}
@@ -1872,8 +1990,9 @@ export function CharacterSheetView({
                 </div>
               ))}
               {character.inventory.shields.map((s) => {
-                const wounds = getShieldWounds(s);
-                const status = deriveShieldStatus(wounds);
+                const maxShieldWounds = getShieldMaxWounds(character);
+                const wounds = getShieldWounds(s, maxShieldWounds);
+                const status = deriveShieldStatus(wounds, maxShieldWounds);
                 const hasAnyWound = wounds.minor > 0 || wounds.moderate > 0 || wounds.major > 0;
                 return (
                   <div
@@ -1913,8 +2032,9 @@ export function CharacterSheetView({
                       {(['minor', 'moderate', 'major'] as const).map((sev) => (
                         <div key={sev} className="flex items-center gap-1">
                           <span className="capitalize">{sev}</span>
-                          {Array.from({ length: SHIELD_MAX_WOUNDS[sev] }).map((_, idx) => {
+                          {Array.from({ length: maxShieldWounds[sev] }).map((_, idx) => {
                             const filled = idx < wounds[sev];
+                            const isBonusPip = idx >= SHIELD_MAX_WOUNDS[sev];
                             return (
                               <button
                                 key={idx}
@@ -1927,9 +2047,11 @@ export function CharacterSheetView({
                                       : sev === 'moderate'
                                         ? 'bg-amber-500 border-amber-400'
                                         : 'bg-sky-500 border-sky-400'
-                                    : 'bg-zinc-800 border-zinc-600 hover:border-zinc-400'
+                                    : isBonusPip
+                                      ? 'bg-violet-950/40 border-violet-500/80 hover:border-violet-300'
+                                      : 'bg-zinc-800 border-zinc-600 hover:border-zinc-400'
                                 }`}
-                                title={`Click to ${filled ? 'remove' : 'add'} ${sev} wound on ${s.name}`}
+                                title={`Click to ${filled ? 'remove' : 'add'} ${sev} wound on ${s.name}${isBonusPip ? ' (Shield Master)' : ''}`}
                                 aria-label={`Shield ${s.name} ${sev} wound ${idx + 1}`}
                               />
                             );
@@ -2969,11 +3091,77 @@ export function CharacterSheetView({
               </div>
             )}
   
-            <div className="text-[10px] text-zinc-400">
-              Currency:{' '}
-              <strong className="text-zinc-200">
-                {character.inventory.currency.amount} {character.inventory.currency.unitName}
-              </strong>
+            <div className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="text-[11px] text-zinc-400">
+                  Currency:{' '}
+                  <strong className="text-amber-300 tabular-nums">
+                    {character.inventory.currency.amount} {character.inventory.currency.unitName}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1">
+                  {[-10, -1, 1, 10].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => adjustCurrency(d)}
+                      disabled={d < 0 && character.inventory.currency.amount <= 0}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                        d < 0
+                          ? 'bg-zinc-950 border-red-900/60 hover:bg-red-950/60 text-red-300'
+                          : 'bg-zinc-950 border-emerald-900/60 hover:bg-emerald-950/60 text-emerald-300'
+                      }`}
+                    >
+                      {d > 0 ? `+${d}` : `−${Math.abs(d)}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const amt = parseInt(currencyDelta, 10);
+                  if (!Number.isFinite(amt) || amt <= 0) return;
+                  adjustCurrency(amt);
+                  setCurrencyDelta('');
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={currencyDelta}
+                  onChange={(e) => setCurrencyDelta(e.target.value)}
+                  placeholder="Amount…"
+                  className="w-24 bg-zinc-950 border border-zinc-700 rounded px-2 py-0.5 text-[11px] text-zinc-100 tabular-nums focus:outline-none focus:border-amber-500"
+                  aria-label="Currency amount to gain or spend"
+                />
+                <button
+                  type="submit"
+                  disabled={!currencyDelta || parseInt(currencyDelta, 10) <= 0}
+                  className="px-2 py-0.5 rounded border border-emerald-700/60 bg-emerald-950/60 hover:bg-emerald-900/60 text-[10px] font-bold text-emerald-200 disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  Gain
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    !currencyDelta ||
+                    parseInt(currencyDelta, 10) <= 0 ||
+                    character.inventory.currency.amount <= 0
+                  }
+                  onClick={() => {
+                    const amt = parseInt(currencyDelta, 10);
+                    if (!Number.isFinite(amt) || amt <= 0) return;
+                    adjustCurrency(-amt);
+                    setCurrencyDelta('');
+                  }}
+                  className="px-2 py-0.5 rounded border border-red-800/60 bg-red-950/60 hover:bg-red-900/60 text-[10px] font-bold text-red-200 disabled:opacity-35 disabled:cursor-not-allowed"
+                >
+                  Spend
+                </button>
+              </form>
             </div>
             <div className="space-y-1 max-h-36 overflow-y-auto">
               {character.inventory.gear.map((item) => (
@@ -3063,20 +3251,63 @@ export function CharacterSheetView({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {character.followers.length > 0 && (
             <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                Followers
-              </h3>
-              {character.followers.map((f) => (
-                <div
-                  key={f.id}
-                  className="p-2 rounded bg-zinc-900/70 border border-zinc-800 text-xs"
-                >
-                  <div className="font-bold text-zinc-100">
-                    {f.name} <span className="text-zinc-500 font-normal">Lvl {f.level} · {f.role}</span>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
+                  Followers
+                </h3>
+                <span className="text-[9px] text-zinc-500">
+                  +1 Lvl every 2 tiers after acquiring
+                </span>
+              </div>
+              {character.followers.map((f) => {
+                const defaultHealth = getFollowerDefaultHealth(f.level);
+                const defaultDmg = getFollowerDefaultDamage(f.level);
+                const assetGrant = getFollowerAssetGrant(f);
+                return (
+                  <div
+                    key={f.id}
+                    className="p-2.5 rounded bg-zinc-900/70 border border-zinc-800 text-xs space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-zinc-100">
+                        {f.name}{' '}
+                        <span className="text-zinc-400 font-normal">
+                          Lvl {f.level} · {f.role}
+                        </span>
+                      </div>
+                      <span
+                        className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/60 text-[10px] font-bold text-emerald-300"
+                        title="OG-CRD: Followers grant +1 asset, or +2 assets if level or relevant modification is 5+."
+                      >
+                        +{assetGrant} Asset{assetGrant > 1 ? 's' : ''}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-zinc-300">
+                      <span>
+                        <span className="text-zinc-500">Health:</span>{' '}
+                        {f.healthOrWounds?.trim() || `${defaultHealth} (Lvl×3)`}
+                      </span>
+                      <span>
+                        <span className="text-zinc-500">Damage:</span>{' '}
+                        {f.damage ?? defaultDmg}
+                      </span>
+                    </div>
+                    {f.modifications && f.modifications.length > 0 && (
+                      <div className="text-[10px] text-sky-300">
+                        <span className="text-zinc-500">Modifications:</span>{' '}
+                        {f.modifications.join(', ')}
+                      </div>
+                    )}
+                    {f.abilities && f.abilities.length > 0 && (
+                      <div className="text-[10px] text-violet-300">
+                        <span className="text-zinc-500">Abilities:</span>{' '}
+                        {f.abilities.join(', ')}
+                      </div>
+                    )}
+                    {f.notes && <div className="text-[10px] text-zinc-400">{f.notes}</div>}
                   </div>
-                  {f.notes && <div className="text-[10px] text-zinc-400 mt-0.5">{f.notes}</div>}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {(character.background || character.appearance || character.notes) && (
@@ -3264,6 +3495,29 @@ export function CharacterSheetView({
               </div>
             )}
 
+            {pendingRecovery.needsTenHourChoice && (
+              <div className="space-y-1 pt-0.5">
+                <div className="text-[11px] text-zinc-300">
+                  10-hour wound removal (OG-CRD):
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => handleTenHourWoundChoice('all')}
+                    className="px-2 py-1 rounded bg-zinc-950 border border-emerald-700/60 hover:bg-emerald-950/60 text-emerald-300 text-[10px] font-bold"
+                  >
+                    Remove All Minor &amp; Mod
+                  </button>
+                  <button
+                    onClick={() => handleTenHourWoundChoice('swap_moderate_for_minor')}
+                    className="px-2 py-1 rounded bg-zinc-950 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 text-[10px] font-bold"
+                    title="Exchange removing one moderate wound for removing all minor wounds instead"
+                  >
+                    Swap: Keep 1 Mod, Clear All Minor
+                  </button>
+                </div>
+              </div>
+            )}
+
             {pendingRecovery.majorTaskOffered && character.wounds.major.current > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <span className="text-[11px] text-zinc-300">Major wound:</span>
@@ -3272,6 +3526,19 @@ export function CharacterSheetView({
                   className="px-2 py-1 rounded bg-zinc-950 border border-red-700/60 hover:bg-red-950/60 text-red-300 text-[10px] font-bold"
                 >
                   Roll D6 Might (−1 Major)
+                </button>
+              </div>
+            )}
+
+            {pendingRecovery.duration === 'ten_hour' && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleResetRecoveries}
+                  className="px-2 py-1 rounded bg-zinc-950 border border-sky-700/60 hover:bg-sky-950/60 text-sky-300 text-[10px] font-bold"
+                  title="Ten-hour recovery usually begins a new day and refreshes all 4 recovery rolls."
+                >
+                  Start New Day (Reset All Recoveries)
                 </button>
               </div>
             )}

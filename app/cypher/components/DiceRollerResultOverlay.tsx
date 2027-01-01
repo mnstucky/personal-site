@@ -17,6 +17,7 @@ import {
   applyPoolDamageOverflow,
   applyWound,
   applyWoundToShield,
+  getShieldMaxWounds,
   reduceWoundSeverity,
 } from '../../lib/cypherRules';
 
@@ -40,6 +41,7 @@ export interface DiceRollOutcomeState {
   gmIntrusion: boolean;
   refundPool: boolean;
   poolSpent: number;
+  otherPoolsSpent?: Array<{ stat: StatName; amount: number }>;
   otherPoolRefundSummary?: string;
   poolRefunded: boolean;
   stat: StatName;
@@ -465,7 +467,7 @@ function DefenseOutcomeResult({
 
   const applyWoundToEquippedShield = (sev: WoundSeverity) => {
     if (!equippedShield) return;
-    const res = applyWoundToShield(equippedShield, sev);
+    const res = applyWoundToShield(equippedShield, sev, getShieldMaxWounds(character));
     onUpdateCharacter({
       ...character,
       inventory: {

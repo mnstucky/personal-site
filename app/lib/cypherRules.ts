@@ -549,12 +549,28 @@ export const SHIELD_MAX_WOUNDS: Readonly<ShieldWoundState> = {
   major: 1,
 };
 
-export function getShieldWounds(shield: ShieldItem): ShieldWoundState {
+export function hasShieldMaster(char: CypherCharacter): boolean {
+  return char.abilities.some(
+    (ab) => ab.name.trim().toLowerCase().replace(/-v\d+$/, '') === 'shield master'
+  );
+}
+
+export function getShieldMaxWounds(char?: CypherCharacter): ShieldWoundState {
+  if (char && hasShieldMaster(char)) {
+    return { minor: 3, moderate: 3, major: 1 };
+  }
+  return { ...SHIELD_MAX_WOUNDS };
+}
+
+export function getShieldWounds(
+  shield: ShieldItem,
+  maxWounds: ShieldWoundState = SHIELD_MAX_WOUNDS
+): ShieldWoundState {
   if (shield.wounds) {
     return {
-      minor: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.minor, shield.wounds.minor)),
-      moderate: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.moderate, shield.wounds.moderate)),
-      major: Math.max(0, Math.min(SHIELD_MAX_WOUNDS.major, shield.wounds.major)),
+      minor: Math.max(0, Math.min(maxWounds.minor, shield.wounds.minor)),
+      moderate: Math.max(0, Math.min(maxWounds.moderate, shield.wounds.moderate)),
+      major: Math.max(0, Math.min(maxWounds.major, shield.wounds.major)),
     };
   }
   if (shield.status === 'broken') return { minor: 0, moderate: 0, major: 1 };
@@ -562,26 +578,30 @@ export function getShieldWounds(shield: ShieldItem): ShieldWoundState {
   return { minor: 0, moderate: 0, major: 0 };
 }
 
-export function deriveShieldStatus(wounds: ShieldWoundState): ShieldItem['status'] {
-  if (wounds.major >= SHIELD_MAX_WOUNDS.major) return 'broken';
+export function deriveShieldStatus(
+  wounds: ShieldWoundState,
+  maxWounds: ShieldWoundState = SHIELD_MAX_WOUNDS
+): ShieldItem['status'] {
+  if (wounds.major >= maxWounds.major) return 'broken';
   if (wounds.moderate > 0 || wounds.minor > 0) return 'damaged';
   return 'intact';
 }
 
 export function applyWoundToShield(
   shield: ShieldItem,
-  severity: WoundSeverity
+  severity: WoundSeverity,
+  maxWounds: ShieldWoundState = SHIELD_MAX_WOUNDS
 ): { shield: ShieldItem; appliedChain: WoundSeverity[]; broken: boolean } {
-  const next = getShieldWounds(shield);
+  const next = getShieldWounds(shield, maxWounds);
   const appliedChain: WoundSeverity[] = [];
   let target: WoundSeverity | null = severity;
-  let broken = next.major >= SHIELD_MAX_WOUNDS.major;
+  let broken = next.major >= maxWounds.major;
 
   while (target) {
-    if (next[target] < SHIELD_MAX_WOUNDS[target]) {
+    if (next[target] < maxWounds[target]) {
       next[target] += 1;
       appliedChain.push(target);
-      if (target === 'major' && next.major >= SHIELD_MAX_WOUNDS.major) {
+      if (target === 'major' && next.major >= maxWounds.major) {
         broken = true;
       }
       target = null;
@@ -599,7 +619,7 @@ export function applyWoundToShield(
     shield: {
       ...shield,
       wounds: next,
-      status: deriveShieldStatus(next),
+      status: deriveShieldStatus(next, maxWounds),
     },
     appliedChain,
     broken,
@@ -608,15 +628,54 @@ export function applyWoundToShield(
 
 export function removeWoundFromShield(
   shield: ShieldItem,
-  severity: WoundSeverity
+  severity: WoundSeverity,
+  maxWounds: ShieldWoundState = SHIELD_MAX_WOUNDS
 ): ShieldItem {
-  const next = getShieldWounds(shield);
+  const next = getShieldWounds(shield, maxWounds);
   next[severity] = Math.max(0, next[severity] - 1);
   return {
     ...shield,
     wounds: next,
-    status: deriveShieldStatus(next),
+    status: deriveShieldStatus(next, maxWounds),
   };
+}
+
+/**
+ * Combines multiple matching skills (including Inabilities cancelling Trained skills)
+ * and clamps the net skill step to [-1, 3] per Cypher System rules.
+ */
+export function combineSkillSteps(skills: SkillEntry[]): number {
+  if (skills.length === 0) return 0;
+  const total = skills.reduce((sum, s) => sum + getSkillSteps(s.level), 0);
+  return Math.max(-1, Math.min(3, total));
+}
+
+export function parseFollowerMaxModLevel(modifications: string[] | undefined): number {
+  if (!modifications || modifications.length === 0) return 0;
+  let max = 0;
+  for (const m of modifications) {
+    const numMatch = m.match(/\b(?:lvl|level)\s*(\d+)\b/i);
+    if (numMatch) {
+      max = Math.max(max, parseInt(numMatch[1], 10));
+    }
+  }
+  return max;
+}
+
+export function getFollowerDefaultHealth(level: number): number {
+  return Math.max(1, Math.round(level)) * 3;
+}
+
+export function getFollowerDefaultDamage(level: number): number {
+  return Math.max(1, Math.round(level));
+}
+
+export function getFollowerAssetGrant(follower: {
+  level: number;
+  modifications?: string[];
+}): 1 | 2 {
+  const maxMod = parseFollowerMaxModLevel(follower.modifications);
+  return follower.level >= 5 || maxMod >= 5 ? 2 : 1;
 }
 
 export function isWeaponExplosive(weapon: WeaponItem): boolean {
@@ -848,18 +907,16 @@ export function getWeaponAttackModifiers(
     notes.push(`Unproficient with ${weapon.weight} weapon (-1 hindered)`);
   }
 
-  // Find best matching attack skill (structured specialization OR species/name-based)
+  // Find all matching attack skills and combine (e.g. Trained + Inability cancels to 0)
   const matchingSkills = char.skills.filter((s) => doesAttackSkillMatchWeapon(s, weapon));
 
-  let skillSteps = 0;
-  if (matchingSkills.length > 0) {
-    const best = matchingSkills.reduce((a, b) =>
-      getSkillSteps(b.level) > getSkillSteps(a.level) ? b : a
+  const skillSteps = combineSkillSteps(matchingSkills);
+  if (matchingSkills.length > 0 && skillSteps !== 0) {
+    notes.push(
+      `${matchingSkills.map((s) => s.name).join(' + ')} (${skillSteps > 0 ? `+${skillSteps}` : skillSteps})`
     );
-    skillSteps = getSkillSteps(best.level);
-    if (skillSteps !== 0) {
-      notes.push(`${best.name} (${skillSteps > 0 ? `+${skillSteps}` : skillSteps})`);
-    }
+  } else if (matchingSkills.length > 1 && skillSteps === 0) {
+    notes.push(`${matchingSkills.map((s) => s.name).join(' + ')} (cancelled to 0)`);
   }
 
   // Passive weapon/unarmed damage bonuses from abilities & descriptors (deduplicated via sheetMods)
@@ -895,6 +952,8 @@ function matchDefenseKindBySkillName(skill: SkillEntry): DefenseKind | undefined
     return skill.specialization.target;
   }
   const lower = skill.name.toLowerCase();
+  if (/no-?gmi/.test(lower)) return undefined;
+  if (lower.length > 48 || /\byou(?:'re|\s+are)\b/.test(lower)) return undefined;
   if (/\bblock(?:ing)?\b/.test(lower)) return 'block';
   if (/\bdodg(?:e|ing)\b|\bspeed\s+defense\b/.test(lower)) return 'dodge';
   if (/\bmight\s+defense\b|\bmight\s+endur/.test(lower)) return 'might_endure';
@@ -980,10 +1039,7 @@ export function getDefenseModifiers(
   const matchingSkills = char.skills.filter(
     (s) => matchDefenseKindBySkillName(s) === kind
   );
-  const skillSteps =
-    matchingSkills.length > 0
-      ? Math.max(...matchingSkills.map((s) => getSkillSteps(s.level)))
-      : 0;
+  const skillSteps = combineSkillSteps(matchingSkills);
 
   return {
     stat,
@@ -1085,19 +1141,18 @@ export interface EvaluatedD20Outcome {
 }
 
 export const COMBAT_MINOR_EFFECT_EXAMPLES: string[] = [
-  'Knock foe back',
-  'Trip or stumble them',
-  'Hinder their next turn',
-  'Disarm a minor item',
-  'Brief tactical condition',
+  'Damage object (+3 damage split between foe and held object)',
+  'Distract (hinder foe’s tasks for 1 round)',
+  'Knock back (forced back a few feet)',
+  'Move past (short distance as extra action)',
+  'Strike a specific body part (GM-ruled effect)',
 ];
 
 export const COMBAT_MAJOR_EFFECT_EXAMPLES: string[] = [
-  'Stun the target',
-  'Knock prone for a round',
-  'Break a shield or weapon',
-  'Bypass armor',
-  'Extra significant consequence',
+  'Disarm (foe drops one held object)',
+  'Impair (all foe’s tasks hindered for rest of combat)',
+  'Knock down (prone; can get up on their turn)',
+  'Stun (foe loses their next action)',
 ];
 
 export function evaluateD20Outcome(
@@ -1448,8 +1503,8 @@ export function normalizeCharacterRecord(row: LegacyCharacterRow): CypherCharact
             id: 'legacy_armor',
             name: `Legacy Armor (Value ${row.armor})`,
             weight: row.armor >= 3 ? 'heavy' : row.armor === 2 ? 'medium' : 'light',
-            blockModifier: 1,
-            dodgePenalty: row.armor >= 3 ? 2 : 1,
+            blockModifier: row.armor >= 3 ? 3 : row.armor === 2 ? 2 : 1,
+            dodgePenalty: row.armor >= 3 ? 3 : row.armor === 2 ? 2 : 1,
             reducesWoundSeverity: true,
             equipped: true,
           },
@@ -1665,17 +1720,33 @@ export const GM_TASK_TYPE_META: Record<
 
 export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
   { label: 'Surprise ambush (unaware)', steps: -2 },
+  { label: 'Attacker invisible / target blinded', steps: -2 },
+  { label: 'Ranged ambush from hidden (unaware)', steps: -2 },
   { label: 'Higher ground (attack)', steps: -1 },
   { label: 'Prone target (melee)', steps: -1 },
+  { label: 'Target dazed', steps: -1 },
+  { label: 'Target on guard (attacker unseen)', steps: -1 },
   { label: 'Moving short distance', steps: 1 },
   { label: 'Heavy weapon + immediate move', steps: 1 },
-  { label: 'Beyond weapon range (ranged)', steps: 1 },
+  { label: 'Extreme / beyond weapon range (ranged)', steps: 1 },
   { label: 'Running long distance', steps: 2 },
   { label: 'Target guarding', steps: 1 },
   { label: 'Sturdy cover', steps: 1 },
   { label: 'Dim light (short range)', steps: 1 },
+  { label: 'Very dim light (immediate range)', steps: 1 },
+  { label: 'Very dim light (short range)', steps: 2 },
+  { label: 'Mist (ranged) / dense mist (melee)', steps: 1 },
   { label: 'Prone target (ranged)', steps: 1 },
+  { label: 'Target moving very fast', steps: 1 },
+  { label: 'Moving mount / vehicle (attacker)', steps: 1 },
+  { label: 'Listing ship / vibrating platform', steps: 1 },
+  { label: 'Deep water (waist+) / underwater stabbing', steps: 1 },
+  { label: 'Underwater (bashing / slashing)', steps: 2 },
+  { label: 'High gravity (physical / attacks)', steps: 1 },
+  { label: 'Low / zero gravity (physical / attacks)', steps: 1 },
+  { label: 'Trying to disarm target', steps: 2 },
   { label: 'Aiming for specific limb', steps: 2 },
+  { label: 'Trying to blind target', steps: 3 },
   { label: 'Darkness (location known)', steps: 4 },
   { label: 'Area attack (dodge hindered)', steps: 1 },
 ];
