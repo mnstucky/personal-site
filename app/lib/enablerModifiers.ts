@@ -621,7 +621,7 @@ function buildBonusLabel(
   return parts.join(' · ');
 }
 
-function extractMinRollSpec(text: string): {
+export function extractMinRollSpec(text: string): {
   minRoll?: number;
   minRollTierScaling?: { minTier: number; minRoll: number };
   minRollEffortStep?: number;
@@ -629,10 +629,13 @@ function extractMinRollSpec(text: string): {
 } {
   const floorMatch =
     text.match(
-      /\b(?:roll\s+is\s+less\s+than\s+(?:a\s+)?(\d+),?\s+treat\s+(?:the\s+roll|it)\s+as\s+(?:a\s+)?(\d+)|minimum\s+(?:initiative\s+)?roll\s+(?:of\s+)?(\d+))\b/i
+      /\b(?:roll\s+is\s+(?:less\s+than\s+(?:an?\s+)?(\d+)|(?:an?\s+)?(\d+)\s+or\s+less),?\s+(?:you\s+can\s+)?treat\s+(?:the\s+roll|it)\s+as\s+(?:an?\s+)?(\d+)|roll\s+(?:an?\s+)?(\d+)\s+or\s+less[^.]{0,60}?treat\s+(?:the\s+roll|it)\s+as\s+(?:an?\s+)?(\d+)|minimum\s+(?:initiative\s+)?roll\s+(?:of\s+)?(\d+))\b/i
     );
   if (!floorMatch) return {};
-  const minRoll = parseInt(floorMatch[2] ?? floorMatch[3] ?? floorMatch[1], 10);
+  const minRoll = parseInt(
+    floorMatch[3] ?? floorMatch[5] ?? floorMatch[6] ?? floorMatch[1] ?? floorMatch[2] ?? floorMatch[4],
+    10
+  );
   if (!Number.isFinite(minRoll) || minRoll <= 1 || minRoll > 20) return {};
 
   const tierMatch = text.match(
@@ -930,6 +933,41 @@ export function extractEnablerRollModifiers(
       });
     }
     return results;
+  }
+
+  // Non-initiative minimum-roll-floor enablers/passives (e.g. Field of Stones, Polymath,
+  // Skill Exemplar, Technology Expert, Hand to Eye, Born to Pilot, Built to Hack, etc.)
+  if (minRollSpec.minRoll) {
+    const keywords = extractKeywords(rawDesc);
+    const scopes = detectScopes(rawDesc, ability);
+    const eff: EnablerModifierEffect = {
+      easeSteps: 0,
+      assetSteps: 0,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+      ...minRollSpec,
+      ...(poolCost ? { poolCost } : {}),
+    };
+    const isConditionalOrChoice =
+      Boolean(poolCost) ||
+      /\b(?:rocky|choose\s+one|other\s+than\s+an?\s+attack|you're\s+trained\s+in|if\s+the\s+terrain|mechanical\s+device)\b/i.test(
+        rawDesc
+      );
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: eff,
+        scopes: scopes.length > 0 ? scopes : keywords.length > 0 ? ['skill_specific'] : ['any'],
+        keywords,
+        bonusLabel: buildBonusLabel(eff),
+        conditionLabel: eff.preventsNat1Gmi
+          ? `Min roll ${eff.minRoll} (no Nat 1 GMI)`
+          : `Min roll ${eff.minRoll}`,
+        isAutomatic: !isConditionalOrChoice && !scopes.includes('any'),
+        description: rawDesc,
+      },
+    ];
   }
 
   // Strip parenthetical Effort explanations like "(easing your chance to hit or dealing 3 extra damage)"

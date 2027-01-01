@@ -35,6 +35,7 @@ import {
 } from '../../lib/cypherRules';
 import {
   ApplicableEnablerModifier,
+  extractMinRollSpec,
   getApplicableEnablerModifiers,
 } from '../../lib/enablerModifiers';
 import {
@@ -158,6 +159,9 @@ export function DiceRollerModal({
   const [showPresetMods, setShowPresetMods] = useState<boolean>(false);
   const [showCyphersDrawer, setShowCyphersDrawer] = useState<boolean>(false);
   const [abilityCost, setAbilityCost] = useState<number>(preset?.abilityCost ?? 0);
+  const [applyMinorWoundCost, setApplyMinorWoundCost] = useState<boolean>(
+    (preset?.abilityMinorWoundCost ?? 0) > 0
+  );
   const [isAttack, setIsAttack] = useState<boolean>(preset?.isAttack ?? false);
   const [isInitiative, setIsInitiative] = useState<boolean>(initialIsInitiative);
   const [isAreaAttack, setIsAreaAttack] = useState<boolean>(
@@ -262,14 +266,65 @@ export function DiceRollerModal({
         return sum + m.resolvedFreeEffortLevels;
       }, 0);
 
-  const activeMinRoll = isInitiative
-    ? activeEnablers.reduce<{ floor: number; sourceName: string } | null>((best, m) => {
-        if (!m.resolvedMinRoll) return best;
-        if (!best || m.resolvedMinRoll > best.floor) {
-          return { floor: m.resolvedMinRoll, sourceName: m.abilityName };
-        }
-        return best;
-      }, null)
+  const abilityCostPoolChoices: StatName[] = (() => {
+    const baseStat = activeAbility?.cost?.stat ?? preset?.stat;
+    const alt = preset?.abilityAltStats ?? activeAbility?.cost?.altStats ?? [];
+    if (!baseStat || alt.length === 0) return [];
+    return Array.from(new Set([baseStat, ...alt]));
+  })();
+  const minorWoundCost =
+    preset?.abilityMinorWoundCost ?? activeAbility?.cost?.minorWoundCost ?? 0;
+  const gmIntrusionMax =
+    preset?.gmIntrusionMax ?? activeAbility?.gmIntrusionMax ?? 1;
+
+  const activeAbilityMinRollSpec = activeAbility
+    ? extractMinRollSpec(activeAbility.description ?? '')
+    : null;
+  const resolvedAbilityMinRoll = (() => {
+    if (!activeAbilityMinRollSpec?.minRoll) return null;
+    const base =
+      activeAbilityMinRollSpec.minRollTierScaling &&
+      character.tier >= activeAbilityMinRollSpec.minRollTierScaling.minTier
+        ? Math.max(
+            activeAbilityMinRollSpec.minRoll,
+            activeAbilityMinRollSpec.minRollTierScaling.minRoll
+          )
+        : activeAbilityMinRollSpec.minRoll;
+    return {
+      floor: base,
+      sourceName: activeAbility!.name,
+      effortStep: activeAbilityMinRollSpec.minRollEffortStep,
+      preventsNat1Gmi: activeAbilityMinRollSpec.preventsNat1Gmi,
+    };
+  })();
+
+  const baseActiveMinRoll = activeEnablers.reduce<{
+    floor: number;
+    sourceName: string;
+    effortStep?: number;
+    preventsNat1Gmi?: boolean;
+  } | null>((best, m) => {
+    if (!m.resolvedMinRoll) return best;
+    if (!best || m.resolvedMinRoll > best.floor) {
+      return {
+        floor: m.resolvedMinRoll,
+        sourceName: m.abilityName,
+        effortStep: m.effect.minRollEffortStep,
+        preventsNat1Gmi: m.effect.preventsNat1Gmi,
+      };
+    }
+    return best;
+  }, resolvedAbilityMinRoll);
+
+  const activeMinRoll = baseActiveMinRoll
+    ? {
+        ...baseActiveMinRoll,
+        floor: Math.min(
+          20,
+          baseActiveMinRoll.floor +
+            (baseActiveMinRoll.effortStep ? effortForEffect * baseActiveMinRoll.effortStep : 0)
+        ),
+      }
     : null;
 
   let sameStatEnablerCost = 0;
@@ -585,10 +640,9 @@ export function DiceRollerModal({
     // so a rolled 1 cannot trigger a failure or free GM intrusion per OG-CRD.
     const skipDieRoll = isRoutineNoRoll && !isXpReroll;
     const rawD20 = skipDieRoll ? 0 : rollD20();
-    const floorResult =
-      !skipDieRoll && isInitiative
-        ? applyMinRollFloor(rawD20, activeMinRoll?.floor)
-        : { effectiveD20: rawD20, floorApplied: false };
+    const floorResult = !skipDieRoll
+      ? applyMinRollFloor(rawD20, activeMinRoll?.floor)
+      : { effectiveD20: rawD20, floorApplied: false };
     const d20 = floorResult.effectiveD20;
     const rawOutcome = skipDieRoll
       ? {
@@ -600,7 +654,7 @@ export function DiceRollerModal({
           minorEffect: false,
           majorEffect: false,
         }
-      : evaluateD20Outcome(d20, calc, isAttack);
+      : evaluateD20Outcome(d20, calc, isAttack, gmIntrusionMax);
     const outcome =
       !skipDieRoll && d20 === 1 && matchingNoGmiRules.length > 0
         ? {
@@ -706,6 +760,29 @@ export function DiceRollerModal({
             };
           }
         }
+      }
+      if (applyMinorWoundCost && minorWoundCost > 0) {
+        let nextWounds = updatedChar.wounds;
+        for (let i = 0; i < minorWoundCost; i++) {
+          nextWounds = applyWound(
+            {
+              ...sheetMods.wounds.effectiveTrack,
+              minor: { ...sheetMods.wounds.effectiveTrack.minor, current: nextWounds.minor.current },
+              moderate: { ...sheetMods.wounds.effectiveTrack.moderate, current: nextWounds.moderate.current },
+              major: { ...sheetMods.wounds.effectiveTrack.major, current: nextWounds.major.current },
+            },
+            'minor'
+          ).wounds;
+        }
+        updatedChar = {
+          ...updatedChar,
+          wounds: {
+            ...updatedChar.wounds,
+            minor: { ...updatedChar.wounds.minor, current: nextWounds.minor.current },
+            moderate: { ...updatedChar.wounds.moderate, current: nextWounds.moderate.current },
+            major: { ...updatedChar.wounds.major, current: nextWounds.major.current },
+          },
+        };
       }
     }
 
@@ -1689,9 +1766,9 @@ export function DiceRollerModal({
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label
                 className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1"
-                title="OG-CRD: Allocate Effort levels to non-ease, non-damage ability effects (e.g. extra targets, higher foe level, longer duration)"
+                title="OG-CRD: Allocate Effort levels to non-ease, non-damage ability effects (e.g. extra targets, higher foe level, longer duration, or raising minimum roll floor)"
               >
-                Effect Effort
+                Effect Effort{activeMinRoll?.effortStep ? ` (+${activeMinRoll.effortStep} min)` : ''}
               </label>
               <div className="flex items-center gap-1">
                 <button
@@ -1728,6 +1805,44 @@ export function DiceRollerModal({
                 isAttack ? 'col-span-2 sm:col-span-1' : 'col-span-2 sm:col-span-2'
               }`}
             >
+              {(abilityCostPoolChoices.length > 1 || minorWoundCost > 0) && (
+                <div className="flex flex-wrap items-center gap-2 pb-1.5 mb-1 border-b border-zinc-800/80">
+                  {abilityCostPoolChoices.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        Pay from:
+                      </span>
+                      {abilityCostPoolChoices.map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setStat(st)}
+                          className={`px-2 py-0.5 rounded border text-[10px] font-bold transition-colors ${
+                            stat === st
+                              ? 'bg-violet-600/30 border-violet-400 text-violet-100'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {STAT_LABELS[st]} ({character.stats[st].currentPool})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {minorWoundCost > 0 && (
+                    <label className="flex items-center gap-1.5 text-[10px] text-rose-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={applyMinorWoundCost}
+                        onChange={(e) => setApplyMinorWoundCost(e.target.checked)}
+                        className="accent-rose-500"
+                      />
+                      <span>
+                        Apply ritual cost: +{minorWoundCost} minor wound{minorWoundCost > 1 ? 's' : ''}
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className="uppercase tracking-wider text-[10px] text-zinc-500">
                   Automatic Modifiers
@@ -1745,6 +1860,17 @@ export function DiceRollerModal({
                 )}
               </div>
               <div className="flex flex-wrap gap-1.5">
+                {activeMinRoll && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-700/70 text-sky-200">
+                    Min Roll {activeMinRoll.floor} ({activeMinRoll.sourceName}
+                    {activeMinRoll.preventsNat1Gmi ? ', no Nat 1 GMI' : ''})
+                  </span>
+                )}
+                {gmIntrusionMax > 1 && (
+                  <span className="px-1.5 py-0.5 rounded bg-red-950/60 border border-red-700/70 text-red-200">
+                    GM Intrusion range: 1–{gmIntrusionMax}
+                  </span>
+                )}
                 {majorWounds > 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-red-950/50 border border-red-900/60 text-red-300">
                     Major Wounds: −{majorWounds}

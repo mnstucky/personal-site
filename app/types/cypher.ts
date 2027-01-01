@@ -14,7 +14,11 @@ export type Tier = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type GenreId =
   | 'real_world'
+  | 'real_world_magic'
   | 'fantasy'
+  | 'fantasy_dungeon'
+  | 'fantasy_swords_sorcery'
+  | 'fantasy_epic'
   | 'hard_sci_fi'
   | 'space_opera'
   | 'postapocalypse'
@@ -182,6 +186,8 @@ export interface AbilityCost {
   amount: number;
   scalable?: boolean;
   costLabel?: string;
+  /** Non-Pool minor wound cost required on activation (e.g. Open Inner Eye). */
+  minorWoundCost?: number;
 }
 
 export type RecoveryLinkedDuration =
@@ -200,6 +206,8 @@ export interface CharacterAbility {
   actionType: AbilityActionType;
   actionTiming?: AbilityActionTiming;
   cost?: AbilityCost;
+  /** Expanded GM intrusion ceiling on d20 (default 1; e.g. Gut Ripper is 3 for 1–3). */
+  gmIntrusionMax?: number;
   range?: string;
   duration?: RecoveryLinkedDuration;
   description: string;
@@ -741,6 +749,10 @@ export interface DiceRollPreset {
   situationalNotes?: string[];
   abilityCost?: number;
   abilityId?: string;
+  abilityAltStats?: StatName[];
+  abilityScalable?: boolean;
+  abilityMinorWoundCost?: number;
+  gmIntrusionMax?: number;
   weaponId?: string;
   weaponBaseDamage?: number;
   defenseKind?: DefenseKind;

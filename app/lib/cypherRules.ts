@@ -139,7 +139,11 @@ export function createDefaultCypherCharacter(overrides?: Partial<CypherCharacter
 
 export const GENRE_OPTIONS: Array<{ id: GenreId; label: string }> = [
   { id: 'real_world', label: 'Real World / Modern' },
-  { id: 'fantasy', label: 'Fantasy' },
+  { id: 'real_world_magic', label: "Real World / …and there's Magic" },
+  { id: 'fantasy', label: 'Fantasy (General)' },
+  { id: 'fantasy_dungeon', label: 'Fantasy / Dungeon Fantasy' },
+  { id: 'fantasy_swords_sorcery', label: 'Fantasy / Swords & Sorcery' },
+  { id: 'fantasy_epic', label: 'Fantasy / Epic Fantasy' },
   { id: 'hard_sci_fi', label: 'Hard Sci-Fi' },
   { id: 'space_opera', label: 'Space Opera' },
   { id: 'postapocalypse', label: 'Postapocalypse' },
@@ -1158,7 +1162,8 @@ export const COMBAT_MAJOR_EFFECT_EXAMPLES: string[] = [
 export function evaluateD20Outcome(
   roll: number,
   result: TaskRollResult,
-  isAttack: boolean
+  isAttack: boolean,
+  gmIntrusionMax = 1
 ): EvaluatedD20Outcome {
   if (roll === 1) {
     return {
@@ -1171,6 +1176,11 @@ export function evaluateD20Outcome(
       majorEffect: false,
     };
   }
+
+  const expandedGmi = gmIntrusionMax > 1 && roll <= gmIntrusionMax;
+  const gmiSuffix = expandedGmi
+    ? ` — Free GM Intrusion (range 1–${gmIntrusionMax})`
+    : '';
 
   const succeeded = result.autoSuccess || (!result.impossible && roll >= result.targetNumber);
 
@@ -1249,8 +1259,9 @@ export function evaluateD20Outcome(
 
   return {
     succeeded,
+    ...(expandedGmi ? { specialLabel: `Roll ${roll}${gmiSuffix}` } : {}),
     bonusDamage: 0,
-    gmIntrusion: false,
+    gmIntrusion: expandedGmi,
     refundPool: false,
     minorEffect: false,
     majorEffect: false,
@@ -1288,6 +1299,7 @@ export interface DepletionRollResult {
   roll: number;
   depleted: boolean;
   parseable: boolean;
+  gmIntrusion?: boolean;
   summary: string;
 }
 
@@ -1302,6 +1314,16 @@ export function rollArtifactDepletion(depletion: string | undefined): DepletionR
       summary: `No depletion roll (${raw || '—'})`,
     };
   }
+  // GM-ruled em-dash strings (e.g. Wonder Onesie, Shirt of Nettles) without a secondary roll
+  if (/^[—-]\s*\(/.test(raw)) {
+    return {
+      dieLabel: 'none',
+      roll: 0,
+      depleted: false,
+      parseable: false,
+      summary: `No fixed depletion roll — GM-ruled (${raw})`,
+    };
+  }
   if (/^automatic$/i.test(raw)) {
     return {
       dieLabel: 'auto',
@@ -1309,6 +1331,29 @@ export function rollArtifactDepletion(depletion: string | undefined): DepletionR
       depleted: true,
       parseable: true,
       summary: 'Automatic depletion — DEPLETED!',
+    };
+  }
+  // Conditional automatic depletion (e.g. Gate Ring: "Automatic (if gate is formed)")
+  if (/^automatic\b/i.test(raw)) {
+    return {
+      dieLabel: 'auto',
+      roll: 0,
+      depleted: false,
+      parseable: false,
+      summary: `Conditional automatic depletion — confirm trigger (${raw})`,
+    };
+  }
+  // Formula-based threshold (e.g. Probability Regulator, Steorraform)
+  if (/^\d+\s*[×x*]\s*/i.test(raw)) {
+    const dieMatch = raw.match(/\bin\s*(?:1\s*)?d(\d+)\b/i);
+    const sides = dieMatch ? parseInt(dieMatch[1], 10) : 20;
+    const roll = rollDie(sides);
+    return {
+      dieLabel: `d${sides}`,
+      roll,
+      depleted: false,
+      parseable: false,
+      summary: `Rolled ${roll} on d${sides} — compare against formula: ${raw}`,
     };
   }
   const match = raw.match(/(\d+)(?:\s*[-–]\s*(\d+))?\s*in\s*(?:1\s*)?d(\d+)/i);
@@ -1325,14 +1370,43 @@ export function rollArtifactDepletion(depletion: string | undefined): DepletionR
   const high = match[2] ? parseInt(match[2], 10) : low;
   const sides = parseInt(match[3], 10);
   const roll = rollDie(sides);
-  const depleted = roll >= low && roll <= high;
+  const triggered = roll >= low && roll <= high;
+  const rangeText = `${low}${high !== low ? `–${high}` : ''}`;
+
+  // Omni Orb: "1 in 1d6 (instead of depleting, a roll of 1 means the user experiences a GM intrusion...)"
+  if (/instead\s+of\s+depleting/i.test(raw) && /gm\s+intrusion/i.test(raw)) {
+    return {
+      dieLabel: `d${sides}`,
+      roll,
+      depleted: false,
+      parseable: true,
+      gmIntrusion: triggered,
+      summary: triggered
+        ? `Rolled ${roll} on d${sides} (range ${rangeText}) — GM Intrusion (does NOT deplete)!`
+        : `Rolled ${roll} on d${sides} (safe vs ${raw})`,
+    };
+  }
+
+  // Partial depletion (e.g. Your Mama's Biker Jacket: "— for the main effect, 1 in 1d10 for the secondary ability")
+  if (/^[—-]\s+for\s+the\s+main\s+effect/i.test(raw)) {
+    return {
+      dieLabel: `d${sides}`,
+      roll,
+      depleted: triggered,
+      parseable: true,
+      summary: triggered
+        ? `Rolled ${roll} on d${sides} (range ${rangeText}) — secondary ability DEPLETED (main effect never depletes)!`
+        : `Rolled ${roll} on d${sides} (secondary ability safe; main effect never depletes)`,
+    };
+  }
+
   return {
     dieLabel: `d${sides}`,
     roll,
-    depleted,
+    depleted: triggered,
     parseable: true,
-    summary: depleted
-      ? `Rolled ${roll} on d${sides} (range ${low}${high !== low ? `–${high}` : ''}) — DEPLETED!`
+    summary: triggered
+      ? `Rolled ${roll} on d${sides} (range ${rangeText}) — DEPLETED!`
       : `Rolled ${roll} on d${sides} (safe vs ${raw})`,
   };
 }
@@ -1748,7 +1822,7 @@ export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
   { label: 'Aiming for specific limb', steps: 2 },
   { label: 'Trying to blind target', steps: 3 },
   { label: 'Darkness (location known)', steps: 4 },
-  { label: 'Area attack (dodge hindered)', steps: 1 },
+  { label: 'Area attack (dodge hindered; skip if Area checkbox is set)', steps: 1 },
 ];
 
 export const COOP_ACTION_LABELS: Record<
@@ -2009,7 +2083,11 @@ export function buildGmTaskPreset(
   }
 
   // Area attacks hinder Dodge rolls by 1 step (Block is not hindered by area attack).
-  if (task.isAreaAttack && defKind === 'dodge') {
+  // Skip if gmModifiers already contains an explicit positive "area attack" hindrance to prevent double-counting.
+  const hasExplicitAreaHinder = task.gmModifiers.some(
+    (m) => m.steps > 0 && /\barea\s+attack\b/i.test(m.label)
+  );
+  if (task.isAreaAttack && defKind === 'dodge' && !hasExplicitAreaHinder) {
     defSitSteps -= 1;
     defNotes.push('Area attack (Dodge -1 hindered)');
   }

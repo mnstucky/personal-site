@@ -1,6 +1,11 @@
-import type { ArtifactCatalogPack, CypherCatalogPack } from '../types/cypherCatalog';
+import type {
+  ArtifactCatalogPack,
+  CypherCatalogPack,
+  OgCrdReferencePack,
+} from '../types/cypherCatalog';
 
 let crdPromise: Promise<CypherCatalogPack> | null = null;
+let crdRefPromise: Promise<OgCrdReferencePack> | null = null;
 let csrdPromise: Promise<CypherCatalogPack> | null = null;
 let artifactsPromise: Promise<ArtifactCatalogPack> | null = null;
 
@@ -15,6 +20,19 @@ export function loadOgCrdCatalog(): Promise<CypherCatalogPack> {
     );
   }
   return crdPromise;
+}
+
+/**
+ * Lazily loads the OG-CRD (2026 Core) reference tables, genres, power shifts,
+ * intrusions, glossary, edition differences, and character arc ideas.
+ */
+export function loadOgCrdReference(): Promise<OgCrdReferencePack> {
+  if (!crdRefPromise) {
+    crdRefPromise = import('@/app/data/cypherCatalog/og-crd-reference.json').then(
+      (mod) => (mod.default ?? mod) as unknown as OgCrdReferencePack
+    );
+  }
+  return crdRefPromise;
 }
 
 /**

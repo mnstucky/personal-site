@@ -79,8 +79,9 @@ function slugify(name) {
 
 function cleanRef(ref) {
   if (!ref) return [];
-  if (Array.isArray(ref)) return ref.map((r) => cleanText(r)).filter(Boolean);
-  const t = cleanText(ref);
+  const norm = (r) => cleanText(r).replace(/[,;:\s]+$/, '');
+  if (Array.isArray(ref)) return ref.map(norm).filter(Boolean);
+  const t = norm(ref);
   return t ? [t] : [];
 }
 
@@ -210,7 +211,7 @@ function buildOgCrdCatalog(jsSource) {
   const ctx = { localStorage: { getItem: () => null }, window: {}, document: {} };
   vm.createContext(ctx);
   vm.runInContext(
-    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList, cypherList };`,
+    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList, cypherList, genreList, powershiftList, playerintrusionList, gmintrusionList, tableList, glossaryList, differenceList, arcideasList };`,
     ctx
   );
 
@@ -360,7 +361,8 @@ function buildOgCrdCatalog(jsSource) {
     const effects = extractTextBlocks(a.effects);
     const fullText = effects.join(' ');
     const { actionType, actionText } = parseAbilityActionTiming(fullText);
-    const costPools = normalizeStats(a.pool ?? a.stat);
+    const poolRaw = cleanText(a.pool ?? a.stat ?? '');
+    const costPools = normalizeStats(poolRaw);
     const costPool = costPools[0];
 
     let costNum;
@@ -378,7 +380,22 @@ function buildOgCrdCatalog(jsSource) {
       } else if (trimmedCost) {
         costLabel = trimmedCost;
       }
+    } else if (poolRaw) {
+      // Upstream quirk (e.g. Gut Ripper: pool="1 Speed" with missing cost field)
+      const embeddedCostMatch = poolRaw.match(/^(\d+)(\+)?\s+/);
+      if (embeddedCostMatch) {
+        costNum = parseInt(embeddedCostMatch[1], 10);
+        if (embeddedCostMatch[2]) isVariableCost = true;
+      }
     }
+
+    // Non-Pool minor wound cost (e.g. Open Inner Eye: pool="Intellect plus 1 minor wound")
+    const woundCostMatch = poolRaw.match(/\bplus\s+(\d+)\s+minor\s+wounds?\b/i);
+    const minorWoundCost = woundCostMatch ? parseInt(woundCostMatch[1], 10) : undefined;
+
+    // Expanded GM intrusion range on d20 (e.g. Gut Ripper: "from 1 on a d20 to 1–3 on a d20")
+    const gmiRangeMatch = fullText.match(/GM\s+intrusion\s+range[^.]{0,100}?\b1[–-](\d+)\s+on\s+a\s+d20\b/i);
+    const gmIntrusionMax = gmiRangeMatch ? parseInt(gmiRangeMatch[1], 10) : undefined;
 
     return {
       id: `crd_ability_${slugify(a.name)}`,
@@ -390,6 +407,8 @@ function buildOgCrdCatalog(jsSource) {
       ...(costPools.length > 1 ? { costPools } : {}),
       ...(costLabel ? { costLabel } : {}),
       ...(isVariableCost ? { isVariableCost: true } : {}),
+      ...(minorWoundCost ? { minorWoundCost } : {}),
+      ...(gmIntrusionMax && gmIntrusionMax > 1 ? { gmIntrusionMax } : {}),
       actionType,
       ...(actionText ? { actionText } : {}),
       ...(a.gr ? { genreRestricted: true } : {}),
@@ -445,7 +464,7 @@ function buildOgCrdCatalog(jsSource) {
     };
   });
 
-  return {
+  const catalog = {
     schemaVersion: 'cypher-catalog-v1',
     sourcePack: 'crd_2026',
     label: 'OG-CRD (2026 Core)',
@@ -464,6 +483,87 @@ function buildOgCrdCatalog(jsSource) {
     abilities,
     cyphers,
   };
+
+  const mapNamed = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map((item) => ({
+        name: cleanText(item.dt ?? item.name ?? ''),
+        description: extractTextBlocks(item.dd ?? item.description ?? '').join(' '),
+        ...(item.effort === false ? { effortAllowed: false } : {}),
+      }))
+      .filter((item) => item.name);
+
+  const genres = (Array.isArray(raw.genreList) ? raw.genreList : []).map((g) => {
+    const genreName = cleanText(g.genre);
+    const subgenre = g.subgenre ? cleanText(g.subgenre) : undefined;
+    const woundsText = extractTextBlocks(g.wounds).join(' ') || undefined;
+    let woundPacing;
+    if (woundsText) {
+      if (/\brealistic\b/i.test(woundsText)) woundPacing = 'realistic';
+      else if (/\bheroic\b/i.test(woundsText)) woundPacing = 'heroic';
+      else if (/\bstandard\b/i.test(woundsText)) woundPacing = 'standard';
+    }
+    const idSlug = subgenre ? `${slugify(genreName)}_${slugify(subgenre)}` : slugify(genreName);
+    return {
+      id: idSlug.replace(/-/g, '_'),
+      genre: genreName,
+      ...(subgenre ? { subgenre } : {}),
+      summary: extractTextBlocks(g.summary).join(' '),
+      touchstones: extractTextBlocks(g.touchstones),
+      ...(g.skills ? { skills: extractTextBlocks(g.skills).join(' ') } : {}),
+      skillsOptions: extractTextBlocks(g.skillsoptions),
+      ...(g.species ? { species: extractTextBlocks(g.species).join(' ') } : {}),
+      ...(g.type ? { types: extractTextBlocks(g.type).join(' ') } : {}),
+      ...(g.focus ? { focus: extractTextBlocks(g.focus).join(' ') } : {}),
+      focusOptions: extractTextBlocks(g.focusoptions),
+      ...(g.currency ? { currency: extractTextBlocks(g.currency).join(' ') } : {}),
+      ...(woundsText ? { wounds: woundsText } : {}),
+      ...(woundPacing ? { woundPacing } : {}),
+      ...(g.advancement ? { advancement: extractTextBlocks(g.advancement).join(' ') } : {}),
+      abilitiesOrigin: extractTextBlocks(g.abilitiesorigin),
+      abilitiesMid: extractTextBlocks(g.abilitiesmid),
+      abilitiesHigh: extractTextBlocks(g.abilitieshigh),
+      ref: cleanRef(g.ref),
+    };
+  });
+
+  const tables = (Array.isArray(raw.tableList) ? raw.tableList : []).map((t) => ({
+    name: cleanText(t.name ?? ''),
+    cols: Array.isArray(t.cols) ? t.cols.map(cleanText) : [],
+    rows: Array.isArray(t.rows)
+      ? t.rows.map((row) => (Array.isArray(row) ? row.map(cleanText) : [cleanText(row)]))
+      : [],
+    ref: cleanRef(t.ref),
+  }));
+
+  const glossary = (Array.isArray(raw.glossaryList) ? raw.glossaryList : [])
+    .map((entry) => ({
+      term: cleanText(entry.dt ?? ''),
+      def: cleanText(entry.def ?? ''),
+    }))
+    .filter((entry) => entry.term);
+
+  const reference = {
+    schemaVersion: 'og-crd-reference-v1',
+    sourcePack: 'crd_2026',
+    label: 'OG-CRD (2026 Reference Data)',
+    sourceUrl: 'https://callmepartario.github.io/og-crd/',
+    version: raw.version,
+    updated: raw.updated,
+    license: 'Cypher Open License (https://col.montecookgames.com)',
+    attribution:
+      "Compiled from Old Gus' Cypher Reference Document (OG-CRD), published under the Cypher Open License. Not affiliated with Monte Cook Games, LLC.",
+    genres,
+    powerShifts: mapNamed(raw.powershiftList),
+    playerIntrusions: mapNamed(raw.playerintrusionList),
+    gmIntrusions: extractTextBlocks(raw.gmintrusionList),
+    tables,
+    glossary,
+    differences: mapNamed(raw.differenceList),
+    arcIdeas: mapNamed(raw.arcideasList),
+  };
+
+  return { catalog, reference };
 }
 
 function parseCsrdAbilitiesList(htmlChunk) {
@@ -845,13 +945,19 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
     };
   });
 
-  // ---- 5. Abilities (1,507) ----
+  // ---- 5. Abilities (1,507 — split by <li id="ability-..."> boundaries so unclosed <li> tags don't swallow the next entry) ----
   const aStart = html.indexOf('id="chapter-9-abilities"');
   const aEnd = html.indexOf('id="chapter-10-equipment"', aStart);
   const aChunk = html.slice(aStart, aEnd);
-  const abilityItems = [
-    ...aChunk.matchAll(/<li[^>]*id="(ability-[^"]+)"[^>]*>([\s\S]*?)<\/li>/gs),
-  ];
+  const abilityHeaders = [...aChunk.matchAll(/<li[^>]*id="(ability-[^"]+)"[^>]*>/gs)];
+  const abilityItems = abilityHeaders.map((hm, idx) => {
+    const start = hm.index + hm[0].length;
+    const end = idx + 1 < abilityHeaders.length ? abilityHeaders[idx + 1].index : aChunk.length;
+    let slice = aChunk.slice(start, end);
+    const sectionBreak = slice.search(/<\/ul>|<h[2-5]\b/i);
+    if (sectionBreak >= 0) slice = slice.slice(0, sectionBreak);
+    return [hm[0], hm[1], slice];
+  });
 
   const seenSlugs = new Map();
   const abilities = [];
@@ -892,7 +998,7 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
 
     // Strip leading "<strong>...</strong>" and trailing "(page)" for clean summary
     let bodyHtml = rawHtml.replace(strongMatch[0], '');
-    bodyHtml = bodyHtml.replace(/<span class="og-ref">.*?<\/span>\s*<\/p>\s*$/i, '</p>');
+    bodyHtml = bodyHtml.replace(/<span class="og-ref">.*?<\/span>\s*(?:<\/p>)?\s*(?:<\/li>)?\s*$/i, '</p>');
     const bodyText = cleanText(bodyHtml);
 
     const { actionType, actionText } = parseAbilityActionTiming(bodyText);
@@ -1111,15 +1217,18 @@ async function main() {
     readOrFetch(csrdPath, OG_CSRD_URL, 'OG-CSRD (2015–2025)'),
   ]);
 
-  const crdCatalog = buildOgCrdCatalog(crdSource);
+  const { catalog: crdCatalog, reference: crdReference } = buildOgCrdCatalog(crdSource);
   const csrdCatalog = buildOgCsrdCatalog(csrdSource, crdCatalog.cyphers);
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const crdOut = path.join(OUT_DIR, 'og-crd.json');
+  const crdRefOut = path.join(OUT_DIR, 'og-crd-reference.json');
   const csrdOut = path.join(OUT_DIR, 'og-csrd.json');
+  const artifactsOut = path.join(OUT_DIR, 'artifacts-og-csrd.json');
 
   fs.writeFileSync(crdOut, JSON.stringify(crdCatalog));
+  fs.writeFileSync(crdRefOut, JSON.stringify(crdReference));
   fs.writeFileSync(csrdOut, JSON.stringify(csrdCatalog));
 
   console.log('\nSynced OG-CRD (2026):', {
@@ -1135,6 +1244,18 @@ async function main() {
     bytes: fs.statSync(crdOut).size,
   });
 
+  console.log('Synced OG-CRD Reference (2026):', {
+    genres: crdReference.genres.length,
+    powerShifts: crdReference.powerShifts.length,
+    playerIntrusions: crdReference.playerIntrusions.length,
+    gmIntrusions: crdReference.gmIntrusions.length,
+    tables: crdReference.tables.length,
+    glossary: crdReference.glossary.length,
+    differences: crdReference.differences.length,
+    arcIdeas: crdReference.arcIdeas.length,
+    bytes: fs.statSync(crdRefOut).size,
+  });
+
   console.log('Synced OG-CSRD (2015–2025):', {
     version: csrdCatalog.version,
     updated: csrdCatalog.updated,
@@ -1146,6 +1267,15 @@ async function main() {
     cyphers: csrdCatalog.cyphers.length,
     bytes: fs.statSync(csrdOut).size,
   });
+
+  if (fs.existsSync(artifactsOut)) {
+    const artPack = JSON.parse(fs.readFileSync(artifactsOut, 'utf8'));
+    const upstreamDeps = (csrdSource.match(/<strong>\s*Depletion:\s*<\/strong>/gi) ?? []).length;
+    console.log('Checked artifacts-og-csrd.json (separately maintained):', {
+      localArtifacts: artPack.artifacts?.length ?? 0,
+      upstreamDepletionEntries: upstreamDeps,
+    });
+  }
 }
 
 main().catch((err) => {

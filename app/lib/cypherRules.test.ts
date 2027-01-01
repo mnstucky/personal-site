@@ -18,6 +18,7 @@ import {
   combineSkillSteps,
   computeInitiativeTotal,
   createDefaultCypherCharacter,
+  evaluateD20Outcome,
   getAdvancementResourcePoints,
   getDefenseModifiers,
   getFollowerAssetGrant,
@@ -433,5 +434,49 @@ describe('OG-CRD audit fixes (shields, armor, skills, effects, presets, follower
     assert.equal(getFollowerAssetGrant({ level: 2 }), 1);
     assert.equal(getFollowerAssetGrant({ level: 5 }), 2);
     assert.equal(getFollowerAssetGrant({ level: 2, modifications: ['Perception Lvl 5'] }), 2);
+  });
+
+  it('supports expanded GM intrusion ranges (e.g. Gut Ripper 1–3) without auto-failing 2–3', () => {
+    const taskRes = calculateTaskRoll({
+      baseDifficulty: 1,
+      skillSteps: 0,
+      assetSteps: 0,
+      effortLevels: 0,
+      majorWounds: 0,
+      statEdge: 0,
+    });
+    const roll1 = evaluateD20Outcome(1, taskRes, true, 3);
+    assert.equal(roll1.succeeded, false);
+    assert.equal(roll1.gmIntrusion, true);
+
+    const roll3 = evaluateD20Outcome(3, taskRes, true, 3);
+    assert.equal(roll3.succeeded, true);
+    assert.equal(roll3.gmIntrusion, true);
+    assert.ok(roll3.specialLabel?.includes('1–3'));
+
+    const roll4 = evaluateD20Outcome(4, taskRes, true, 3);
+    assert.equal(roll4.gmIntrusion, false);
+  });
+
+  it('does not double-hinder Dodge when area attack is both flagged and added as a GM modifier', () => {
+    const task: GmTask = {
+      id: 't_area',
+      assignedPcId: 'pc1',
+      assignedPcName: 'Hero',
+      description: 'Explosion',
+      taskType: 'defense_dodge',
+      stat: 'speed',
+      baseDifficulty: 3,
+      gmModifiers: [{ id: 'm1', label: 'Area attack (dodge hindered)', steps: 1 }],
+      revealTarget: true,
+      isAreaAttack: true,
+      isRetry: false,
+      isLuckyShot: false,
+      status: 'pending',
+      coopActions: [],
+      createdAt: '',
+    };
+    const preset = buildGmTaskPreset(task);
+    assert.equal(preset.situationalSteps, -1);
   });
 });

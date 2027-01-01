@@ -683,6 +683,8 @@ export interface ApplyAdvancementOptions {
   grantResourcePoint: boolean;
   /** Allow taking more than one 'other' advancement in the same tier (house rule / GM override). */
   gmOverrideOtherLimit?: boolean;
+  /** Allow picking a Genre ability before Tier 3 (house rule / GM override). */
+  gmOverrideGenreTier?: boolean;
   crdPack?: CypherCatalogPack | null;
   csrdPack?: CypherCatalogPack | null;
 }
@@ -1010,11 +1012,11 @@ export function applyAdvancementChoice(
           break;
         }
         case 'genre_ability': {
-          if (character.tier < 3 && !options.gmOverrideOtherLimit) {
+          if (character.tier < 3 && !options.gmOverrideGenreTier) {
             return {
               character,
               summary: '',
-              error: 'Genre abilities require Tier 3+ per OG-CRD rules (enable GM override to allow earlier).',
+              error: 'Genre abilities require Tier 3+ per OG-CRD rules (enable Tier override to allow earlier).',
             };
           }
           const abName = payload.genreAbilityName?.trim();

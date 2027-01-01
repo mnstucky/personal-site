@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import {
   applyDescriptorToCharacter,
   buildCharacterFromWizard,
+  catalogAbilityToCharacterAbility,
   catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
   collectCharacterConversionNotes,
@@ -13,6 +14,8 @@ import {
   formatCypherCategoryLabel,
   formatPoolBonusSummary,
   getDefaultArtifactLevel,
+  getGenreAbilitySuggestions,
+  getGenreTierRewardNote,
   matchesGenre,
   mergeCatalogEntries,
   pickCypherFormForGenre,
@@ -24,11 +27,19 @@ import {
   formatCharacterSentence,
   rollArtifactDepletion,
 } from './cypherRules';
-import type { ArtifactCatalogPack, CypherCatalogPack } from '../types/cypherCatalog';
+import type {
+  ArtifactCatalogPack,
+  CypherCatalogPack,
+  OgCrdReferencePack,
+} from '../types/cypherCatalog';
 
 const crdPack = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-crd.json'), 'utf8')
 ) as CypherCatalogPack;
+
+const crdRefPack = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-crd-reference.json'), 'utf8')
+) as OgCrdReferencePack;
 
 const csrdPack = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'app/data/cypherCatalog/og-csrd.json'), 'utf8')
@@ -463,6 +474,95 @@ describe('OG-CRD & OG-CSRD catalog sync and species audit fixes', () => {
     });
     assert.ok(!aarakPc.skills.some((s) => /no-gmi/i.test(s.name)));
     assert.ok(aarakPc.notes?.includes('Species No-GMI on 1'));
+  });
+
+  it('recovers all 1,507 CSRD abilities, fixes Gut Ripper/Open Inner Eye, cleans refs, and syncs OG-CRD reference pack', () => {
+    assert.equal(csrdPack.abilities.length, 1507);
+    for (const recovered of ['Expert Crafter', 'Microgravity Avoidance', 'Mind Control']) {
+      assert.ok(
+        csrdPack.abilities.some((a) => a.name === recovered),
+        `Expected recovered CSRD ability: ${recovered}`
+      );
+    }
+
+    const gutRipper = crdPack.abilities.find((a) => a.name === 'Gut Ripper')!;
+    assert.equal(gutRipper.cost, 1);
+    assert.equal(gutRipper.costPool, 'speed');
+    assert.equal(gutRipper.gmIntrusionMax, 3);
+    assert.deepEqual(gutRipper.ref, ['CCR 66']);
+    const gutCharAb = catalogAbilityToCharacterAbility(gutRipper);
+    assert.equal(gutCharAb.gmIntrusionMax, 3);
+
+    const innerEye = crdPack.abilities.find((a) => a.name === 'Open Inner Eye')!;
+    assert.equal(innerEye.cost, 2);
+    assert.equal(innerEye.costPool, 'intellect');
+    assert.equal(innerEye.minorWoundCost, 1);
+    const innerCharAb = catalogAbilityToCharacterAbility(innerEye);
+    assert.equal(innerCharAb.cost?.minorWoundCost, 1);
+
+    // No trailing commas in OG-CRD ability refs
+    assert.equal(
+      crdPack.abilities.filter((a) => a.ref.some((r) => /,$/.test(r))).length,
+      0
+    );
+
+    // OG-CRD reference pack completeness
+    assert.equal(crdRefPack.genres.length, 17);
+    assert.equal(crdRefPack.powerShifts.length, 12);
+    assert.equal(crdRefPack.playerIntrusions.length, 12);
+    assert.equal(crdRefPack.gmIntrusions.length, 7);
+    assert.equal(crdRefPack.tables.length, 56);
+    assert.equal(crdRefPack.glossary.length, 129);
+    assert.equal(crdRefPack.differences.length, 18);
+    assert.equal(crdRefPack.arcIdeas.length, 35);
+
+    // Subgenre matching & official ability list lookup
+    assert.equal(matchesGenre(['Dungeon Fantasy'], 'fantasy_dungeon'), true);
+    assert.equal(matchesGenre(['Swords & Sorcery'], 'fantasy_swords_sorcery'), true);
+    assert.equal(matchesGenre(['Epic Fantasy'], 'fantasy_epic'), true);
+
+    const fantasyMid = getGenreAbilitySuggestions('fantasy_dungeon', 3, crdRefPack);
+    assert.equal(fantasyMid.mid.length, 16);
+    assert.equal(fantasyMid.recommendedForTier.length, 16);
+    assert.ok(getGenreTierRewardNote('fantasy_epic', 3)?.includes('Mid-Tier Fantasy'));
+    assert.ok(getGenreTierRewardNote('real_world', 6)?.includes('additional skill'));
+    assert.ok(getGenreTierRewardNote('space_opera', 6)?.includes('High-Tier Sci-Fi'));
+    assert.ok(getGenreTierRewardNote('superheroes', 1)?.includes('Origin Superhero'));
+  });
+
+  it('handles all 7 special OG-CSRD artifact depletion formats cleanly', () => {
+    const gmRuled = rollArtifactDepletion(
+      '— (At any time, the GM can rule that the onesie has resisted enough Intellect attacks to deplete that ability, after which it still functions as armor.)'
+    );
+    assert.equal(gmRuled.dieLabel, 'none');
+    assert.equal(gmRuled.depleted, false);
+    assert.ok(gmRuled.summary.includes('GM-ruled'));
+
+    const condAuto = rollArtifactDepletion('Automatic (if gate is formed)');
+    assert.equal(condAuto.dieLabel, 'auto');
+    assert.equal(condAuto.depleted, false);
+    assert.ok(condAuto.summary.includes('Conditional automatic'));
+
+    const formula = rollArtifactDepletion('1 × task difficulty in 1d20');
+    assert.equal(formula.dieLabel, 'd20');
+    assert.equal(formula.depleted, false);
+    assert.equal(formula.parseable, false);
+    assert.ok(formula.summary.includes('1 × task difficulty'));
+
+    const omni = rollArtifactDepletion(
+      '1 in 1d6 (instead of depleting, a roll of 1 means the user experiences a GM intrusion related to the effect they created)'
+    );
+    assert.equal(omni.dieLabel, 'd6');
+    assert.equal(omni.depleted, false);
+    assert.equal(omni.parseable, true);
+    assert.equal(typeof omni.gmIntrusion, 'boolean');
+
+    const partial = rollArtifactDepletion(
+      '— for the main effect, 1 in 1d10 for the secondary ability (check each use)'
+    );
+    assert.equal(partial.dieLabel, 'd10');
+    assert.equal(partial.parseable, true);
+    assert.ok(partial.summary.includes('main effect never depletes'));
   });
 });
 
