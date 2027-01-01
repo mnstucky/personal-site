@@ -532,6 +532,273 @@ export function DiceRollerModal({
   const rollDisabled = retryNeedsEffort || luckyShotNeedsXp || needsTargetStep;
   const isRoutineNoRoll = calc.autoSuccess && !hideTarget && !isAttack && !isAutoHit;
 
+  const appliedModifiers: Array<{
+    key: string;
+    label: string;
+    className: string;
+    title?: string;
+  }> = [];
+
+  if (activeMinRoll) {
+    appliedModifiers.push({
+      key: 'min-roll',
+      label: `Min Roll ${activeMinRoll.floor} (${activeMinRoll.sourceName}${
+        activeMinRoll.preventsNat1Gmi ? ', no Nat 1 GMI' : ''
+      })`,
+      className: 'bg-sky-950/60 border-sky-700/70 text-sky-200',
+    });
+  }
+  if (gmIntrusionMax > 1) {
+    appliedModifiers.push({
+      key: 'gmi-range',
+      label: `GM Intrusion range: 1–${gmIntrusionMax}`,
+      className: 'bg-red-950/60 border-red-700/70 text-red-200',
+    });
+  }
+  if (skillSteps !== 0 && (!unawareNoEaseActive || skillSteps < 0)) {
+    const selectedSkill = selectedSkillId
+      ? matchedSkills.suggestedSkills.find((s) => s.id === selectedSkillId)
+      : undefined;
+    const skillLevelLabel =
+      skillSteps === -1
+        ? 'Inability'
+        : skillSteps === 1
+          ? 'Trained'
+          : skillSteps === 2
+            ? 'Specialized'
+            : skillSteps === 3
+              ? 'Expert'
+              : 'Skill';
+    const skillName = selectedSkill ? selectedSkill.name : skillLevelLabel;
+    appliedModifiers.push({
+      key: 'skill-step',
+      label: `${skillName}: ${skillSteps > 0 ? `+${skillSteps}` : `−${Math.abs(skillSteps)}`}`,
+      className:
+        skillSteps > 0
+          ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+          : 'bg-red-950/50 border-red-900/60 text-red-300',
+    });
+  }
+  if (abilityTrainedSteps > 0 && !unawareNoEaseActive) {
+    appliedModifiers.push({
+      key: 'ability-trained',
+      label: 'Trained Ability: +1 ease',
+      className: 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300',
+    });
+  }
+  if (assetSteps > 0 && !unawareNoEaseActive) {
+    appliedModifiers.push({
+      key: 'assets',
+      label: `Assets: +${assetSteps}`,
+      className: 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300',
+    });
+  }
+  if (!unawareNoEaseActive && effectiveAssetSteps > effectiveAssetCap) {
+    appliedModifiers.push({
+      key: 'asset-cap',
+      label: `Asset cap: max +${effectiveAssetCap}`,
+      className: 'bg-amber-950/50 border-amber-800/60 text-amber-300',
+    });
+  }
+  if (effectiveEffortEaseInput > 0) {
+    appliedModifiers.push({
+      key: 'effort-ease',
+      label: `Effort (ease): +${effectiveEffortEaseInput}${
+        appliedFreeEffort > 0 ? ` (+${appliedFreeEffort} free)` : ''
+      }`,
+      className: 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300',
+    });
+  } else if (appliedFreeEffort > 0) {
+    appliedModifiers.push({
+      key: 'free-effort',
+      label: `Free Effort (ease): +${appliedFreeEffort}`,
+      className: 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300',
+    });
+  }
+  if (isAttack && clampedEffortForDamage > 0) {
+    appliedModifiers.push({
+      key: 'effort-damage',
+      label: `Effort (damage): +${effortDamageBonus} dmg`,
+      className: 'bg-orange-950/50 border-orange-800/60 text-orange-300',
+    });
+  }
+  if (clampedEffortForEffect > 0) {
+    appliedModifiers.push({
+      key: 'effort-effect',
+      label: `Effort (effect): ${clampedEffortForEffect} lvl${
+        activeMinRoll?.effortStep
+          ? ` (+${clampedEffortForEffect * activeMinRoll.effortStep} min)`
+          : ''
+      }`,
+      className: 'bg-sky-950/60 border-sky-700/70 text-sky-200',
+    });
+  }
+  if (majorWounds > 0) {
+    appliedModifiers.push({
+      key: 'major-wounds',
+      label: `Major Wounds: −${majorWounds}`,
+      className: 'bg-red-950/50 border-red-900/60 text-red-300',
+    });
+  }
+  if (lastModerateWoundPenalty > 0) {
+    appliedModifiers.push({
+      key: 'moderate-wound',
+      label: 'Last Moderate Wound: −1',
+      className: 'bg-orange-950/50 border-orange-800/60 text-orange-300',
+    });
+  }
+  if (
+    ignoredWoundReduction > 0 &&
+    character.wounds.major.current + lastModerateWoundPenalty > combinedWoundPenalty
+  ) {
+    appliedModifiers.push({
+      key: 'ignored-wound',
+      label: `Ignored ${
+        character.wounds.major.current + lastModerateWoundPenalty - combinedWoundPenalty
+      } Wound Penalty (${sheetMods.wounds.ignoredHindranceSources
+        .map((s) => s.sourceName)
+        .join(', ')})`,
+      className: 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300',
+    });
+  }
+  if (unawareNoEaseActive) {
+    appliedModifiers.push({
+      key: 'unaware-no-ease',
+      label: 'Unaware: easing blocked',
+      className: 'bg-amber-950/60 border-amber-800/60 text-amber-300',
+    });
+  }
+  if (autoArmorSpeedPenalty !== 0) {
+    appliedModifiers.push({
+      key: 'armor-speed-penalty',
+      label: `Unproficient Armor (Speed): ${autoArmorSpeedPenalty}`,
+      className: 'bg-amber-950/50 border-amber-900/60 text-amber-300',
+    });
+  }
+  if (guardingEase > 0) {
+    appliedModifiers.push({
+      key: 'guarding-ease',
+      label: 'Guarding: +1 ease',
+      className: 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300',
+    });
+  }
+  if (targetGuardingPenalty < 0) {
+    appliedModifiers.push({
+      key: 'target-guarding',
+      label: 'Target guarding: -1 hindered',
+      className: 'bg-amber-950/60 border-amber-800/60 text-amber-300',
+    });
+  }
+  if (localLuckyShotHinder < 0) {
+    appliedModifiers.push({
+      key: 'lucky-shot',
+      label: 'Lucky Shot: −4 hinder (1 XP)',
+      className: 'bg-violet-950/60 border-violet-700/60 text-violet-300',
+    });
+  }
+
+  let selectedPresetSteps = 0;
+  for (const modLabel of selectedPresetModLabels) {
+    const found = PRESET_GM_MODIFIERS.find((m) => m.label === modLabel);
+    if (!found) continue;
+    const easeSteps = -found.steps;
+    selectedPresetSteps += easeSteps;
+    if (unawareNoEaseActive && easeSteps > 0) continue;
+    appliedModifiers.push({
+      key: `preset-${modLabel}`,
+      label: `${modLabel}: ${easeSteps > 0 ? `+${easeSteps}` : `−${Math.abs(easeSteps)}`}`,
+      className:
+        easeSteps > 0
+          ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+          : 'bg-red-950/50 border-red-900/60 text-red-300',
+    });
+  }
+  const manualSituationalSteps = extraSituational - selectedPresetSteps;
+  if (manualSituationalSteps !== 0 && (!unawareNoEaseActive || manualSituationalSteps < 0)) {
+    appliedModifiers.push({
+      key: 'manual-situational',
+      label: `Situational / Other: ${
+        manualSituationalSteps > 0
+          ? `+${manualSituationalSteps}`
+          : `−${Math.abs(manualSituationalSteps)}`
+      }`,
+      className:
+        manualSituationalSteps > 0
+          ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+          : 'bg-red-950/50 border-red-900/60 text-red-300',
+    });
+  }
+  if (
+    baseSituationalSteps !== 0 &&
+    defenseNotes.length === 0 &&
+    (!unawareNoEaseActive || baseSituationalSteps < 0)
+  ) {
+    appliedModifiers.push({
+      key: 'base-situational',
+      label: `Base Situational: ${
+        baseSituationalSteps > 0
+          ? `+${baseSituationalSteps}`
+          : `−${Math.abs(baseSituationalSteps)}`
+      }`,
+      className:
+        baseSituationalSteps > 0
+          ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+          : 'bg-red-950/50 border-red-900/60 text-red-300',
+    });
+  }
+
+  for (const mod of activeEnablers) {
+    const waitingForEffort = mod.effect.requiresEffort && totalAppliedEffort < 1;
+    const hasNonFreeEffortEffect =
+      mod.effect.easeSteps !== 0 ||
+      mod.effect.assetSteps !== 0 ||
+      mod.effect.damageBonus !== 0 ||
+      !!mod.resolvedMinRoll;
+    if (waitingForEffort && !hasNonFreeEffortEffect) continue;
+    const onlyPositiveEase =
+      (mod.effect.easeSteps > 0 ||
+        mod.effect.assetSteps > 0 ||
+        mod.resolvedFreeEffortLevels > 0) &&
+      mod.effect.easeSteps >= 0 &&
+      mod.effect.damageBonus === 0 &&
+      !mod.resolvedMinRoll;
+    if (unawareNoEaseActive && onlyPositiveEase) continue;
+    appliedModifiers.push({
+      key: `pill-${mod.abilityId}`,
+      label: `${mod.abilityName}: ${mod.bonusLabel}`,
+      className: 'bg-violet-950/50 border-violet-700/60 text-violet-200',
+    });
+  }
+  for (let idx = 0; idx < defenseNotes.length; idx++) {
+    const note = defenseNotes[idx];
+    appliedModifiers.push({
+      key: `note-${idx}-${note}`,
+      label: note,
+      className: 'bg-zinc-800 border-zinc-700 text-zinc-300',
+    });
+  }
+  for (let idx = 0; idx < matchingNoGmiRules.length; idx++) {
+    const rule = matchingNoGmiRules[idx];
+    appliedModifiers.push({
+      key: `nogmi-${rule.sourceId}-${idx}`,
+      label: rule.label,
+      title: rule.label,
+      className: 'bg-amber-950/40 border-amber-800/60 text-amber-200',
+    });
+  }
+  if (applyActiveEffects) {
+    for (const e of character.activeEffects ?? []) {
+      const mod = e.stepModifier ?? 0;
+      if (mod === 0) continue;
+      if (unawareNoEaseActive && mod > 0) continue;
+      appliedModifiers.push({
+        key: `effect-${e.id}`,
+        label: `${e.name}: ${mod > 0 ? `+${mod}` : `−${Math.abs(mod)}`}`,
+        className: 'bg-violet-950/50 border-violet-800/60 text-violet-300',
+      });
+    }
+  }
+
   const executeRoll = (isXpReroll = false) => {
     if (!isXpReroll && rollDisabled) return;
 
@@ -1585,6 +1852,7 @@ export function DiceRollerModal({
           )}
 
           {/* Modifiers Grid */}
+          <div className="space-y-2.5">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
@@ -1697,6 +1965,8 @@ export function DiceRollerModal({
                 </button>
               </div>
             </div>
+          </div>
+          <div className={`grid grid-cols-2 ${isAttack ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
             {/* Extra Cost & Effort Allocation */}
             <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
               <label className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1">
@@ -1774,7 +2044,11 @@ export function DiceRollerModal({
                 </div>
               </div>
             )}
-            <div className="p-2 rounded-lg bg-zinc-950/60 border border-zinc-800">
+            <div
+              className={`p-2 rounded-lg bg-zinc-950/60 border border-zinc-800 ${
+                isAttack ? 'col-span-2 sm:col-span-1' : ''
+              }`}
+            >
               <label
                 className="text-[10px] uppercase tracking-wider text-zinc-500 block mb-1"
                 title="OG-CRD: Allocate Effort levels to non-ease, non-damage ability effects (e.g. extra targets, higher foe level, longer duration, or raising minimum roll floor)"
@@ -1811,186 +2085,45 @@ export function DiceRollerModal({
                 </button>
               </div>
             </div>
-            <div
-              className={`p-2 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1 flex flex-col justify-between ${
-                isAttack ? 'col-span-2 sm:col-span-1' : 'col-span-2 sm:col-span-2'
-              }`}
-            >
-              {(abilityCostPoolChoices.length > 1 || minorWoundCost > 0) && (
-                <div className="flex flex-wrap items-center gap-2 pb-1.5 mb-1 border-b border-zinc-800/80">
-                  {abilityCostPoolChoices.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                        Pay from:
-                      </span>
-                      {abilityCostPoolChoices.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setStat(st)}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-bold transition-colors ${
-                            stat === st
-                              ? 'bg-violet-600/30 border-violet-400 text-violet-100'
-                              : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          {STAT_LABELS[st]} ({character.stats[st].currentPool})
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {minorWoundCost > 0 && (
-                    <label className="flex items-center gap-1.5 text-[10px] text-rose-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={applyMinorWoundCost}
-                        onChange={(e) => setApplyMinorWoundCost(e.target.checked)}
-                        className="accent-rose-500"
-                      />
-                      <span>
-                        Apply ritual cost: +{minorWoundCost} minor wound{minorWoundCost > 1 ? 's' : ''}
-                      </span>
-                    </label>
-                  )}
+          </div>
+          {(abilityCostPoolChoices.length > 1 || minorWoundCost > 0) && (
+            <div className="p-2 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] flex flex-wrap items-center gap-2">
+              {abilityCostPoolChoices.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                    Pay from:
+                  </span>
+                  {abilityCostPoolChoices.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStat(st)}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold transition-colors ${
+                        stat === st
+                          ? 'bg-violet-600/30 border-violet-400 text-violet-100'
+                          : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {STAT_LABELS[st]} ({character.stats[st].currentPool})
+                    </button>
+                  ))}
                 </div>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span className="uppercase tracking-wider text-[10px] text-zinc-500">
-                  Automatic Modifiers
-                </span>
-                {(character.activeEffects?.length ?? 0) > 0 && (
-                  <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer whitespace-nowrap">
-                    <input
-                      type="checkbox"
-                      checked={applyActiveEffects}
-                      onChange={(e) => setApplyActiveEffects(e.target.checked)}
-                      className="accent-violet-500"
-                    />
-                    Apply Active Effects
-                  </label>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {activeMinRoll && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-950/60 border border-sky-700/70 text-sky-200">
-                    Min Roll {activeMinRoll.floor} ({activeMinRoll.sourceName}
-                    {activeMinRoll.preventsNat1Gmi ? ', no Nat 1 GMI' : ''})
+              {minorWoundCost > 0 && (
+                <label className="flex items-center gap-1.5 text-[10px] text-rose-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={applyMinorWoundCost}
+                    onChange={(e) => setApplyMinorWoundCost(e.target.checked)}
+                    className="accent-rose-500"
+                  />
+                  <span>
+                    Apply ritual cost: +{minorWoundCost} minor wound{minorWoundCost > 1 ? 's' : ''}
                   </span>
-                )}
-                {gmIntrusionMax > 1 && (
-                  <span className="px-1.5 py-0.5 rounded bg-red-950/60 border border-red-700/70 text-red-200">
-                    GM Intrusion range: 1–{gmIntrusionMax}
-                  </span>
-                )}
-                {majorWounds > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-red-950/50 border border-red-900/60 text-red-300">
-                    Major Wounds: −{majorWounds}
-                  </span>
-                )}
-                {lastModerateWoundPenalty > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-orange-950/50 border border-orange-800/60 text-orange-300">
-                    Last Moderate Wound: −1
-                  </span>
-                )}
-                {ignoredWoundReduction > 0 &&
-                  character.wounds.major.current + lastModerateWoundPenalty >
-                    combinedWoundPenalty && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300">
-                      Ignored{' '}
-                      {character.wounds.major.current +
-                        lastModerateWoundPenalty -
-                        combinedWoundPenalty}{' '}
-                      Wound Penalty (
-                      {sheetMods.wounds.ignoredHindranceSources
-                        .map((s) => s.sourceName)
-                        .join(', ')}
-                      )
-                    </span>
-                  )}
-                {abilityTrainedSteps > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-800/60 text-emerald-300">
-                    Trained Ability: +1 ease
-                  </span>
-                )}
-                {unawareNoEaseActive && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                    Unaware: easing blocked
-                  </span>
-                )}
-                {autoArmorSpeedPenalty !== 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-900/60 text-amber-300">
-                    Unproficient Armor (Speed): {autoArmorSpeedPenalty}
-                  </span>
-                )}
-                {guardingEase > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300">
-                    Guarding: +1 ease
-                  </span>
-                )}
-                {targetGuardingPenalty < 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                    Target guarding: -1 hindered
-                  </span>
-                )}
-                {localLuckyShotHinder < 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-700/60 text-violet-300">
-                    Lucky Shot: −4 hinder (1 XP)
-                  </span>
-                )}
-                {activeEnablers.map((mod) => (
-                  <span
-                    key={`pill-${mod.abilityId}`}
-                    className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-700/60 text-violet-200"
-                  >
-                    {mod.abilityName}: {mod.bonusLabel}
-                  </span>
-                ))}
-                {defenseNotes.map((note, idx) => (
-                  <span
-                    key={`${idx}-${note}`}
-                    className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-300"
-                  >
-                    {note}
-                  </span>
-                ))}
-                {matchingNoGmiRules.map((rule, idx) => (
-                  <span
-                    key={`nogmi-${rule.sourceId}-${idx}`}
-                    className="px-1.5 py-0.5 rounded bg-amber-950/40 border border-amber-800/60 text-amber-200"
-                    title={rule.label}
-                  >
-                    {rule.label}
-                  </span>
-                ))}
-                {applyActiveEffects &&
-                  (character.activeEffects ?? [])
-                    .filter((e) => (e.stepModifier ?? 0) !== 0)
-                    .map((e) => (
-                      <span
-                        key={e.id}
-                        className="px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-300"
-                      >
-                        {e.name}: {(e.stepModifier ?? 0) > 0 ? '+' : ''}
-                        {e.stepModifier}
-                      </span>
-                    ))}
-                {combinedWoundPenalty === 0 &&
-                  character.wounds.major.current + lastModerateWoundPenalty <=
-                    combinedWoundPenalty &&
-                  abilityTrainedSteps === 0 &&
-                  !unawareNoEaseActive &&
-                  autoArmorSpeedPenalty === 0 &&
-                  guardingEase === 0 &&
-                  targetGuardingPenalty === 0 &&
-                  localLuckyShotHinder === 0 &&
-                  activeEnablers.length === 0 &&
-                  defenseNotes.length === 0 &&
-                  matchingNoGmiRules.length === 0 &&
-                  activeEffectsSteps === 0 && (
-                    <span className="text-zinc-600 italic">None</span>
-                  )}
-              </div>
+                </label>
+              )}
             </div>
+          )}
           </div>
 
           {/* Collapsible OG-CRD Quick Presets & Carried Cyphers */}
@@ -2160,6 +2293,41 @@ export function DiceRollerModal({
               </div>
             </div>
           )}
+
+          {/* Applied Modifiers */}
+          <div className="p-2.5 rounded-lg bg-zinc-950/40 border border-zinc-800 text-[11px] space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="uppercase tracking-wider text-[10px] text-zinc-500">
+                Applied Modifiers
+              </span>
+              {(character.activeEffects?.length ?? 0) > 0 && (
+                <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={applyActiveEffects}
+                    onChange={(e) => setApplyActiveEffects(e.target.checked)}
+                    className="accent-violet-500"
+                  />
+                  Apply Active Effects
+                </label>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {appliedModifiers.length > 0 ? (
+                appliedModifiers.map((pill) => (
+                  <span
+                    key={pill.key}
+                    title={pill.title}
+                    className={`px-1.5 py-0.5 rounded border ${pill.className}`}
+                  >
+                    {pill.label}
+                  </span>
+                ))
+              ) : (
+                <span className="text-zinc-600 italic">None</span>
+              )}
+            </div>
+          </div>
 
           {/* Live Calculation Summary */}
           <div className="grid grid-cols-3 gap-2 text-center">
