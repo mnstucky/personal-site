@@ -13,7 +13,7 @@ import {
 } from '../../types/cypher';
 import {
   GM_TASK_TYPE_META,
-  PRESET_GM_MODIFIERS,
+  PRESET_EASE_MODIFIERS,
   applyMinRollFloor,
   applyWound,
   buildDiegeticDifficultyCue,
@@ -22,6 +22,7 @@ import {
   ensureUnarmedWeapon,
   evaluateD20Outcome,
   formatDefenseConsequence,
+  formatEaseStepDelta,
   getArmorModifiers,
   getSkillSteps,
   getWeaponAttackMode,
@@ -375,14 +376,12 @@ export function DiceRollerModal({
     setLabel(rebuilt.label);
   };
 
-  const togglePresetModifier = (modLabel: string, modSteps: number) => {
+  const togglePresetModifier = (modLabel: string, easeSteps: number) => {
     const has = selectedPresetModLabels.includes(modLabel);
     setSelectedPresetModLabels((prev) =>
       has ? prev.filter((l) => l !== modLabel) : [...prev, modLabel]
     );
-    // Note: PRESET_GM_MODIFIERS uses positive steps for hinder, negative for ease;
-    // extraSituational uses positive for ease, negative for hinder.
-    setExtraSituational((curr) => (has ? curr + modSteps : curr - modSteps));
+    setExtraSituational((curr) => (has ? curr - easeSteps : curr + easeSteps));
   };
 
   const selectedTarget =
@@ -669,14 +668,14 @@ export function DiceRollerModal({
 
   let selectedPresetSteps = 0;
   for (const modLabel of selectedPresetModLabels) {
-    const found = PRESET_GM_MODIFIERS.find((m) => m.label === modLabel);
+    const found = PRESET_EASE_MODIFIERS.find((m) => m.label === modLabel);
     if (!found) continue;
-    const easeSteps = -found.steps;
+    const easeSteps = found.easeSteps;
     selectedPresetSteps += easeSteps;
     if (unawareNoEaseActive && easeSteps > 0) continue;
     appliedModifiers.push({
       key: `preset-${modLabel}`,
-      label: `${modLabel}: ${easeSteps > 0 ? `+${easeSteps}` : `−${Math.abs(easeSteps)}`}`,
+      label: `${modLabel}: ${formatEaseStepDelta(easeSteps)}`,
       className:
         easeSteps > 0
           ? 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
@@ -2121,14 +2120,14 @@ export function DiceRollerModal({
 
           {showPresetMods && (
             <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-zinc-800 flex flex-wrap gap-1.5">
-              {PRESET_GM_MODIFIERS.map((mod) => {
+              {PRESET_EASE_MODIFIERS.map((mod) => {
                 const active = selectedPresetModLabels.includes(mod.label);
-                const isEase = mod.steps < 0;
+                const isEase = mod.easeSteps > 0;
                 return (
                   <button
                     key={mod.label}
                     type="button"
-                    onClick={() => togglePresetModifier(mod.label, mod.steps)}
+                    onClick={() => togglePresetModifier(mod.label, mod.easeSteps)}
                     className={`px-2 py-1 rounded border text-[10px] font-semibold transition-colors ${
                       active
                         ? isEase
@@ -2137,7 +2136,7 @@ export function DiceRollerModal({
                         : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
                     }`}
                   >
-                    {mod.label} ({mod.steps > 0 ? `−${mod.steps} hinder` : `+${Math.abs(mod.steps)} ease`})
+                    {mod.label} ({formatEaseStepDelta(mod.easeSteps)})
                   </button>
                 );
               })}

@@ -14,6 +14,8 @@ import {
   buildDiegeticDifficultyCue,
   buildGmTaskPreset,
   formatDefenseConsequence,
+  formatEaseStepDelta,
+  gmModifierToEaseSteps,
   makeId,
 } from '../../../lib/cypherRules';
 import { getInitiativeSummary } from '../../../lib/enablerModifiers';
@@ -266,18 +268,21 @@ export function PendingGmTasksPanel({
                     )}
                   {(task.gmModifiers.length > 0 || task.coopActions.length > 0) && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
-                      {task.gmModifiers.map((m) => (
-                        <span
-                          key={m.id}
-                          className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                            m.steps < 0
-                              ? 'bg-emerald-950/50 border-emerald-800 text-emerald-300'
-                              : 'bg-red-950/50 border-red-800 text-red-300'
-                          }`}
-                        >
-                          {m.label} ({m.steps > 0 ? `+${m.steps}` : m.steps})
-                        </span>
-                      ))}
+                      {task.gmModifiers.map((m) => {
+                        const easeSteps = gmModifierToEaseSteps(m.steps);
+                        return (
+                          <span
+                            key={m.id}
+                            className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                              easeSteps > 0
+                                ? 'bg-emerald-950/50 border-emerald-800 text-emerald-300'
+                                : 'bg-red-950/50 border-red-800 text-red-300'
+                            }`}
+                          >
+                            {m.label} ({formatEaseStepDelta(easeSteps)})
+                          </span>
+                        );
+                      })}
                       {modTotal !== 0 && task.revealTarget && (
                         <span className="text-[10px] text-zinc-400 self-center">
                           (adj. Diff {Math.max(0, Math.min(10, task.baseDifficulty + modTotal))})
