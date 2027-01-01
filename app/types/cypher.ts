@@ -199,6 +199,33 @@ export type RecoveryLinkedDuration =
   | 'permanent'
   | 'special';
 
+export interface AbilityMechanics {
+  grantsProficiency?: ProficiencyCategory[];
+  addsWoundSlots?: Partial<Record<WoundSeverity, number>>;
+  addsCypherLimit?: number;
+  weaponDamageBonus?: { value: number; filterTraits?: WeaponTrait[] };
+  replacesRecovery?: {
+    replaces: RecoveryDuration;
+    with: RecoveryDuration;
+    label?: string;
+  };
+  /** Minimum d20 roll floor granted by the ability (e.g. Incredible Instinct). */
+  minRollFloor?: number;
+  /** True when natural 1 does not trigger a GM intrusion for applicable rolls. */
+  preventsNat1Gmi?: boolean;
+  /** Passive defense step modifiers (+ = ease, − = hinder) keyed by DefenseKind. */
+  defenseMods?: Partial<Record<DefenseKind, number>>;
+  /** Passive ease steps applied to initiative rolls (+ = ease). */
+  initiativeEaseSteps?: number;
+  /** Free Effort levels usable without paying Pool cost (still counts toward 6 cap). */
+  freeEffortLevels?: number;
+  /** Additional recovery roll slot granted by the ability. */
+  extraRecoverySlot?: {
+    duration: RecoveryDuration;
+    label?: string;
+  };
+}
+
 export interface CharacterAbility {
   id: string;
   name: string;
@@ -215,17 +242,7 @@ export interface CharacterAbility {
   rawSourceText?: string;
   conversionNotes?: string[];
   grantedBy?: 'type' | 'descriptor' | 'species' | 'focus' | 'flavor' | 'genre' | 'manual';
-  mechanics?: {
-    grantsProficiency?: ProficiencyCategory[];
-    addsWoundSlots?: Partial<Record<WoundSeverity, number>>;
-    addsCypherLimit?: number;
-    weaponDamageBonus?: { value: number; filterTraits?: WeaponTrait[] };
-    replacesRecovery?: {
-      replaces: RecoveryDuration;
-      with: RecoveryDuration;
-      label?: string;
-    };
-  };
+  mechanics?: AbilityMechanics;
   selectedChoice?: string;
   /** True when the player used Skill Training advancement on a rollable ability (+1 ease). */
   isTrained?: boolean;

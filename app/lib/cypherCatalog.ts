@@ -30,9 +30,13 @@ import {
   OgCrdGenreEntry,
   OgCrdReferencePack,
 } from '../types/cypherCatalog';
-import { createDefaultCypherCharacter, makeId } from './cypherRules';
+import {
+  createDefaultCypherCharacter,
+  createDefaultRecoverySlots,
+  makeId,
+} from './cypherRules';
 import { averageDiceFormula, rollDiceFormula } from './cypherShared';
-import { extractAbilityMechanicsFromText } from './sheetModifiers';
+import { extractAbilityMechanicsFromText } from './cypherMechanics';
 
 // ============================================================================
 // Genre Mapping Helpers
@@ -571,12 +575,6 @@ export function applySpeciesToCharacter(
   if (skillPick) {
     pushUniqueSkill(skillPick);
   }
-  if (species.damage) {
-    // OG-CRD: species.damage is "+1 damage with X", NOT training in Attacking.
-  }
-  if (species.noGmiDefense) {
-    // OG-CRD: species.noGmiDefense is "No GM intrusion on natural 1", NOT training in Defense.
-  }
 
   const nextNotes = [character.notes?.trim() ?? ''];
   if (species.damage) {
@@ -950,7 +948,7 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     },
     recoveries: {
       bonus: recoveryBonus,
-      slots: createDefaultCypherCharacter().recoveries.slots,
+      slots: createDefaultRecoverySlots(),
     },
     proficiencies,
     skills,

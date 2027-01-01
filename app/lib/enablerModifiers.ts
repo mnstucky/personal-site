@@ -11,7 +11,7 @@ import {
   WeaponItem,
 } from '../types/cypher';
 import { getArmorModifiers, getSkillSteps, getWeaponAttackMode } from './cypherRules';
-import { isWeaponFirearm, parseSmallNumber } from './cypherShared';
+import { isCharacterImpairedByWounds, isWeaponFirearm, parseSmallNumber } from './cypherShared';
 import {
   ComputedSheetModifiers,
   computeCharacterSheetModifiers,
@@ -636,9 +636,8 @@ export function extractMinRollSpec(text: string): {
   );
   const minRollEffortStep = effortStepMatch ? parseInt(effortStepMatch[1], 10) : undefined;
 
-  const preventsNat1Gmi =
-    /\bdon't\s+get\s+a\s+gm\s+intrusion\s+if\s+you\s+roll\s+a\s+1\b/i.test(text) ||
-    minRoll > 1;
+  // Line 622 already returns early when minRoll <= 1, so any roll floor here prevents natural 1 GMIs.
+  const preventsNat1Gmi = true;
 
   return {
     minRoll,
@@ -1298,7 +1297,7 @@ function evaluateSheetCondition(
   const { minor, moderate, major } = character.wounds;
   switch (condition) {
     case 'wounded_fury':
-      return moderate.current >= 3 || major.current >= 1 ? 'met' : 'unmet';
+      return isCharacterImpairedByWounds(character) ? 'met' : 'unmet';
     case 'ferocious_when_cornered':
       return minor.current >= 3 || moderate.current >= 2 || major.current >= 1
         ? 'met'
