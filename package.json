@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "tsx --test app/lib/*.test.ts",
+    "typecheck": "tsc --noEmit",
     "emulator": "npx firebase-tools emulators:start --only firestore",
     "sync:catalog": "node scripts/sync-cypher-catalog.mjs"
   },

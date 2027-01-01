@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { parseJsonBody } from '@/app/lib/apiHelpers';
 import {
   AUTH_COOKIE_MAX_AGE,
   AUTH_COOKIE_NAME,
@@ -41,8 +42,10 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as { action?: string; password?: string };
-    const password = typeof body.password === 'string' ? body.password : '';
+    const parsed = await parseJsonBody<{ action?: string; password?: string }>(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    const password = typeof body?.password === 'string' ? body.password : '';
 
     if (!password) {
       return NextResponse.json({ error: 'Password is required.' }, { status: 400 });

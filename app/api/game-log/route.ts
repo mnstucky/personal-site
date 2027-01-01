@@ -1,24 +1,73 @@
 import { NextResponse } from 'next/server';
 import { requireCypherAuth } from '@/app/lib/apiAuth';
+import {
+  chunkArray,
+  isPlainObject,
+  mapFirestoreDoc,
+  parseJsonBody,
+  resolveDocRef,
+} from '@/app/lib/apiHelpers';
 import { GAME_LOG_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { DiceRollLogEntry } from '@/app/types/cypher';
 
-function sanitizeEntry(raw: Partial<DiceRollLogEntry>): Omit<DiceRollLogEntry, 'id'> | null {
-  if (!raw || typeof raw !== 'object') return null;
+const ALLOWED_OPTIONAL_LOG_FIELDS = [
+  'entryType',
+  'isPrivate',
+  'taskId',
+  'description',
+  'taskType',
+  'stat',
+  'd20',
+  'rawD20',
+  'minRollFloor',
+  'minRollSource',
+  'dieLabel',
+  'dieValue',
+  'baseDifficulty',
+  'finalDifficulty',
+  'targetNumber',
+  'revealTarget',
+  'netSteps',
+  'succeeded',
+  'special',
+  'bonusDamage',
+  'totalDamage',
+  'poolSpent',
+  'poolRefunded',
+  'xpReroll',
+  'isAreaAttack',
+  'initiativeTotal',
+  'coopKind',
+  'intrusionXpAwarded',
+  'intrusionTargetName',
+  'intrusionAllyName',
+  'targetId',
+  'targetName',
+] as const;
+
+function sanitizeEntry(raw: unknown): Omit<DiceRollLogEntry, 'id'> | null {
+  if (!isPlainObject(raw)) return null;
   if (typeof raw.summary !== 'string' || typeof raw.label !== 'string') return null;
 
-  const { id: _ignoredId, ...rest } = raw;
-  void _ignoredId;
-
-  return {
-    ...rest,
-    timestamp: raw.timestamp || new Date().toISOString(),
-    characterId: raw.characterId ?? '',
-    characterName: raw.characterName ?? '',
-    kind: raw.kind ?? 'custom',
+  const entry: Record<string, unknown> = {
+    timestamp:
+      typeof raw.timestamp === 'string' && raw.timestamp
+        ? raw.timestamp
+        : new Date().toISOString(),
+    characterId: typeof raw.characterId === 'string' ? raw.characterId : '',
+    characterName: typeof raw.characterName === 'string' ? raw.characterName : '',
+    kind: typeof raw.kind === 'string' ? raw.kind : 'custom',
     label: raw.label,
     summary: raw.summary,
   };
+
+  for (const field of ALLOWED_OPTIONAL_LOG_FIELDS) {
+    if (raw[field] !== undefined) {
+      entry[field] = raw[field];
+    }
+  }
+
+  return entry as Omit<DiceRollLogEntry, 'id'>;
 }
 
 export async function GET(request: Request) {
@@ -43,10 +92,9 @@ export async function GET(request: Request) {
     }
 
     const snapshot = await query.get();
-    const entries: DiceRollLogEntry[] = snapshot.docs.map((doc) => ({
-      ...(doc.data() as Omit<DiceRollLogEntry, 'id'>),
-      id: doc.id,
-    }));
+    const entries = snapshot.docs.map((doc) =>
+      mapFirestoreDoc<DiceRollLogEntry>(doc.id, doc.data())
+    );
 
     return NextResponse.json(entries);
   } catch (error) {
@@ -60,44 +108,42 @@ export async function POST(request: Request) {
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const body = await request.json();
+    const parsed = await parseJsonBody<unknown>(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
     const db = getDb();
     const collection = db.collection(GAME_LOG_COLLECTION);
 
-    if (body && Array.isArray(body.entries)) {
-      const rawEntries = body.entries as Partial<DiceRollLogEntry>[];
-      const batch = db.batch();
+    if (isPlainObject(body) && Array.isArray(body.entries)) {
+      const prepared: Array<{ ref: FirebaseFirestore.DocumentReference; data: Omit<DiceRollLogEntry, 'id'> }> = [];
       const saved: DiceRollLogEntry[] = [];
 
-      for (const raw of rawEntries) {
+      for (const raw of body.entries) {
         const docData = sanitizeEntry(raw);
         if (!docData) {
           return NextResponse.json({ error: 'Invalid game log entry.' }, { status: 400 });
         }
-        const ref =
-          typeof raw.id === 'string' && raw.id.trim()
-            ? collection.doc(raw.id.trim())
-            : collection.doc();
-        batch.set(ref, docData);
+        const ref = resolveDocRef(collection, isPlainObject(raw) ? raw.id : undefined);
+        prepared.push({ ref, data: docData });
         saved.push({ ...docData, id: ref.id });
       }
 
-      if (saved.length > 0) {
+      for (const chunk of chunkArray(prepared)) {
+        const batch = db.batch();
+        for (const { ref, data } of chunk) {
+          batch.set(ref, data);
+        }
         await batch.commit();
       }
       return NextResponse.json(saved, { status: 201 });
     }
 
-    const raw = body as Partial<DiceRollLogEntry>;
-    const docData = sanitizeEntry(raw);
+    const docData = sanitizeEntry(body);
     if (!docData) {
       return NextResponse.json({ error: 'Invalid game log entry.' }, { status: 400 });
     }
 
-    const ref =
-      typeof raw.id === 'string' && raw.id.trim()
-        ? collection.doc(raw.id.trim())
-        : collection.doc();
+    const ref = resolveDocRef(collection, isPlainObject(body) ? body.id : undefined);
     await ref.set(docData);
 
     return NextResponse.json({ ...docData, id: ref.id }, { status: 201 });
@@ -116,10 +162,9 @@ export async function DELETE() {
     const collection = db.collection(GAME_LOG_COLLECTION);
     const snapshot = await collection.get();
 
-    const docs = snapshot.docs;
-    for (let i = 0; i < docs.length; i += 500) {
+    for (const chunk of chunkArray(snapshot.docs)) {
       const batch = db.batch();
-      for (const doc of docs.slice(i, i + 500)) {
+      for (const doc of chunk) {
         batch.delete(doc.ref);
       }
       await batch.commit();

@@ -1,4 +1,5 @@
 import type { DiceRollLogEntry, GmTask } from '../types/cypher';
+import { MAX_GM_TASKS_LIMIT } from './cypherShared';
 
 export interface MergeEntitySnapshotOptions<T extends { id: string }> {
   isPending: (id: string) => boolean;
@@ -93,7 +94,7 @@ export function sortGmTasksDesc(a: GmTask, b: GmTask): number {
 export function mergeGmTasks(
   snapshot: GmTask[],
   pendingById: ReadonlyMap<string, GmTask>,
-  limit = 60
+  limit = MAX_GM_TASKS_LIMIT
 ): GmTask[] {
   const byId = new Map<string, GmTask>();
   for (const task of snapshot) {

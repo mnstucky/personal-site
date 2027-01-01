@@ -27,7 +27,10 @@ import {
   findSkillByName,
 } from './cypherCatalog';
 import { clampTier, getAdvancementResourcePoints, makeId } from './cypherRules';
+import { normalizeAbilityKey, stripAbilityVersionSuffix } from './cypherShared';
 import { inferSkillStat } from './skillAndAbilityRules';
+
+export { normalizeAbilityKey, stripAbilityVersionSuffix };
 
 const STAT_LABELS: Record<StatName, string> = {
   might: 'Might',
@@ -58,14 +61,6 @@ const ALL_WEAPON_PROFICIENCIES: ProficiencyCategory[] = [
 // Name Normalization & Catalog Lookup
 // ============================================================================
 
-export function stripAbilityVersionSuffix(name: string): string {
-  return name.trim().replace(/^⚡\s*/, '').replace(/-v\d+$/i, '');
-}
-
-export function normalizeAbilityKey(name: string): string {
-  return stripAbilityVersionSuffix(name).toLowerCase();
-}
-
 function levenshteinDistance(a: string, b: string): number {
   if (a === b) return 0;
   if (Math.abs(a.length - b.length) > 2) return 99;
@@ -83,30 +78,43 @@ function levenshteinDistance(a: string, b: string): number {
   return dp[b.length];
 }
 
-export function resolveCatalogFocus(
-  focusRef: CharacterOptionRef | undefined,
+function resolveCatalogEntry<T extends { id: string; name: string }>(
+  ref: CharacterOptionRef | undefined,
+  getEntries: (pack: CypherCatalogPack) => T[],
   crdPack?: CypherCatalogPack | null,
   csrdPack?: CypherCatalogPack | null
-): CatalogFocus | undefined {
-  if (!focusRef) return undefined;
-  const id = focusRef.id?.trim();
-  const name = focusRef.name?.trim().toLowerCase();
-  const preferCsrd = focusRef.sourcePack === 'csrd_2015' || id?.startsWith('csrd_');
+): T | undefined {
+  if (!ref) return undefined;
+  const id = ref.id?.trim();
+  const name = ref.name?.trim().toLowerCase();
+  const preferCsrd = ref.sourcePack === 'csrd_2015' || id?.startsWith('csrd_');
   const packs = preferCsrd ? [csrdPack, crdPack] : [crdPack, csrdPack];
 
   if (id) {
     for (const pack of packs) {
-      const byId = pack?.foci.find((f) => f.id === id);
+      if (!pack) continue;
+      const byId = getEntries(pack).find((entry) => entry.id === id);
       if (byId) return byId;
     }
   }
   if (name) {
     for (const pack of packs) {
-      const byName = pack?.foci.find((f) => f.name.trim().toLowerCase() === name);
+      if (!pack) continue;
+      const byName = getEntries(pack).find(
+        (entry) => entry.name.trim().toLowerCase() === name
+      );
       if (byName) return byName;
     }
   }
   return undefined;
+}
+
+export function resolveCatalogFocus(
+  focusRef: CharacterOptionRef | undefined,
+  crdPack?: CypherCatalogPack | null,
+  csrdPack?: CypherCatalogPack | null
+): CatalogFocus | undefined {
+  return resolveCatalogEntry(focusRef, (pack) => pack.foci, crdPack, csrdPack);
 }
 
 export function resolveCatalogType(
@@ -114,25 +122,7 @@ export function resolveCatalogType(
   crdPack?: CypherCatalogPack | null,
   csrdPack?: CypherCatalogPack | null
 ): CatalogType | undefined {
-  if (!typeRef) return undefined;
-  const id = typeRef.id?.trim();
-  const name = typeRef.name?.trim().toLowerCase();
-  const preferCsrd = typeRef.sourcePack === 'csrd_2015' || id?.startsWith('csrd_');
-  const packs = preferCsrd ? [csrdPack, crdPack] : [crdPack, csrdPack];
-
-  if (id) {
-    for (const pack of packs) {
-      const byId = pack?.types.find((t) => t.id === id);
-      if (byId) return byId;
-    }
-  }
-  if (name) {
-    for (const pack of packs) {
-      const byName = pack?.types.find((t) => t.name.trim().toLowerCase() === name);
-      if (byName) return byName;
-    }
-  }
-  return undefined;
+  return resolveCatalogEntry(typeRef, (pack) => pack.types, crdPack, csrdPack);
 }
 
 export function resolveCatalogFlavor(

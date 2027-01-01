@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireCypherAuth } from '@/app/lib/apiAuth';
+import {
+  getValidatedIdParam,
+  isPlainObject,
+  parseJsonBody,
+} from '@/app/lib/apiHelpers';
 import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   is2026Payload,
@@ -16,17 +21,14 @@ export async function GET(
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const { id } = await params;
-
-    if (!id) {
-      return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
-    }
+    const idResult = await getValidatedIdParam(params);
+    if (!idResult.ok) return idResult.response;
 
     const db = getDb();
-    const doc = await db.collection(CHARACTERS_COLLECTION).doc(id).get();
+    const doc = await db.collection(CHARACTERS_COLLECTION).doc(idResult.id).get();
 
     if (!doc.exists) {
-      return NextResponse.json({ error: 'Character not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Character not found.' }, { status: 404 });
     }
 
     return NextResponse.json(toCypherCharacter(doc.id, doc.data()!));
@@ -44,18 +46,15 @@ export async function DELETE(
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const { id } = await params;
-
-    if (!id) {
-      return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
-    }
+    const idResult = await getValidatedIdParam(params);
+    if (!idResult.ok) return idResult.response;
 
     const db = getDb();
-    const ref = db.collection(CHARACTERS_COLLECTION).doc(id);
+    const ref = db.collection(CHARACTERS_COLLECTION).doc(idResult.id);
     const doc = await ref.get();
 
     if (!doc.exists) {
-      return NextResponse.json({ error: 'Character not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Character not found.' }, { status: 404 });
     }
 
     await ref.delete();
@@ -74,28 +73,35 @@ export async function PUT(
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const { id } = await params;
-    const body = await request.json();
+    const idResult = await getValidatedIdParam(params);
+    if (!idResult.ok) return idResult.response;
 
-    if (!id) {
-      return NextResponse.json({ error: 'Invalid ID' }, { status: 400 });
+    const parsed = await parseJsonBody<unknown>(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    if (!isPlainObject(body)) {
+      return NextResponse.json({ error: 'Invalid character payload.' }, { status: 400 });
     }
 
     const db = getDb();
-    const ref = db.collection(CHARACTERS_COLLECTION).doc(id);
+    const ref = db.collection(CHARACTERS_COLLECTION).doc(idResult.id);
     const existing = await ref.get();
 
     if (!existing.exists) {
-      return NextResponse.json({ error: 'Character not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Character not found.' }, { status: 404 });
     }
 
     const now = new Date().toISOString();
 
     if (is2026Payload(body)) {
+      if (!body.name?.trim()) {
+        return NextResponse.json({ error: 'Character name is required.' }, { status: 400 });
+      }
       const existingData = existing.data()!;
       const docData = toCharacterDocument(
         {
           ...body,
+          name: body.name.trim(),
           meta: {
             createdAt:
               body.meta?.createdAt ||

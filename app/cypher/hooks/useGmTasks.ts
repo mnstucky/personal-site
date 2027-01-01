@@ -22,11 +22,10 @@ import {
   markRealtimeSnapshotFallback,
   markRealtimeSnapshotLive,
 } from '../../lib/firebaseClient';
+import { MAX_GM_TASKS_LIMIT } from '../../lib/cypherShared';
 import { mergeGmTasks } from '../../lib/realtimeMerge';
 import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
 import { GM_TASKS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
-
-const MAX_TASKS_LIMIT = 60;
 
 interface UseGmTasksOptions {
   onPersistLogEntries: (entries: DiceRollLogEntry[]) => Promise<void>;
@@ -64,7 +63,7 @@ export function useGmTasks({
     const merged = mergeGmTasks(
       lastServerTasksRef.current,
       pendingByIdRef.current,
-      MAX_TASKS_LIMIT
+      MAX_GM_TASKS_LIMIT
     );
     tasksRef.current = merged;
     setTasks(merged);
@@ -95,7 +94,7 @@ export function useGmTasks({
     lastServerTasksRef.current = mergeGmTasks(
       lastServerTasksRef.current,
       new Map(incomingTasks.map((task) => [task.id, task])),
-      MAX_TASKS_LIMIT
+      MAX_GM_TASKS_LIMIT
     );
     commitMergedTasks();
   });
@@ -117,7 +116,7 @@ export function useGmTasks({
       lastServerTasksRef.current = mergeGmTasks(
         lastServerTasksRef.current,
         new Map([[confirmed.id, confirmed]]),
-        MAX_TASKS_LIMIT
+        MAX_GM_TASKS_LIMIT
       );
     }
     if (mutationVersionRef.current.get(taskId) === version) {
@@ -160,7 +159,7 @@ export function useGmTasks({
       const tasksQuery = query(
         collection(db, GM_TASKS_COLLECTION),
         orderBy('createdAt', 'desc'),
-        limit(MAX_TASKS_LIMIT)
+        limit(MAX_GM_TASKS_LIMIT)
       );
       unsubscribeSnapshot = onSnapshot(
         tasksQuery,

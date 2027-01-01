@@ -31,6 +31,7 @@ import {
   OgCrdReferencePack,
 } from '../types/cypherCatalog';
 import { createDefaultCypherCharacter, makeId } from './cypherRules';
+import { averageDiceFormula, rollDiceFormula } from './cypherShared';
 import { extractAbilityMechanicsFromText } from './sheetModifiers';
 
 // ============================================================================
@@ -1071,23 +1072,7 @@ const POWER_TIER_DEFAULT_LEVEL: Record<CypherPowerTier, number> = {
 };
 
 export function rollCypherLevelFormula(formula?: string): number {
-  if (!formula) return 1;
-  const trimmed = formula.trim();
-  const fixed = trimmed.match(/^(\d+)$/);
-  if (fixed) return Math.max(1, Number(fixed[1]));
-
-  const diceMatch = trimmed.match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
-  if (diceMatch) {
-    const count = Number(diceMatch[1]);
-    const sides = Number(diceMatch[2]);
-    const bonus = Number(diceMatch[3] ?? 0);
-    let total = bonus;
-    for (let i = 0; i < count; i++) {
-      total += Math.floor(Math.random() * sides) + 1;
-    }
-    return Math.max(1, total);
-  }
-  return 1;
+  return rollDiceFormula(formula);
 }
 
 export function getDefaultCypherLevel(
@@ -1096,18 +1081,7 @@ export function getDefaultCypherLevel(
 ): number {
   const tier = selectedTier ?? cypher.powerTiers?.[0];
   if (tier) return POWER_TIER_DEFAULT_LEVEL[tier] ?? 1;
-  if (cypher.levelFormula) {
-    const fixed = cypher.levelFormula.trim().match(/^(\d+)$/);
-    if (fixed) return Math.max(1, Number(fixed[1]));
-    const dice = cypher.levelFormula.trim().match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
-    if (dice) {
-      const count = Number(dice[1]);
-      const sides = Number(dice[2]);
-      const bonus = Number(dice[3] ?? 0);
-      return Math.max(1, Math.round((count * (sides + 1)) / 2) + bonus);
-    }
-  }
-  return 1;
+  return cypher.levelFormula ? averageDiceFormula(cypher.levelFormula) : 1;
 }
 
 export function pickCypherFormForGenre(
@@ -1185,17 +1159,7 @@ export function catalogCypherToCypherItem(
 // ============================================================================
 
 export function getDefaultArtifactLevel(artifact: CatalogArtifact): number {
-  const formula = artifact.levelFormula.trim();
-  const fixed = formula.match(/^(\d+)$/);
-  if (fixed) return Math.max(1, Number(fixed[1]));
-  const dice = formula.match(/^(\d+)d(\d+)(?:\s*\+\s*(\d+))?$/i);
-  if (dice) {
-    const count = Number(dice[1]);
-    const sides = Number(dice[2]);
-    const bonus = Number(dice[3] ?? 0);
-    return Math.max(1, Math.round((count * (sides + 1)) / 2) + bonus);
-  }
-  return 1;
+  return averageDiceFormula(artifact.levelFormula);
 }
 
 export function rollArtifactQuirk(

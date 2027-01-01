@@ -1,4 +1,5 @@
 import { normalizeCharacterRecord } from '@/app/lib/cypherRules';
+import { isCypherCharacterShape } from '@/app/lib/cypherShared';
 import type { CypherCharacter, LegacyCharacterRow } from '@/app/types/cypher';
 
 type FirestoreRecord = Record<string, unknown>;
@@ -6,13 +7,7 @@ type FirestoreRecord = Record<string, unknown>;
 export type CypherCharacterDoc = Omit<CypherCharacter, 'id'>;
 
 export function is2026Payload(body: unknown): body is CypherCharacter {
-  return (
-    typeof body === 'object' &&
-    body !== null &&
-    (body as Partial<CypherCharacter>).schemaVersion === 'og-crd-2026-v1' &&
-    typeof (body as Partial<CypherCharacter>).stats === 'object' &&
-    (body as Partial<CypherCharacter>).stats !== null
-  );
+  return isCypherCharacterShape(body);
 }
 
 export function toCharacterDocument(
