@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireCypherAuth } from '@/app/lib/apiAuth';
+import { isPlainObject, parseJsonBody } from '@/app/lib/apiHelpers';
 import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   is2026Payload,
@@ -29,7 +30,12 @@ export async function POST(request: Request) {
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const body = await request.json();
+    const parsed = await parseJsonBody<unknown>(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    if (!isPlainObject(body)) {
+      return NextResponse.json({ error: 'Invalid character payload.' }, { status: 400 });
+    }
     const db = getDb();
 
     if (is2026Payload(body)) {
@@ -61,7 +67,7 @@ export async function POST(request: Request) {
       cyphers = [],
       artifacts = [],
       inventory = [],
-    } = body;
+    } = body as Partial<LegacyCharacterRow>;
 
     if (!name || !descriptor || !type || !focus) {
       return NextResponse.json({ error: 'Missing identity fields.' }, { status: 400 });
@@ -75,6 +81,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing stat pools.' }, { status: 400 });
     }
 
+    const legacy = body as Partial<LegacyCharacterRow>;
     const now = new Date().toISOString();
     const normalized = normalizeCharacterRecord({
       id: '',
@@ -84,9 +91,9 @@ export async function POST(request: Request) {
       descriptor,
       type,
       focus,
-      tier: body.tier ?? 1,
-      effort: body.effort ?? 1,
-      xp: body.xp ?? 0,
+      tier: legacy.tier ?? 1,
+      effort: legacy.effort ?? 1,
+      xp: legacy.xp ?? 0,
       mightPool,
       mightMax: mightMax ?? mightPool,
       mightEdge,
@@ -96,9 +103,9 @@ export async function POST(request: Request) {
       intellectPool,
       intellectMax: intellectMax ?? intellectPool,
       intellectEdge,
-      recoveryRollsUsed: body.recoveryRollsUsed ?? 0,
-      damageTrack: body.damageTrack ?? 'HALE',
-      armor: body.armor ?? 0,
+      recoveryRollsUsed: legacy.recoveryRollsUsed ?? 0,
+      damageTrack: legacy.damageTrack ?? 'HALE',
+      armor: legacy.armor ?? 0,
       skills,
       abilities,
       cyphers,

@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
 import { requireCypherAuth } from '@/app/lib/apiAuth';
+import {
+  isPlainObject,
+  mapFirestoreDoc,
+  parseJsonBody,
+  resolveDocRef,
+} from '@/app/lib/apiHelpers';
 import { NPCS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { NpcTarget } from '@/app/types/cypher';
 
@@ -10,10 +16,9 @@ export async function GET() {
 
     const db = getDb();
     const snapshot = await db.collection(NPCS_COLLECTION).get();
-    const npcs: NpcTarget[] = snapshot.docs.map((doc) => ({
-      ...(doc.data() as Omit<NpcTarget, 'id'>),
-      id: doc.id,
-    }));
+    const npcs = snapshot.docs.map((doc) =>
+      mapFirestoreDoc<NpcTarget>(doc.id, doc.data())
+    );
     npcs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
     return NextResponse.json(npcs);
   } catch (error) {
@@ -27,8 +32,10 @@ export async function POST(request: Request) {
     const authError = await requireCypherAuth();
     if (authError) return authError;
 
-    const body = (await request.json()) as Partial<NpcTarget>;
-    if (!body?.name?.trim()) {
+    const parsed = await parseJsonBody<Partial<NpcTarget>>(request);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    if (!isPlainObject(body) || typeof body.name !== 'string' || !body.name.trim()) {
       return NextResponse.json({ error: 'NPC name is required.' }, { status: 400 });
     }
 
@@ -45,19 +52,16 @@ export async function POST(request: Request) {
       maxHealth,
       currentHealth,
       armor: typeof body.armor === 'number' ? body.armor : 0,
-      revealTarget: body.revealTarget ?? false,
-      guarding: body.guarding ?? false,
-      hidden: body.hidden ?? false,
-      notes: body.notes ?? '',
-      createdAt: body.createdAt || now,
+      revealTarget: typeof body.revealTarget === 'boolean' ? body.revealTarget : false,
+      guarding: typeof body.guarding === 'boolean' ? body.guarding : false,
+      hidden: typeof body.hidden === 'boolean' ? body.hidden : false,
+      notes: typeof body.notes === 'string' ? body.notes : '',
+      createdAt: typeof body.createdAt === 'string' && body.createdAt ? body.createdAt : now,
       updatedAt: now,
     };
 
     const db = getDb();
-    const ref =
-      typeof body.id === 'string' && body.id.trim()
-        ? db.collection(NPCS_COLLECTION).doc(body.id.trim())
-        : db.collection(NPCS_COLLECTION).doc();
+    const ref = resolveDocRef(db.collection(NPCS_COLLECTION), body.id);
     await ref.set(docData);
 
     return NextResponse.json({ ...docData, id: ref.id }, { status: 201 });

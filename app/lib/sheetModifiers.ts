@@ -12,6 +12,13 @@ import {
   WoundTrack,
 } from '../types/cypher';
 import type { CypherCatalogPack } from '../types/cypherCatalog';
+import {
+  extractSentences,
+  getWeaponAttackMode,
+  isWeaponFirearm,
+  normalizeAbilityKey as normName,
+  parseSmallNumber as parseCount,
+} from './cypherShared';
 
 // ============================================================================
 // Source Attribution Types
@@ -185,33 +192,6 @@ export interface ComputedSheetModifiers {
 // Helpers
 // ============================================================================
 
-const WORD_NUMBERS: Record<string, number> = {
-  a: 1,
-  an: 1,
-  one: 1,
-  two: 2,
-  three: 3,
-  four: 4,
-  five: 5,
-  six: 6,
-  seven: 7,
-  eight: 8,
-  nine: 9,
-  ten: 10,
-};
-
-function parseCount(raw: string | undefined): number {
-  if (!raw) return 0;
-  const lower = raw.trim().toLowerCase();
-  if (lower in WORD_NUMBERS) return WORD_NUMBERS[lower];
-  const parsed = parseInt(lower, 10);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function normName(name: string | undefined): string {
-  return (name ?? '').trim().replace(/^⚡\s*/, '').toLowerCase().replace(/-v\d+$/, '');
-}
-
 function pushBadge(map: Record<string, string[]>, id: string, badge: string) {
   if (!map[id]) map[id] = [];
   if (!map[id].includes(badge)) map[id].push(badge);
@@ -248,14 +228,6 @@ function isWearingPhysicalArmor(character: CypherCharacter): boolean {
 
 function hasIntactEquippedShield(character: CypherCharacter): boolean {
   return (character.inventory?.shields ?? []).some((s) => s.equipped && s.status !== 'broken');
-}
-
-function extractSentences(text: string | undefined): string[] {
-  return (text ?? '')
-    .trim()
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 // ============================================================================
@@ -2527,12 +2499,9 @@ export function getMatchingWeaponDamageBonuses(
   const traits = weapon.traits.map((t) => t.toLowerCase());
   const nameLower = weapon.name.toLowerCase();
   const isUnarmed = weapon.weight === 'unarmed';
-  const isRanged = traits.includes('ranged') || traits.includes('thrown') || traits.includes('gun');
+  const isRanged = getWeaponAttackMode(weapon) === 'ranged';
   const isMelee = !isRanged;
-  const isFirearm =
-    traits.includes('gun') ||
-    traits.includes('firearm') ||
-    /\b(gun|pistol|rifle|shotgun|revolver|firearm|smg|carbine|blaster|sniper)\b/i.test(nameLower);
+  const isFirearm = isWeaponFirearm(weapon);
 
   return bonuses.filter((b) => {
     if (b.requiredWeight && b.requiredWeight !== weapon.weight) return false;

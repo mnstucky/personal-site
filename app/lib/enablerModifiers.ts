@@ -11,6 +11,7 @@ import {
   WeaponItem,
 } from '../types/cypher';
 import { getArmorModifiers, getSkillSteps, getWeaponAttackMode } from './cypherRules';
+import { isWeaponFirearm, parseSmallNumber } from './cypherShared';
 import {
   ComputedSheetModifiers,
   computeCharacterSheetModifiers,
@@ -252,25 +253,6 @@ export function canAbilityBeRolled(ability: CharacterAbility): boolean {
 // ============================================================================
 // Roll Modifier Extraction
 // ============================================================================
-
-const WORD_TO_NUM: Record<string, number> = {
-  a: 1,
-  an: 1,
-  one: 1,
-  two: 2,
-  three: 3,
-  four: 4,
-  five: 5,
-  six: 6,
-};
-
-function parseSmallNumber(raw: string | undefined): number {
-  if (!raw) return 0;
-  const lower = raw.trim().toLowerCase();
-  if (lower in WORD_TO_NUM) return WORD_TO_NUM[lower];
-  const n = parseInt(lower, 10);
-  return Number.isFinite(n) ? n : 0;
-}
 
 /**
  * Returns true if a sentence appears to grant a bonus ONLY to allies, followers,
@@ -1307,14 +1289,6 @@ function formatScopeSummary(
 // ============================================================================
 // Context Matching for Dice Roller
 // ============================================================================
-
-function isWeaponFirearm(weapon: WeaponItem): boolean {
-  const traits = weapon.traits.map((t) => t.toLowerCase());
-  if (traits.includes('gun') || traits.includes('firearm')) return true;
-  return /\b(gun|pistol|rifle|shotgun|revolver|firearm|smg|carbine|blaster|sniper)\b/i.test(
-    weapon.name
-  );
-}
 
 function evaluateSheetCondition(
   condition: SheetConditionKind,

@@ -42,6 +42,13 @@ import {
   doesWeaponMatchCustomProficiency,
   getMatchingWeaponDamageBonuses,
 } from './sheetModifiers';
+import {
+  getWeaponAttackMode,
+  isCypherCharacterShape,
+  normalizeAbilityKey,
+} from './cypherShared';
+
+export { getWeaponAttackMode };
 
 export function makeId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -566,9 +573,7 @@ export const SHIELD_MAX_WOUNDS: Readonly<ShieldWoundState> = {
 };
 
 export function hasShieldMaster(char: CypherCharacter): boolean {
-  return char.abilities.some(
-    (ab) => ab.name.trim().toLowerCase().replace(/-v\d+$/, '') === 'shield master'
-  );
+  return char.abilities.some((ab) => normalizeAbilityKey(ab.name) === 'shield master');
 }
 
 export function getShieldMaxWounds(char?: CypherCharacter): ShieldWoundState {
@@ -696,19 +701,6 @@ export function getFollowerAssetGrant(follower: {
 
 export function isWeaponExplosive(weapon: WeaponItem): boolean {
   return weapon.traits.some((t) => t.toLowerCase() === 'explosive');
-}
-
-export function getWeaponAttackMode(weapon: WeaponItem): 'melee' | 'ranged' {
-  const traits = weapon.traits.map((t) => t.toLowerCase());
-  if (
-    traits.includes('ranged') ||
-    traits.includes('thrown') ||
-    traits.includes('gun') ||
-    traits.includes('explosive')
-  ) {
-    return 'ranged';
-  }
-  return 'melee';
 }
 
 export function setWeaponAttackMode(
@@ -1460,18 +1452,6 @@ function mapLegacyStatToStatName(stat: string | null | undefined): StatName {
   if (upper === 'MIGHT') return 'might';
   if (upper === 'SPEED') return 'speed';
   return 'intellect';
-}
-
-function isCypherCharacterShape(obj: unknown): obj is CypherCharacter {
-  if (!obj || typeof obj !== 'object') return false;
-  const candidate = obj as Partial<CypherCharacter>;
-  return (
-    candidate.schemaVersion === 'og-crd-2026-v1' &&
-    typeof candidate.stats === 'object' &&
-    candidate.stats !== null &&
-    typeof candidate.wounds === 'object' &&
-    candidate.wounds !== null
-  );
 }
 
 export function normalizeCharacterRecord(row: LegacyCharacterRow): CypherCharacter {
