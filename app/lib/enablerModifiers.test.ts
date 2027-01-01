@@ -14,6 +14,7 @@ import {
   getApplicableEnablerModifiers,
   getInitiativeSummary,
   isAbilityRelevantToInitiative,
+  isEnablerOrPassiveAbility,
 } from './enablerModifiers';
 
 const crdPack = crdPackJson as unknown as CypherCatalogPack;
@@ -620,4 +621,23 @@ describe('enablerModifiers: Initiative linking (abilities, traits, artifacts, ge
     assert.equal(paSpec.minRoll, 9);
     assert.equal(paSpec.preventsNat1Gmi, true);
   });
+
+  it('includes last-moderate wound hindrance in getInitiativeSummary and recognizes Enabler with tier scaling', () => {
+    const pc = createDefaultCypherCharacter({
+      wounds: {
+        minor: { current: 0, max: 3 },
+        moderate: { current: 3, max: 3 },
+        major: { current: 0, max: 3 },
+      },
+    });
+    const summary = getInitiativeSummary(pc);
+    assert.equal(summary.majorWoundsPenalty, 1);
+    assert.equal(summary.netAutoSteps, -1);
+    assert.equal(summary.convenienceBonus, -3);
+
+    const dualWield = getCrdAbility('Dual Wield');
+    assert.equal(dualWield.actionTiming, 'enabler');
+    assert.equal(isEnablerOrPassiveAbility(dualWield), true);
+  });
 });
+

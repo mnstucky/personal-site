@@ -460,24 +460,29 @@ export function DiceRollerModal({
       )
     : 0;
 
+  const effectiveExtraSituational = unawareNoEaseActive
+    ? Math.min(0, extraSituational)
+    : extraSituational;
+  const effectiveActiveEffectsSteps = unawareNoEaseActive
+    ? Math.min(0, activeEffectsSteps)
+    : activeEffectsSteps;
+
   const rawCombinedSituational =
     baseSituationalSteps +
-    extraSituational +
+    effectiveExtraSituational +
     autoArmorSpeedPenalty +
     guardingEase +
     targetGuardingPenalty +
     localLuckyShotHinder +
-    activeEffectsSteps +
+    effectiveActiveEffectsSteps +
     enablerEaseSteps;
 
-  // When unaware & no ease is enforced, keep hindrances (< 0) and block player-controlled positive easing.
+  // When unaware & no ease is enforced, positive player modifiers are suppressed above while GM hindrances remain intact.
   const effectiveSkillSteps = unawareNoEaseActive
     ? Math.min(0, skillSteps)
     : skillSteps + abilityTrainedSteps;
   const effectiveAssetSteps = unawareNoEaseActive ? 0 : assetSteps + enablerAssetSteps;
-  const combinedSituational = unawareNoEaseActive
-    ? Math.min(0, rawCombinedSituational)
-    : rawCombinedSituational;
+  const combinedSituational = rawCombinedSituational;
 
   const effectiveAbilityCost = abilityCost + sameStatEnablerCost;
   const effectiveWeaponBaseDamage = weaponBaseDamage + enablerDamageBonus;
@@ -856,36 +861,42 @@ export function DiceRollerModal({
 
     let autoAppliedWound = keptPrevious ? !!lastRoll?.autoAppliedWound : false;
     if (!keptPrevious && isDefenseRoll && !finalOutcome.succeeded && woundSev) {
-      const effectiveTrackForRoll = {
-        ...sheetMods.wounds.effectiveTrack,
-        minor: { ...sheetMods.wounds.effectiveTrack.minor, current: updatedChar.wounds.minor.current },
-        moderate: {
-          ...sheetMods.wounds.effectiveTrack.moderate,
-          current: updatedChar.wounds.moderate.current,
-        },
-        major: { ...sheetMods.wounds.effectiveTrack.major, current: updatedChar.wounds.major.current },
-      };
-      const res = applyWound(effectiveTrackForRoll, woundSev);
-      updatedChar = {
-        ...updatedChar,
-        wounds: {
-          ...updatedChar.wounds,
-          minor: { ...updatedChar.wounds.minor, current: res.wounds.minor.current },
-          moderate: { ...updatedChar.wounds.moderate, current: res.wounds.moderate.current },
-          major: { ...updatedChar.wounds.major, current: res.wounds.major.current },
-        },
-      };
-      autoAppliedWound = true;
-      const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
-      const overflow =
-        res.appliedChain.length > 0 && res.appliedChain[0] !== woundSev
-          ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
-          : '';
-      setConsequenceApplied(
-        res.died
-          ? `Applied ${cap} wound${overflow} — DEAD (last Major slot filled).`
-          : `Automatically applied ${cap} wound${overflow}.`
-      );
+      if (woundSev === 'minor' && sheetMods.wounds.ignoresMinorWounds.length > 0) {
+        setConsequenceApplied(
+          `Minor wound ignored (${sheetMods.wounds.ignoresMinorWounds.map((s) => s.sourceName).join(', ')}).`
+        );
+      } else {
+        const effectiveTrackForRoll = {
+          ...sheetMods.wounds.effectiveTrack,
+          minor: { ...sheetMods.wounds.effectiveTrack.minor, current: updatedChar.wounds.minor.current },
+          moderate: {
+            ...sheetMods.wounds.effectiveTrack.moderate,
+            current: updatedChar.wounds.moderate.current,
+          },
+          major: { ...sheetMods.wounds.effectiveTrack.major, current: updatedChar.wounds.major.current },
+        };
+        const res = applyWound(effectiveTrackForRoll, woundSev);
+        updatedChar = {
+          ...updatedChar,
+          wounds: {
+            ...updatedChar.wounds,
+            minor: { ...updatedChar.wounds.minor, current: res.wounds.minor.current },
+            moderate: { ...updatedChar.wounds.moderate, current: res.wounds.moderate.current },
+            major: { ...updatedChar.wounds.major, current: res.wounds.major.current },
+          },
+        };
+        autoAppliedWound = true;
+        const cap = woundSev.charAt(0).toUpperCase() + woundSev.slice(1);
+        const overflow =
+          res.appliedChain.length > 0 && res.appliedChain[0] !== woundSev
+            ? ` (overflowed to ${res.appliedChain[0].toUpperCase()})`
+            : '';
+        setConsequenceApplied(
+          res.died
+            ? `Applied ${cap} wound${overflow} — DEAD (last Major slot filled).`
+            : `Automatically applied ${cap} wound${overflow}.`
+        );
+      }
     }
 
     if (updatedChar !== character) {
@@ -2327,6 +2338,7 @@ export function DiceRollerModal({
             damageApplied={damageApplied}
             consequenceApplied={consequenceApplied}
             statLabelMap={STAT_LABELS}
+            ignoresMinorWoundsSources={sheetMods.wounds.ignoresMinorWounds.map((s) => s.sourceName)}
             onChangeNaturalMode={handleChangeNaturalMode}
             onChangeIgnoreTargetArmor={setIgnoreTargetArmor}
             onMarkDamageApplied={() => setDamageApplied(true)}

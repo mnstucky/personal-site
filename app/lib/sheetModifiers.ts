@@ -209,7 +209,7 @@ function parseCount(raw: string | undefined): number {
 }
 
 function normName(name: string | undefined): string {
-  return (name ?? '').trim().toLowerCase().replace(/-v\d+$/, '');
+  return (name ?? '').trim().replace(/^⚡\s*/, '').toLowerCase().replace(/-v\d+$/, '');
 }
 
 function pushBadge(map: Record<string, string[]>, id: string, badge: string) {
@@ -2060,6 +2060,28 @@ export function computeCharacterSheetModifiers(
               ? { requiredWeight: 'heavy' as const }
               : {}),
         };
+      } else if (lowerDmg.includes('chosen energy')) {
+        const energyChoiceMatch = (character.notes ?? '').match(
+          /species\s+damage\s*\([^)]*\)\s*:\s*\+1\s+damage\s+with\s+(acid|cold|fire|flame|heat|ice|frost|lightning|electricity|electric|sonic|thunder|radiant|necrotic|poison|plasma|laser)\b/i
+        );
+        if (energyChoiceMatch) {
+          const chosen = energyChoiceMatch[1].toLowerCase();
+          weaponDamageBonuses.push({
+            sourceKind: 'species',
+            sourceId: spId,
+            sourceName: speciesRef.name,
+            value: 1,
+            matchTraits: [chosen, 'energy'],
+            label: `+1 dmg (${speciesRef.name}: ${chosen})`,
+          });
+        } else {
+          unconfiguredChoices.push({
+            sourceKind: 'species',
+            sourceId: spId,
+            sourceName: speciesRef.name,
+            label: `${speciesRef.name}: +1 damage with chosen energy (e.g. acid, cold, or fire) — set "Species damage (${speciesRef.name}): +1 damage with <energy>" in Notes`,
+          });
+        }
       }
       if (entry) {
         weaponDamageBonuses.push({

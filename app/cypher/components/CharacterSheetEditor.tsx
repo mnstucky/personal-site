@@ -2070,7 +2070,24 @@ export function CharacterSheetEditor({
           onClose={() => setPickerKind(null)}
           onSelectDescriptor={(desc, applyModifiers) => {
             if (applyModifiers) {
-              setForm((prev) => applyDescriptorToCharacter(prev, desc, { crdPack: crdPack ?? undefined }));
+              setForm((prev) => {
+                const prevRef = prev.sentence.descriptor;
+                const previousDescriptor =
+                  prevRef?.name?.trim()
+                    ? (crdPack?.descriptors.find((d) => d.id === prevRef.id) ??
+                      csrdPack?.descriptors.find((d) => d.id === prevRef.id) ??
+                      crdPack?.descriptors.find(
+                        (d) => d.name.trim().toLowerCase() === prevRef.name.trim().toLowerCase()
+                      ) ??
+                      csrdPack?.descriptors.find(
+                        (d) => d.name.trim().toLowerCase() === prevRef.name.trim().toLowerCase()
+                      ))
+                    : undefined;
+                return applyDescriptorToCharacter(prev, desc, {
+                  crdPack: crdPack ?? undefined,
+                  previousDescriptor,
+                });
+              });
             } else {
               setForm((prev) => ({
                 ...prev,

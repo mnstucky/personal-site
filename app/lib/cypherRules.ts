@@ -420,8 +420,9 @@ export function applyPoolDamageOverflow(
   };
 }
 
-export const RALLY_SPECS: Partial<
-  Record<WoundSeverity, { mightCost: number; time: string; note: string }>
+export const RALLY_SPECS: Record<
+  WoundSeverity,
+  { mightCost: number; time: string; note: string; genreRestricted?: boolean }
 > = {
   minor: {
     mightCost: 2,
@@ -433,7 +434,18 @@ export const RALLY_SPECS: Partial<
     time: 'One action',
     note: 'Spend 5 Might (Edge does not apply)',
   },
+  major: {
+    mightCost: 10,
+    time: 'One action',
+    note: 'Spend 10 Might (Edge does not apply; genre-restricted, e.g. Superheroes)',
+    genreRestricted: true,
+  },
 };
+
+export function canRallyWoundInGenre(severity: WoundSeverity, genre: GenreId): boolean {
+  if (!RALLY_SPECS[severity].genreRestricted) return true;
+  return genre === 'superheroes';
+}
 
 export const TREATMENT_SPECS: Record<
   WoundSeverity,
@@ -1677,12 +1689,14 @@ export function toLegacyDbPayload(sheet: CypherCharacter) {
     damageTrack: mapWoundsToLegacyDamageTrack(sheet.wounds),
     armor: armorValue,
     schemaVersion: 'og-crd-2026-v1',
-    skills: sheet.skills.map((s) => ({
-      name: s.name || 'Skill',
-      level: (s.level === 'specialized' || s.level === 'expert'
-        ? 'SPECIALIZED'
-        : 'TRAINED') as 'TRAINED' | 'SPECIALIZED',
-    })),
+    skills: sheet.skills
+      .filter((s) => s.level !== 'inability')
+      .map((s) => ({
+        name: s.name || 'Skill',
+        level: (s.level === 'specialized' || s.level === 'expert'
+          ? 'SPECIALIZED'
+          : 'TRAINED') as 'TRAINED' | 'SPECIALIZED',
+      })),
     abilities: sheet.abilities.map((a) => ({
       name: a.name || 'Ability',
       description: a.description || null,

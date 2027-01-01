@@ -497,6 +497,9 @@ export function getCharacterFocusOwnership(character: CypherCharacter): {
       focusNames.add(ab.name);
     } else if (ab.grantedBy === 'type' || ab.grantedBy === 'flavor') {
       typeNames.add(ab.name);
+    } else if (ab.grantedBy === 'species' || ab.grantedBy === 'genre') {
+      // Bonus species (e.g. Mutant) and genre abilities do not count as chosen nodes in the primary Focus tree
+      continue;
     } else {
       // Manual / legacy imported abilities without grantedBy can still satisfy Focus ownership
       focusNames.add(ab.name);
@@ -1027,7 +1030,7 @@ export function applyAdvancementChoice(
             abName,
             'crd_2026',
             character.tier,
-            'manual',
+            'genre',
             options.crdPack,
             options.csrdPack
           );

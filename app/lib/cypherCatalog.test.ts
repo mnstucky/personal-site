@@ -566,3 +566,83 @@ describe('OG-CRD & OG-CSRD catalog sync and species audit fixes', () => {
   });
 });
 
+describe('2026 audit regression checks', () => {
+  it('classifies trailing action timing sentences accurately across OG-CRD and OG-CSRD', () => {
+    const dualWield = crdPack.abilities.find((a) => a.name === 'Dual Wield');
+    assert.equal(dualWield?.actionType, 'enabler');
+    const lighting = crdPack.abilities.find((a) => a.name === 'Lighting a Fire Under Them');
+    assert.equal(lighting?.actionType, 'last_action');
+    const compile = crdPack.abilities.find((a) => a.name === 'Compile Robotic Offense');
+    assert.equal(compile?.actionType, 'enabler');
+    const gather = crdPack.abilities.find((a) => a.name === 'Gather Your Strength');
+    assert.equal(gather?.actionType, 'enabler');
+    const colossal = crdPack.abilities.find((a) => a.name === 'Colossal');
+    assert.equal(colossal?.actionType, 'enabler');
+
+    const crdAbNames = new Set(crdPack.abilities.map((a) => a.name.toLowerCase()));
+    for (const f of crdPack.foci) {
+      for (const t of f.tiers) {
+        for (const ab of t.abilities) {
+          assert.ok(crdAbNames.has(ab.name.toLowerCase()), `Missing CRD focus ability: ${ab.name}`);
+          for (const r of ab.req ?? []) {
+            assert.ok(crdAbNames.has(r.toLowerCase()), `Missing CRD focus req: ${f.name} -> ${r}`);
+          }
+        }
+      }
+    }
+
+    const csrdAbNames = new Set(csrdPack.abilities.map((a) => a.name.toLowerCase()));
+    for (const f of csrdPack.foci) {
+      for (const t of f.tiers) {
+        for (const ab of t.abilities) {
+          assert.ok(
+            csrdAbNames.has(ab.name.toLowerCase()),
+            `Missing CSRD focus ability: ${f.name} -> ${ab.name}`
+          );
+        }
+      }
+    }
+  });
+
+  it('tags Mutant bonus Tier 1 ability as grantedBy species (not focus)', () => {
+    const mutant = crdPack.species.find((s) => s.name === 'Mutant')!;
+    const pc = buildCharacterFromWizard({
+      name: 'Nova',
+      genre: 'superheroes',
+      selectedType: crdPack.types[0],
+      selectedDescriptor: crdPack.descriptors[0],
+      selectedSpecies: mutant,
+      mutantBonusAbility: 'Blast',
+      selectedFocus: crdPack.foci[0],
+      chosenFocusTier1Abilities: [],
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'speed',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Perception', 'Stealth'],
+      includeStartingGear: false,
+      crdPack,
+      csrdPack,
+    });
+    assert.ok(pc.abilities.some((a) => a.name === 'Blast' && a.grantedBy === 'species'));
+  });
+
+  it('applies legacy CSRD descriptor skills/inabilities/notes and cleanly replaces previousDescriptor', () => {
+    const clumsy = csrdPack.descriptors.find((d) => d.name === 'Clumsy')!;
+    const fast = crdPack.descriptors.find((d) => d.name === 'Fast')!;
+    const base = createDefaultCypherCharacter({ name: 'Swapper' });
+
+    const withClumsy = applyDescriptorToCharacter(base, clumsy, { crdPack });
+    assert.ok(withClumsy.skills.some((s) => s.level === 'inability'));
+    assert.equal(withClumsy.stats.might.maxPool, 12);
+    assert.equal(withClumsy.stats.speed.maxPool, 8);
+
+    const swapped = applyDescriptorToCharacter(withClumsy, fast, {
+      crdPack,
+      previousDescriptor: clumsy,
+    });
+    assert.equal(swapped.sentence.descriptor.name, 'Fast');
+    assert.equal(swapped.stats.might.maxPool, 10);
+    assert.equal(swapped.stats.speed.maxPool, 12);
+    assert.ok(!swapped.skills.some((s) => s.level === 'inability'));
+  });
+});

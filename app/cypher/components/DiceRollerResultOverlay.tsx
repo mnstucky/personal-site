@@ -74,6 +74,7 @@ interface DiceRollerResultOverlayProps {
   damageApplied: boolean;
   consequenceApplied: string | null;
   statLabelMap: Record<StatName, string>;
+  ignoresMinorWoundsSources?: string[];
   onChangeNaturalMode: (mode: 'damage' | 'effect') => void;
   onChangeIgnoreTargetArmor: (checked: boolean) => void;
   onMarkDamageApplied: () => void;
@@ -100,6 +101,7 @@ export function DiceRollerResultOverlay({
   damageApplied,
   consequenceApplied,
   statLabelMap,
+  ignoresMinorWoundsSources,
   onChangeNaturalMode,
   onChangeIgnoreTargetArmor,
   onMarkDamageApplied,
@@ -232,6 +234,7 @@ export function DiceRollerResultOverlay({
                   activeDefenseKind={activeDefenseKind}
                   equippedShield={equippedShield}
                   consequenceApplied={consequenceApplied}
+                  ignoresMinorWoundsSources={ignoresMinorWoundsSources}
                   onSetConsequenceApplied={onSetConsequenceApplied}
                   onUpdateCharacter={onUpdateCharacter}
                 />
@@ -412,6 +415,7 @@ interface DefenseOutcomeResultProps {
   activeDefenseKind?: DefenseKind;
   equippedShield: ShieldItem | null;
   consequenceApplied: string | null;
+  ignoresMinorWoundsSources?: string[];
   onSetConsequenceApplied: (message: string) => void;
   onUpdateCharacter: (updated: CypherCharacter) => void;
 }
@@ -424,6 +428,7 @@ function DefenseOutcomeResult({
   activeDefenseKind,
   equippedShield,
   consequenceApplied,
+  ignoresMinorWoundsSources,
   onSetConsequenceApplied,
   onUpdateCharacter,
 }: DefenseOutcomeResultProps) {
@@ -437,6 +442,12 @@ function DefenseOutcomeResult({
   const specialText = gmTask?.defenseSpecialEffect;
 
   const applyWoundToPc = (sev: WoundSeverity, prefix = 'Applied') => {
+    if (sev === 'minor' && ignoresMinorWoundsSources && ignoresMinorWoundsSources.length > 0) {
+      onSetConsequenceApplied(
+        `Minor wound ignored (${ignoresMinorWoundsSources.join(', ')}).`
+      );
+      return;
+    }
     const trackForRoll: WoundTrack = {
       ...effectiveWoundTrack,
       minor: { ...effectiveWoundTrack.minor, current: character.wounds.minor.current },

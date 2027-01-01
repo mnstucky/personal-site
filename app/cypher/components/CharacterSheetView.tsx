@@ -30,6 +30,7 @@ import {
   applyWound,
   applyWoundToShield,
   buildGmTaskPreset,
+  canRallyWoundInGenre,
   deriveShieldStatus,
   ensureUnarmedWeapon,
   expireActiveEffectsForRecovery,
@@ -291,7 +292,7 @@ export function CharacterSheetView({
 
   const handleRallyWound = (severity: WoundSeverity) => {
     const spec = RALLY_SPECS[severity];
-    if (!spec) return;
+    if (!spec || !canRallyWoundInGenre(severity, character.genre)) return;
     const slot = character.wounds[severity];
     if (slot.current <= 0) return;
     const effectiveCost = Math.max(
@@ -1512,7 +1513,7 @@ export function CharacterSheetView({
                       </span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      {rally && (
+                      {canRallyWoundInGenre(sev, character.genre) && (
                         <button
                           onClick={() => handleRallyWound(sev)}
                           disabled={!hasWound || !canAffordRally}
@@ -1522,12 +1523,14 @@ export function CharacterSheetView({
                               : 'bg-zinc-800 hover:bg-orange-700/60 text-orange-300'
                           }`}
                           title={`Rally: ${effectiveRallyCost} Might (Edge ignored · ${rally.time})${
+                            rally.genreRestricted ? ' · Genre-restricted (Superheroes)' : ''
+                          }${
                             sheetMods.wounds.rallyMightCostReduction > 0
                               ? ` · Reduced by ${sheetMods.wounds.rallyMightCostReduction} (${sheetMods.wounds.rallyReductionSources.map((s) => s.sourceName).join(', ')})`
                               : ''
                           }`}
                         >
-                          Rally {effectiveRallyCost}M
+                          Rally {effectiveRallyCost}M{rally.genreRestricted ? '⚡' : ''}
                         </button>
                       )}
                       <button
