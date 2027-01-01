@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { GM_TASKS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { GmTask } from '@/app/types/cypher';
 
@@ -35,6 +36,9 @@ function sanitizeTask(raw: Partial<GmTask>, now: string): Omit<GmTask, 'id'> | n
 
 export async function GET() {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const db = getDb();
     const snapshot = await db
       .collection(GM_TASKS_COLLECTION)
@@ -56,6 +60,9 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const body = await request.json();
     const db = getDb();
     const collection = db.collection(GM_TASKS_COLLECTION);

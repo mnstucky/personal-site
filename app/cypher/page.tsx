@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   CypherCharacter,
   DiceRollPreset,
@@ -32,6 +32,9 @@ interface RollerSession {
   preset: DiceRollPreset;
 }
 
+type ErrorSource = 'characters' | 'npcs' | 'gameLog' | 'gmTasks' | 'intrusion';
+type DomainErrors = Partial<Record<ErrorSource, string>>;
+
 export default function CypherDashboard() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -45,9 +48,39 @@ export default function CypherDashboard() {
   const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
   const [showNpcModal, setShowNpcModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<DomainErrors>({});
 
   const rollerKeyRef = useRef(0);
+
+  const setDomainError = useCallback((source: ErrorSource, message: string | null) => {
+    setErrors((prev) => {
+      if (message === null) {
+        if (!(source in prev)) return prev;
+        const next = { ...prev };
+        delete next[source];
+        return next;
+      }
+      if (prev[source] === message) return prev;
+      return { ...prev, [source]: message };
+    });
+  }, []);
+
+  const onCharactersError = useCallback(
+    (message: string | null) => setDomainError('characters', message),
+    [setDomainError]
+  );
+  const onNpcsError = useCallback(
+    (message: string | null) => setDomainError('npcs', message),
+    [setDomainError]
+  );
+  const onGameLogError = useCallback(
+    (message: string | null) => setDomainError('gameLog', message),
+    [setDomainError]
+  );
+  const onGmTasksError = useCallback(
+    (message: string | null) => setDomainError('gmTasks', message),
+    [setDomainError]
+  );
 
   const {
     characters,
@@ -58,7 +91,7 @@ export default function CypherDashboard() {
     deleteCharacter,
     toggleActive,
     activateCharacters,
-  } = useCharacters({ onError: setError });
+  } = useCharacters({ onError: onCharactersError });
 
   const {
     npcs,
@@ -67,7 +100,7 @@ export default function CypherDashboard() {
     updateNpc,
     deleteNpc,
     toggleActive: toggleNpcActive,
-  } = useNpcs({ onError: setError });
+  } = useNpcs({ onError: onNpcsError });
 
   const {
     rollLog,
@@ -77,7 +110,7 @@ export default function CypherDashboard() {
     addNote,
     quickRollD20,
     clearLog,
-  } = useGameLog({ onError: setError });
+  } = useGameLog({ onError: onGameLogError });
 
   const {
     pendingTasks,
@@ -90,7 +123,7 @@ export default function CypherDashboard() {
     onPersistLogEntries: persistLogEntries,
     onLogRoll: logRoll,
     onActivateCharacters: activateCharacters,
-    onError: setError,
+    onError: onGmTasksError,
   });
 
   const handleOpenRoller = (preset: DiceRollPreset) => {
@@ -197,7 +230,15 @@ export default function CypherDashboard() {
         };
         saves.push(persistCharacter(updatedAlly));
       }
-      await Promise.all(saves);
+      const results = await Promise.all(saves);
+      if (results.some((ok) => !ok)) {
+        setDomainError(
+          'intrusion',
+          'GM intrusion XP could not be saved for one or more characters. The intrusion was not logged.'
+        );
+        return;
+      }
+      setDomainError('intrusion', null);
     }
 
     logRoll({
@@ -219,8 +260,10 @@ export default function CypherDashboard() {
     if (isSaving) return;
     setIsSaving(true);
     try {
-      await persistCharacter(char);
-      setEditingId(null);
+      const saved = await persistCharacter(char);
+      if (saved) {
+        setEditingId(null);
+      }
     } finally {
       setIsSaving(false);
     }
@@ -306,18 +349,24 @@ export default function CypherDashboard() {
             mobileView === 'log' ? 'pb-2' : 'pb-8'
           }`}
         >
-          {error && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-xs text-red-300">
-              <span>{error}</span>
-              <button
-                type="button"
-                onClick={() => setError(null)}
-                className="text-red-400 hover:text-red-200"
-                aria-label="Dismiss error"
+          {Object.entries(errors).map(([source, message]) =>
+            message ? (
+              <div
+                key={source}
+                role="alert"
+                className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-red-900 bg-red-950/50 px-3 py-2 text-xs text-red-300"
               >
-                ×
-              </button>
-            </div>
+                <span>{message}</span>
+                <button
+                  type="button"
+                  onClick={() => setDomainError(source as ErrorSource, null)}
+                  className="text-red-400 hover:text-red-200"
+                  aria-label={`Dismiss ${source} error`}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null
           )}
 
           <div className={mobileView === 'log' ? 'hidden lg:block' : ''}>

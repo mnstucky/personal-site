@@ -18,6 +18,7 @@ import {
   makeId,
 } from '../../../lib/cypherRules';
 import { getInitiativeSummary } from '../../../lib/enablerModifiers';
+import type { ComputedSheetModifiers } from '../../../lib/sheetModifiers';
 
 interface StatDisplayMeta {
   label: string;
@@ -28,6 +29,7 @@ interface StatDisplayMeta {
 
 interface PendingGmTasksPanelProps {
   character: CypherCharacter;
+  sheetMods?: ComputedSheetModifiers;
   allCharacters?: CypherCharacter[];
   pendingTasks: GmTask[];
   focusedTask: GmTask | null;
@@ -40,6 +42,7 @@ interface PendingGmTasksPanelProps {
 
 export function PendingGmTasksPanel({
   character,
+  sheetMods,
   allCharacters = [],
   pendingTasks,
   focusedTask,
@@ -94,7 +97,9 @@ export function PendingGmTasksPanel({
   };
 
   const hasInitiativeTask = pendingTasks.some((t) => t.taskType === 'initiative');
-  const initiativeSummary = hasInitiativeTask ? getInitiativeSummary(character) : null;
+  const initiativeSummary = hasInitiativeTask
+    ? getInitiativeSummary(character, sheetMods)
+    : null;
 
   return (
     <div className="rounded-lg border border-amber-500/70 bg-amber-950/25 shadow-[0_0_20px_rgba(245,158,11,0.12)] overflow-hidden">

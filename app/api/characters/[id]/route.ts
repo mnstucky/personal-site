@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   is2026Payload,
@@ -12,6 +13,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
 
     if (!id) {
@@ -37,6 +41,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
 
     if (!id) {
@@ -64,6 +71,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { id } = await params;
     const body = await request.json();
 

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { GAME_LOG_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import type { DiceRollLogEntry } from '@/app/types/cypher';
 
@@ -22,6 +23,9 @@ function sanitizeEntry(raw: Partial<DiceRollLogEntry>): Omit<DiceRollLogEntry, '
 
 export async function GET(request: Request) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const { searchParams } = new URL(request.url);
     const from = searchParams.get('from');
     const to = searchParams.get('to');
@@ -53,6 +57,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const body = await request.json();
     const db = getDb();
     const collection = db.collection(GAME_LOG_COLLECTION);
@@ -102,6 +109,9 @@ export async function POST(request: Request) {
 
 export async function DELETE() {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const db = getDb();
     const collection = db.collection(GAME_LOG_COLLECTION);
     const snapshot = await collection.get();

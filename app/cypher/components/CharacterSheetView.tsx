@@ -1141,6 +1141,7 @@ export function CharacterSheetView({
       {/* Pending GM Task Alerts */}
       <PendingGmTasksPanel
         character={character}
+        sheetMods={sheetMods}
         pendingTasks={pendingTasks}
         focusedTask={focusedTask}
         statConfig={STAT_CONFIG}

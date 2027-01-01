@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireCypherAuth } from '@/app/lib/apiAuth';
 import { CHARACTERS_COLLECTION, describeFirestoreError, getDb } from '@/app/lib/firestore';
 import {
   is2026Payload,
@@ -10,6 +11,9 @@ import type { LegacyCharacterRow } from '@/app/types/cypher';
 
 export async function GET() {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const db = getDb();
     const snapshot = await db.collection(CHARACTERS_COLLECTION).get();
     const characters = snapshot.docs.map((doc) => toCypherCharacter(doc.id, doc.data()));
@@ -22,6 +26,9 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const authError = await requireCypherAuth();
+    if (authError) return authError;
+
     const body = await request.json();
     const db = getDb();
 
