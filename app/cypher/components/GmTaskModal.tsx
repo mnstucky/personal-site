@@ -13,7 +13,9 @@ import {
   GM_TASK_TYPE_META,
   PRESET_GM_MODIFIERS,
   ensureGmModifier,
+  formatEaseStepDelta,
   getDifficultyMeta,
+  gmModifierToEaseSteps,
   makeId,
 } from '../../lib/cypherRules';
 import { STAT_META } from '../constants';
@@ -539,12 +541,8 @@ export function GmTaskModal({
                         const presetSum = PRESET_GM_MODIFIERS.filter((m) =>
                           selectedPresets.includes(m.label)
                         ).reduce((acc, m) => acc + m.steps, 0);
-                        const total = presetSum + customModSteps;
-                        return total === 0
-                          ? 'Net 0'
-                          : total > 0
-                            ? `Net +${total} Hinder`
-                            : `Net ${total} Ease`;
+                        const netEase = gmModifierToEaseSteps(presetSum + customModSteps);
+                        return netEase === 0 ? 'Net 0' : `Net ${formatEaseStepDelta(netEase)}`;
                       })()}
                     </span>
                   )}
@@ -552,7 +550,7 @@ export function GmTaskModal({
                     type="button"
                     onClick={() => setCustomModSteps((s) => Math.max(-6, s - 1))}
                     className="w-6 h-6 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-bold text-emerald-300"
-                    title="Ease (−1 step difficulty)"
+                    title="Ease (+1 ease / −1 difficulty)"
                   >
                     −
                   </button>
@@ -567,15 +565,13 @@ export function GmTaskModal({
                   >
                     {customModSteps === 0
                       ? '0 steps'
-                      : customModSteps > 0
-                        ? `+${customModSteps} hinder`
-                        : `${customModSteps} ease`}
+                      : formatEaseStepDelta(gmModifierToEaseSteps(customModSteps))}
                   </span>
                   <button
                     type="button"
                     onClick={() => setCustomModSteps((s) => Math.min(6, s + 1))}
                     className="w-6 h-6 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs font-bold text-red-300"
-                    title="Hinder (+1 step difficulty)"
+                    title="Hinder (−1 hinder / +1 difficulty)"
                   >
                     +
                   </button>
@@ -586,7 +582,8 @@ export function GmTaskModal({
                   <div className="flex flex-wrap gap-1.5">
                     {PRESET_GM_MODIFIERS.map((m) => {
                       const active = selectedPresets.includes(m.label);
-                      const isEase = m.steps < 0;
+                      const easeSteps = gmModifierToEaseSteps(m.steps);
+                      const isEase = easeSteps > 0;
                       return (
                         <button
                           type="button"
@@ -603,7 +600,7 @@ export function GmTaskModal({
                           {active ? '✓ ' : ''}
                           {m.label}{' '}
                           <span className={isEase ? 'text-emerald-400' : 'text-red-400'}>
-                            ({m.steps > 0 ? `+${m.steps}` : m.steps})
+                            ({formatEaseStepDelta(easeSteps)})
                           </span>
                         </button>
                       );

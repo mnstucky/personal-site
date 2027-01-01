@@ -1786,6 +1786,22 @@ export const GM_TASK_TYPE_META: Record<
   },
 };
 
+/** Converts stored GmModifier.steps (+ hinder / − ease) to unified roll convention (+ ease / − hinder). */
+export function gmModifierToEaseSteps(modSteps: number): number {
+  return modSteps === 0 ? 0 : -modSteps;
+}
+
+/** Converts unified roll convention (+ ease / − hinder) to stored GmModifier.steps (+ hinder / − ease). */
+export function easeStepsToGmModifierSteps(easeSteps: number): number {
+  return easeSteps === 0 ? 0 : -easeSteps;
+}
+
+/** Formats a step delta in the unified roll convention (+N ease / −N hinder / 0). */
+export function formatEaseStepDelta(easeSteps: number): string {
+  if (easeSteps === 0) return '0';
+  return easeSteps > 0 ? `+${easeSteps} ease` : `−${Math.abs(easeSteps)} hinder`;
+}
+
 export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
   { label: 'Surprise ambush (unaware)', steps: -2 },
   { label: 'Attacker invisible / target blinded', steps: -2 },
@@ -1818,6 +1834,13 @@ export const PRESET_GM_MODIFIERS: Array<{ label: string; steps: number }> = [
   { label: 'Darkness (location known)', steps: 4 },
   { label: 'Area attack (dodge hindered; skip if Area checkbox is set)', steps: 1 },
 ];
+
+/** Preset GM modifiers converted once to unified roll convention (+ = ease, − = hinder). */
+export const PRESET_EASE_MODIFIERS: Array<{ label: string; easeSteps: number }> =
+  PRESET_GM_MODIFIERS.map((m) => ({
+    label: m.label,
+    easeSteps: gmModifierToEaseSteps(m.steps),
+  }));
 
 export const COOP_ACTION_LABELS: Record<
   CoopActionKind,
@@ -1927,7 +1950,7 @@ export function getGmTaskEaseSteps(task: GmTask): {
     if (mod.steps !== 0) {
       hinderSum += mod.steps;
       notes.push(
-        `${mod.label} (${mod.steps > 0 ? `+${mod.steps} hinder` : `${mod.steps} ease`})`
+        `${mod.label} (${formatEaseStepDelta(gmModifierToEaseSteps(mod.steps))})`
       );
     }
   }

@@ -1,16 +1,15 @@
 'use client';
 
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { useEffect, useRef, useState } from 'react';
+import { collection } from 'firebase/firestore';
 import { EntitySyncQueue } from '../../lib/entitySyncQueue';
-import {
-  getRealtimeFirestore,
-  markRealtimeSnapshotFallback,
-  markRealtimeSnapshotLive,
-} from '../../lib/firebaseClient';
 import { mergeEntitySnapshot, upsertById } from '../../lib/realtimeMerge';
-import { broadcastTabSync, subscribeTabSync } from '../../lib/tabSync';
-import { CHARACTERS_POLL_INTERVAL_MS, useBackupPolling } from './useBackupPolling';
+import { broadcastTabSync, type TabSyncPayload } from '../../lib/tabSync';
+import { CHARACTERS_POLL_INTERVAL_MS } from './useBackupPolling';
+import {
+  useRealtimeCollection,
+  type RealtimeDataSource,
+} from './useRealtimeCollection';
 
 interface UseSyncedEntityListOptions<T extends { id: string }> {
   endpoint: string;
@@ -54,12 +53,10 @@ export function useSyncedEntityList<T extends { id: string }>({
 }: UseSyncedEntityListOptions<T>) {
   const [items, setItems] = useState<T[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [listenerErrored, setListenerErrored] = useState(false);
 
   const isMountedRef = useRef(true);
   const itemsRef = useRef<T[]>([]);
-  const hasReceivedSnapshotRef = useRef(false);
-  const isRealtimeLiveRef = useRef(false);
+  const hasSeenSnapshotRef = useRef(false);
   const deletingIdsRef = useRef<Set<string>>(new Set());
   const onErrorRef = useRef(onError);
   const sortFnRef = useRef(sortFn);
@@ -129,30 +126,15 @@ export function useSyncedEntityList<T extends { id: string }>({
     return syncQueueRef.current;
   };
 
-  const mapDoc = useEffectEvent((id: string, data: Record<string, unknown>): T => {
-    return mapDocument ? mapDocument(id, data) : defaultMapDocument<T>(id, data);
-  });
-
   const applySort = (list: T[]): T[] => {
     if (!sortFn) return list;
     return [...list].sort(sortFn);
   };
 
-  const reconcileRemoteData = (
-    data: T[],
-    source: 'initial' | 'snapshot' | 'poll'
-  ) => {
-    const isFirstSnapshot = source === 'snapshot' && !hasReceivedSnapshotRef.current;
-
+  const handleRemoteData = (data: T[], source: RealtimeDataSource) => {
+    const isFirstSnapshot = source === 'snapshot' && !hasSeenSnapshotRef.current;
     if (source === 'snapshot') {
-      hasReceivedSnapshotRef.current = true;
-      isRealtimeLiveRef.current = true;
-      setListenerErrored(false);
-      markRealtimeSnapshotLive();
-    } else if (source === 'initial' && hasReceivedSnapshotRef.current) {
-      return;
-    } else if (source === 'poll' && isRealtimeLiveRef.current) {
-      return;
+      hasSeenSnapshotRef.current = true;
     }
 
     if (clearErrorOnLoad && (source === 'initial' || isFirstSnapshot)) {
@@ -197,122 +179,43 @@ export function useSyncedEntityList<T extends { id: string }>({
     }
   };
 
-  const handleEffectRemoteData = useEffectEvent(reconcileRemoteData);
-
-  const handleTabSyncEntity = useEffectEvent(
-    (message: { type: 'entity:upsert'; item: { id: string } } | { type: 'entity:delete'; id: string }) => {
-      const queue = getSyncQueue();
-      if (message.type === 'entity:upsert') {
-        const incoming = message.item as T;
-        if (queue.hasPending(incoming.id) || deletingIdsRef.current.has(incoming.id)) {
-          return;
-        }
-        queue.seed(incoming);
-        const next = upsertById(itemsRef.current, incoming, sortFnRef.current);
-        itemsRef.current = next;
-        setItems(next);
-        onSynced?.(next);
-      } else {
-        queue.cancel(message.id);
-        const next = itemsRef.current.filter((item) => item.id !== message.id);
-        itemsRef.current = next;
-        setItems(next);
-        onDeleted?.(message.id);
-      }
+  const handleTabSync = (message: TabSyncPayload) => {
+    if (
+      (message.type !== 'entity:upsert' && message.type !== 'entity:delete') ||
+      message.collection !== collectionName
+    ) {
+      return;
     }
-  );
 
-  const onFetchError = useEffectEvent((message: string) => {
-    if (hasReceivedSnapshotRef.current) return;
-    onError(message);
-  });
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    let unsubscribeSnapshot: (() => void) | null = null;
-    hasReceivedSnapshotRef.current = false;
-    isRealtimeLiveRef.current = false;
-
-    (async () => {
-      try {
-        const res = await fetch(endpoint, {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        const data = await res.json();
-        if (cancelled) return;
-        if (!res.ok || !Array.isArray(data)) {
-          onFetchError(
-            typeof data?.error === 'string'
-              ? data.error
-              : `Failed to load ${pluralLabel}.`
-          );
-          return;
-        }
-        handleEffectRemoteData(data as T[], 'initial');
-      } catch (err) {
-        if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
-        console.error(`Failed to fetch ${pluralLabel}:`, err);
-        onFetchError(`Failed to load ${pluralLabel}.`);
-      } finally {
-        if (!cancelled) setIsLoading(false);
+    const queue = getSyncQueue();
+    if (message.type === 'entity:upsert') {
+      const incoming = message.item as T;
+      if (queue.hasPending(incoming.id) || deletingIdsRef.current.has(incoming.id)) {
+        return;
       }
-    })();
+      queue.seed(incoming);
+      setItems((prev) => upsertById(prev, incoming, sortFnRef.current));
+      onSynced?.(upsertById(itemsRef.current, incoming, sortFnRef.current));
+    } else {
+      queue.cancel(message.id);
+      setItems((prev) => prev.filter((item) => item.id !== message.id));
+      onDeleted?.(message.id);
+    }
+  };
 
-    void getRealtimeFirestore().then((db) => {
-      if (cancelled || !db) return;
-      unsubscribeSnapshot = onSnapshot(
-        collection(db, collectionName),
-        (snapshot) => {
-          if (cancelled) return;
-          const items = snapshot.docs.map((doc) =>
-            mapDoc(doc.id, doc.data() as Record<string, unknown>)
-          );
-          handleEffectRemoteData(items, 'snapshot');
-        },
-        (err) => {
-          if (cancelled) return;
-          console.warn(`Realtime ${pluralLabel} listener error:`, err);
-          isRealtimeLiveRef.current = false;
-          setListenerErrored(true);
-          markRealtimeSnapshotFallback();
-        }
-      );
-    });
-
-    const unsubscribeTabSync = subscribeTabSync((message) => {
-      if (cancelled) return;
-      if (
-        (message.type === 'entity:upsert' || message.type === 'entity:delete') &&
-        message.collection === collectionName
-      ) {
-        handleTabSyncEntity(message);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      unsubscribeSnapshot?.();
-      unsubscribeTabSync();
-    };
-  }, [endpoint, collectionName, pluralLabel]);
-
-  useBackupPolling({
-    intervalMs: pollIntervalMs,
-    forceActive: listenerErrored,
-    onPoll: async (signal) => {
-      const res = await fetch(endpoint, {
-        cache: 'no-store',
-        signal,
-      });
-      if (!res.ok) return false;
-      const data = await res.json().catch(() => null);
-      if (!Array.isArray(data)) return false;
-      reconcileRemoteData(data as T[], 'poll');
-      return true;
-    },
+  useRealtimeCollection<T>({
+    endpoint,
+    label: pluralLabel,
+    pollIntervalMs,
+    buildQuery: (db) => collection(db, collectionName),
+    mapSnapshotDoc: (doc) =>
+      mapDocument
+        ? mapDocument(doc.id, doc.data())
+        : defaultMapDocument<T>(doc.id, doc.data()),
+    onRemoteData: handleRemoteData,
+    onTabSync: handleTabSync,
+    onInitialError: (message) => onError(message),
+    onInitialSettled: () => setIsLoading(false),
   });
 
   const createItem = async (item: T): Promise<T | null> => {
@@ -350,9 +253,6 @@ export function useSyncedEntityList<T extends { id: string }>({
   };
 
   const updateItem = (updated: T) => {
-    // Optimistically update local state so rapid edits feel instantaneous.
-    // Persistence is serialized & coalesced per entity ID so stale DB responses
-    // never overwrite newer local edits or race out-of-order in Firestore.
     setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
     return getSyncQueue().enqueue(updated);
   };
