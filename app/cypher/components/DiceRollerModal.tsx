@@ -12,7 +12,6 @@ import {
   calculateTaskRoll,
 } from '../../types/cypher';
 import {
-  GM_TASK_TYPE_META,
   PRESET_EASE_MODIFIERS,
   applyMinRollFloor,
   applyWound,
@@ -51,6 +50,9 @@ import {
   DiceRollerResultOverlay,
 } from './DiceRollerResultOverlay';
 import { ModalShell } from './ui/ModalShell';
+import { GmTaskBanner } from './roller/GmTaskBanner';
+import { RollCalculationSummary } from './roller/RollCalculationSummary';
+import { RollPresetsAndCyphers } from './roller/RollPresetsAndCyphers';
 
 interface DiceRollerModalProps {
   character: CypherCharacter;
@@ -1390,130 +1392,23 @@ export function DiceRollerModal({
 
         <div className="p-4 space-y-4">
           {/* GM Task Context Banner */}
-          {gmTask && (
-            <div
-              className={`p-3 rounded-lg border space-y-2 text-xs ${
-                isInitiative
-                  ? 'bg-sky-950/30 border-sky-600/50'
-                  : 'bg-amber-950/30 border-amber-600/50'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`text-[10px] uppercase tracking-widest px-1.5 py-0.5 rounded border font-bold ${
-                    isInitiative
-                      ? 'bg-sky-500/20 text-sky-200 border-sky-500/40'
-                      : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  }`}
-                >
-                  GM Task · {GM_TASK_TYPE_META[gmTask.taskType].short}
-                </span>
-                {gmTask.sourceNpcName && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-950/70 text-rose-200 border border-rose-700/70 font-semibold">
-                    {isInitiative ? 'vs.' : 'from'} {gmTask.sourceNpcName}
-                  </span>
-                )}
-                {isAreaAttack && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-950/60 text-orange-300 border border-orange-700/60">
-                    Area Attack ({isDefenseRoll ? 'Dodge −1' : '+2 dmg/Effort'})
-                  </span>
-                )}
-                {isAutoHit && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/80 text-red-200 border border-red-600 font-bold uppercase">
-                    Auto-Hit (No Roll)
-                  </span>
-                )}
-                {gmTask.defenseUnawareNoEase && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/70 text-amber-200 border border-amber-700/60">
-                    {unawareNoEaseActive ? 'Unaware (easing blocked)' : 'Unaware (GM allowed ease)'}
-                  </span>
-                )}
-                {formatDefenseConsequence(gmTask) && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 text-rose-300 border border-rose-800/60">
-                    On fail: {formatDefenseConsequence(gmTask)}
-                  </span>
-                )}
-                {isRetry && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/60 text-red-300 border border-red-700/60">
-                    Retry (1+ Effort req.)
-                  </span>
-                )}
-                {isLuckyShot && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950/60 text-violet-300 border border-violet-700/60">
-                    Lucky Shot (1 XP, +4 hinder)
-                  </span>
-                )}
-                {isInitiative && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950/60 text-sky-300 border border-sky-700/60">
-                    Initiative (d20 + 3×steps{activeMinRoll ? ` · Min ${activeMinRoll.floor}` : ''})
-                  </span>
-                )}
-              </div>
-              <p className="text-zinc-200">{gmTask.description}</p>
-              {gmTask.defenseUnawareNoEase && !isAutoHit && (
-                <label className="flex items-center gap-1.5 text-[11px] text-amber-200/90 cursor-pointer pt-1 border-t border-amber-800/30">
-                  <input
-                    type="checkbox"
-                    checked={allowUnawareEase}
-                    onChange={(e) => setAllowUnawareEase(e.target.checked)}
-                    className="accent-amber-500"
-                  />
-                  <span>GM override: allow easing despite being unaware</span>
-                </label>
-              )}
-              {gmTask.isConventionalAttack && !isAutoHit && (
-                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-800/30">
-                  <span className="text-[10px] uppercase tracking-widest text-zinc-400 font-bold">
-                    Defend with:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => switchConventionalDefense('block')}
-                    className={`px-2.5 py-1 rounded border text-[11px] font-bold transition-colors ${
-                      activeDefenseKind === 'block'
-                        ? 'bg-orange-600/30 border-orange-400 text-orange-100'
-                        : 'bg-zinc-950/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    Block (Might)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchConventionalDefense('dodge')}
-                    className={`px-2.5 py-1 rounded border text-[11px] font-bold transition-colors ${
-                      activeDefenseKind === 'dodge'
-                        ? 'bg-emerald-600/30 border-emerald-400 text-emerald-100'
-                        : 'bg-zinc-950/60 border-zinc-700 text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    Dodge (Speed)
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {isDefenseRoll && !isAutoHit && (
-            <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-950/60 border border-zinc-800 text-xs cursor-pointer">
-              <span className="flex items-center gap-2 text-zinc-200">
-                <input
-                  type="checkbox"
-                  checked={isGuarding}
-                  onChange={(e) => setIsGuarding(e.target.checked)}
-                  className="accent-emerald-500"
-                />
-                <span>
-                  <strong>Guarding</strong>{' '}
-                  <span className="text-zinc-400">(+1 ease on all defense tasks; cannot attack)</span>
-                </span>
-              </span>
-              {isGuarding && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-emerald-300 font-bold">
-                  +1 Ease
-                </span>
-              )}
-            </label>
-          )}
+          <GmTaskBanner
+            gmTask={gmTask}
+            isInitiative={isInitiative}
+            isAreaAttack={isAreaAttack}
+            isDefenseRoll={isDefenseRoll}
+            isAutoHit={isAutoHit}
+            isRetry={isRetry}
+            isLuckyShot={isLuckyShot}
+            unawareNoEaseActive={unawareNoEaseActive}
+            allowUnawareEase={allowUnawareEase}
+            onAllowUnawareEaseChange={setAllowUnawareEase}
+            activeMinRoll={activeMinRoll}
+            activeDefenseKind={activeDefenseKind}
+            onSwitchConventionalDefense={switchConventionalDefense}
+            isGuarding={isGuarding}
+            onGuardingChange={setIsGuarding}
+          />
 
           {/* Stat & Attack Mode */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2090,93 +1985,16 @@ export function DiceRollerModal({
           </div>
 
           {/* Collapsible OG-CRD Quick Presets & Carried Cyphers */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setShowPresetMods((v) => !v)}
-              className={`px-2 py-1 rounded border text-[10px] font-bold transition-colors ${
-                showPresetMods || selectedPresetModLabels.length > 0
-                  ? 'bg-amber-950/40 border-amber-700/70 text-amber-200'
-                  : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {showPresetMods ? '▾' : '▸'} Situational Presets
-              {selectedPresetModLabels.length > 0 ? ` (${selectedPresetModLabels.length})` : ''}
-            </button>
-            {character.cyphers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowCyphersDrawer((v) => !v)}
-                className={`px-2 py-1 rounded border text-[10px] font-bold transition-colors ${
-                  showCyphersDrawer
-                    ? 'bg-emerald-950/40 border-emerald-700/70 text-emerald-200'
-                    : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {showCyphersDrawer ? '▾' : '▸'} Carried Cyphers ({character.cyphers.length})
-              </button>
-            )}
-          </div>
-
-          {showPresetMods && (
-            <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-zinc-800 flex flex-wrap gap-1.5">
-              {PRESET_EASE_MODIFIERS.map((mod) => {
-                const active = selectedPresetModLabels.includes(mod.label);
-                const isEase = mod.easeSteps > 0;
-                return (
-                  <button
-                    key={mod.label}
-                    type="button"
-                    onClick={() => togglePresetModifier(mod.label, mod.easeSteps)}
-                    className={`px-2 py-1 rounded border text-[10px] font-semibold transition-colors ${
-                      active
-                        ? isEase
-                          ? 'bg-emerald-700/40 border-emerald-500 text-emerald-100'
-                          : 'bg-red-800/40 border-red-500 text-red-100'
-                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
-                    }`}
-                  >
-                    {mod.label} ({formatEaseStepDelta(mod.easeSteps)})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {showCyphersDrawer && character.cyphers.length > 0 && (
-            <div className="p-2.5 rounded-lg bg-zinc-950/50 border border-emerald-800/40 space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">
-                Carried Cyphers (Standard / Subtle are instant — no action)
-              </div>
-              <div className="space-y-1 max-h-40 overflow-y-auto">
-                {[...character.cyphers]
-                  .sort((a, b) => (a.kind === 'subtle' ? -1 : 1) - (b.kind === 'subtle' ? -1 : 1))
-                  .map((c) => (
-                    <div
-                      key={c.id}
-                      className="flex items-start justify-between gap-2 p-1.5 rounded bg-zinc-900/70 border border-zinc-800 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-bold text-zinc-100">{c.name}</span>
-                          <span className="text-[9px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-400 capitalize">
-                            {c.kind} · Lvl {c.level}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-zinc-400 line-clamp-2">{c.effect}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleUseCypherInRoller(c.id)}
-                        className="px-2 py-0.5 rounded bg-emerald-700/80 hover:bg-emerald-600 text-white text-[10px] font-bold shrink-0"
-                      >
-                        Use
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            </div>
-          )}
+          <RollPresetsAndCyphers
+            cyphers={character.cyphers}
+            showPresetMods={showPresetMods}
+            onToggleShowPresetMods={() => setShowPresetMods((v) => !v)}
+            selectedPresetModLabels={selectedPresetModLabels}
+            onTogglePresetModifier={togglePresetModifier}
+            showCyphersDrawer={showCyphersDrawer}
+            onToggleShowCyphersDrawer={() => setShowCyphersDrawer((v) => !v)}
+            onUseCypher={handleUseCypherInRoller}
+          />
 
           {/* Enabler Modifiers */}
           {applicableEnablers.length > 0 && (
@@ -2293,117 +2111,25 @@ export function DiceRollerModal({
           </div>
 
           {/* Live Calculation Summary */}
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">Net Steps</div>
-              <div
-                className={`text-xl font-bold ${
-                  calc.netSteps > 0
-                    ? 'text-emerald-400'
-                    : calc.netSteps < 0
-                      ? 'text-red-400'
-                      : 'text-zinc-300'
-                }`}
-              >
-                {calc.netSteps > 0 ? `+${calc.netSteps}` : calc.netSteps}
-              </div>
-              {isInitiative && (
-                <div className="text-[10px] text-sky-300 font-medium mt-0.5">
-                  Init: {activeMinRoll ? `max(d20, ${activeMinRoll.floor})` : 'd20'}
-                  {calc.netSteps > 0
-                    ? ` + ${calc.netSteps * 3}`
-                    : calc.netSteps < 0
-                      ? ` − ${Math.abs(calc.netSteps) * 3}`
-                      : ''}
-                </div>
-              )}
-            </div>
-            <div
-              className={`p-2.5 rounded-lg bg-zinc-950 border ${
-                isInitiative ? 'border-sky-500/40' : 'border-violet-500/40'
-              }`}
-            >
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Final Target Number
-              </div>
-              {needsTargetStep ? (
-                <div className="text-sm font-bold text-zinc-500 py-1">
-                  Select target
-                </div>
-              ) : hideTarget ? (
-                <div className="text-sm font-bold text-amber-300 py-1">
-                  Hidden by GM
-                </div>
-              ) : (
-                <div className="text-xl font-bold text-violet-300">
-                  {calc.autoSuccess ? (
-                    'Auto'
-                  ) : calc.impossible ? (
-                    <>
-                      {calc.targetNumber}{' '}
-                      <span className="text-sm text-zinc-400">(Imp.)</span>
-                    </>
-                  ) : (
-                    calc.targetNumber
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800">
-              <div
-                className="text-[10px] uppercase tracking-wider text-zinc-500"
-                title={
-                  sheetMods.stats[stat].edgeSources.length > 0
-                    ? `Base Edge ${sheetMods.stats[stat].baseEdge} + ${sheetMods.stats[stat].edgeSources.map((s) => s.label).join(', ')}`
-                    : undefined
-                }
-              >
-                Pool Cost (Edge {effectiveStatEdge})
-              </div>
-              <div className={`text-xl font-bold ${overPool ? 'text-red-400' : STAT_META[stat].color}`}>
-                {calc.poolCostAfterEdge}
-                {calc.poolCostBeforeEdge !== calc.poolCostAfterEdge && (
-                  <span className="text-[10px] text-zinc-500 ml-1">
-                    (raw {calc.poolCostBeforeEdge})
-                  </span>
-                )}
-              </div>
-              {otherStatNetCosts.length > 0 && (
-                <div className="text-[10px] text-amber-300">
-                  {otherStatNetCosts
-                    .map((e) => `+ ${e.net} ${STAT_META[e.stat].label.slice(0, 3)}`)
-                    .join(' ')}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {(overMaxEffort || overHardEffortCap || retryNeedsEffort || luckyShotNeedsXp || overPool || overOtherPool) && (
-            <div className="text-xs px-3 py-1.5 rounded bg-red-950/50 border border-red-900 text-red-300 space-y-0.5">
-              {overHardEffortCap && (
-                <div>Total Effort levels cannot exceed 6 per OG-CRD rules.</div>
-              )}
-              {overMaxEffort && (
-                <div>Paid Effort ({paidEffort}) exceeds Max Effort ({character.maxEffort}).</div>
-              )}
-              {retryNeedsEffort && (
-                <div>Retry rule: You must apply at least 1 level of Effort to retry this task.</div>
-              )}
-              {luckyShotNeedsXp && (
-                <div>Lucky Shot requires 1 XP (current XP: {character.advancement.xpCurrent}).</div>
-              )}
-              {overPool && (
-                <div>
-                  Pool cost ({calc.poolCostAfterEdge}) exceeds remaining {STAT_META[stat].label} Pool ({statBlock.currentPool}).
-                </div>
-              )}
-              {overOtherPool && (
-                <div>
-                  Enabler cost ({overOtherPool.net}) exceeds remaining {STAT_META[overOtherPool.stat].label} Pool ({character.stats[overOtherPool.stat].currentPool}).
-                </div>
-              )}
-            </div>
-          )}
+          <RollCalculationSummary
+            character={character}
+            sheetMods={sheetMods}
+            stat={stat}
+            calc={calc}
+            effectiveStatEdge={effectiveStatEdge}
+            otherStatNetCosts={otherStatNetCosts}
+            isInitiative={isInitiative}
+            activeMinRoll={activeMinRoll}
+            needsTargetStep={needsTargetStep}
+            hideTarget={hideTarget}
+            paidEffort={paidEffort}
+            overMaxEffort={overMaxEffort}
+            overHardEffortCap={overHardEffortCap}
+            retryNeedsEffort={retryNeedsEffort}
+            luckyShotNeedsXp={luckyShotNeedsXp}
+            overPool={overPool}
+            overOtherPool={overOtherPool}
+          />
 
           {/* Roll Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

@@ -14,7 +14,6 @@ import {
   CatalogType,
 } from '../../types/cypherCatalog';
 import {
-  GENRE_OPTIONS,
   PROFICIENCY_LABELS,
 } from '../../lib/cypherRules';
 import {
@@ -31,22 +30,13 @@ import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { WIZARD_INPUT_CLS as inputCls } from '../constants';
 import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import { FocusSkillTree } from './FocusSkillTree';
+import { WizardStepGenre } from './wizard/WizardStepGenre';
+import { STEP_LABELS, type WizardStep } from './wizard/wizardTypes';
 
 interface CharacterCreationWizardProps {
   onCreate: (char: CypherCharacter) => void;
   onSwitchToBlank: () => void;
 }
-
-type WizardStep = 1 | 2 | 3 | 4 | 5 | 6;
-
-const STEP_LABELS: Array<{ id: WizardStep; title: string }> = [
-  { id: 1, title: 'Genre' },
-  { id: 2, title: 'Type' },
-  { id: 3, title: 'Descriptor' },
-  { id: 4, title: 'Species' },
-  { id: 5, title: 'Focus' },
-  { id: 6, title: 'Skills & Review' },
-];
 
 export function CharacterCreationWizard({
   onCreate,
@@ -504,73 +494,16 @@ export function CharacterCreationWizard({
       <div className="p-3 rounded-lg bg-zinc-950/50 border border-zinc-800 space-y-3">
         {/* STEP 1: GENRE & NAME */}
         {step === 1 && (
-          <div className="space-y-3">
-            <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
-              Step 1: Identity & Character Genre
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                  Character Name
-                </span>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className={inputCls}
-                  placeholder="e.g. Lira Vance"
-                />
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                  Player Name (Optional)
-                </span>
-                <input
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  className={inputCls}
-                  placeholder="Your name"
-                />
-              </label>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-400">
-                Choose Genre (guides matching Types & Species; never locks the group)
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {GENRE_OPTIONS.map((g) => {
-                  const active = genre === g.id;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => setGenre(g.id)}
-                      className={`p-2.5 rounded-lg border text-left transition-colors ${
-                        active
-                          ? 'bg-violet-950/50 border-violet-500 text-zinc-100 font-bold'
-                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-600'
-                      }`}
-                    >
-                      <div className="text-xs">{g.label}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[10px] uppercase tracking-wider text-zinc-400">
-                Background / Concept (Optional)
-              </span>
-              <textarea
-                value={background}
-                onChange={(e) => setBackground(e.target.value)}
-                rows={2}
-                className={inputCls}
-                placeholder="Quick character hook or backstory…"
-              />
-            </label>
-          </div>
+          <WizardStepGenre
+            name={name}
+            onNameChange={setName}
+            playerName={playerName}
+            onPlayerNameChange={setPlayerName}
+            genre={genre}
+            onGenreChange={setGenre}
+            background={background}
+            onBackgroundChange={setBackground}
+          />
         )}
 
         {/* STEP 2: TYPE */}
