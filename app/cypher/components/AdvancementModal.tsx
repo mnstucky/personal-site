@@ -21,6 +21,8 @@ import {
   findSkillByName,
   formatAbilityCost,
   formatActionTimingLabel,
+  getGenreAbilitySuggestions,
+  getGenreTierRewardNote,
 } from '../../lib/cypherCatalog';
 import {
   AdvancementPayload,
@@ -40,6 +42,7 @@ import {
 } from '../../lib/cypherProgression';
 import { classifyAbilityInteraction, inferSkillStat } from '../../lib/skillAndAbilityRules';
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
+import { useOgCrdReference } from '../hooks/useCypherCatalog';
 import { FocusSkillTree } from './FocusSkillTree';
 
 interface AdvancementModalProps {
@@ -129,6 +132,8 @@ export function AdvancementModal({
   const tierResourcePoints = getAdvancementResourcePoints(character.tier);
   const [grantResourcePoint, setGrantResourcePoint] = useState(true);
   const [gmOverrideOtherLimit, setGmOverrideOtherLimit] = useState(false);
+  const [gmOverrideGenreTier, setGmOverrideGenreTier] = useState(false);
+  const crdRefPack = useOgCrdReference(true);
 
   // Step 1: Selected Advancement Choice
   const standardChoicesTaken = useMemo(
@@ -355,6 +360,7 @@ export function AdvancementModal({
       paymentMode,
       grantResourcePoint,
       gmOverrideOtherLimit,
+      gmOverrideGenreTier,
       crdPack,
       csrdPack,
     });
@@ -1052,48 +1058,88 @@ export function AdvancementModal({
                       </div>
                     )}
 
-                    {otherKind === 'genre_ability' && (
-                      <div className="space-y-2">
-                        {character.tier < 3 && !gmOverrideOtherLimit && (
-                          <div className="p-2 rounded bg-amber-950/50 border border-amber-700/70 text-[11px] text-amber-200">
-                            Per OG-CRD, Genre Abilities require <strong>Tier 3+</strong>. Enable{' '}
-                            <strong>GM Override</strong> above to pick one earlier.
-                          </div>
-                        )}
-                        <p className="text-[11px] text-zinc-400">
-                          Search or enter a Genre ability from the OG-CRD catalog:
-                        </p>
-                        <input
-                          value={otherGenreAbility}
-                          onChange={(e) => setOtherGenreAbility(e.target.value)}
-                          list="adv-genre-abilities-list"
-                          placeholder="Search or enter genre ability name…"
-                          className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
-                        />
-                        <datalist id="adv-genre-abilities-list">
-                          {(crdPack?.abilities ?? []).map((a) => (
-                            <option key={a.id} value={a.name} />
-                          ))}
-                        </datalist>
-                        {otherGenreAbility.trim() && (() => {
-                          const found = crdPack
-                            ? findAbilityByName(otherGenreAbility.trim(), 'crd_2026', crdPack, csrdPack)
-                            : undefined;
-                          if (!found) return null;
-                          return (
-                            <div className="p-2 rounded bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 space-y-0.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <strong className="text-zinc-100">{found.name}</strong>
-                                <span className="text-[10px] text-violet-300">
-                                  {formatAbilityCost(found)} · {formatActionTimingLabel(found.actionType)}
-                                </span>
+                    {otherKind === 'genre_ability' && (() => {
+                      const suggestions = getGenreAbilitySuggestions(
+                        character.genre,
+                        character.tier,
+                        crdRefPack
+                      );
+                      return (
+                        <div className="space-y-2">
+                          {character.tier < 3 && (
+                            <div className="p-2 rounded bg-amber-950/50 border border-amber-700/70 text-[11px] text-amber-200 space-y-1.5">
+                              <div>
+                                Per OG-CRD, Genre Abilities require <strong>Tier 3+</strong>.
                               </div>
-                              <p className="text-[10px] text-zinc-400">{found.summary}</p>
+                              <label className="flex items-center gap-1.5 cursor-pointer text-[10px]">
+                                <input
+                                  type="checkbox"
+                                  checked={gmOverrideGenreTier}
+                                  onChange={(e) => setGmOverrideGenreTier(e.target.checked)}
+                                  className="accent-amber-500"
+                                />
+                                <span>GM override: allow Genre ability before Tier 3</span>
+                              </label>
                             </div>
-                          );
-                        })()}
-                      </div>
-                    )}
+                          )}
+                          {suggestions.recommendedForTier.length > 0 && (
+                            <div className="space-y-1">
+                              <p className="text-[10px] uppercase tracking-wider text-violet-300 font-bold">
+                                Official {suggestions.recommendedLabel}
+                              </p>
+                              <div className="flex flex-wrap gap-1">
+                                {suggestions.recommendedForTier.map((abName) => (
+                                  <button
+                                    key={abName}
+                                    type="button"
+                                    onClick={() => setOtherGenreAbility(abName)}
+                                    className={`px-2 py-0.5 rounded border text-[10px] transition-colors ${
+                                      otherGenreAbility === abName
+                                        ? 'bg-violet-600/40 border-violet-400 text-violet-100 font-bold'
+                                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-violet-500'
+                                    }`}
+                                  >
+                                    {stripAbilityVersionSuffix(abName)}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          <p className="text-[11px] text-zinc-400">
+                            Search or enter a Genre ability from the OG-CRD catalog:
+                          </p>
+                          <input
+                            value={otherGenreAbility}
+                            onChange={(e) => setOtherGenreAbility(e.target.value)}
+                            list="adv-genre-abilities-list"
+                            placeholder="Search or enter genre ability name…"
+                            className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-violet-500"
+                          />
+                          <datalist id="adv-genre-abilities-list">
+                            {(crdPack?.abilities ?? []).map((a) => (
+                              <option key={a.id} value={a.name} />
+                            ))}
+                          </datalist>
+                        </div>
+                      );
+                    })()}
+                    {otherKind === 'genre_ability' && otherGenreAbility.trim() && (() => {
+                      const found = crdPack
+                        ? findAbilityByName(otherGenreAbility.trim(), 'crd_2026', crdPack, csrdPack)
+                        : undefined;
+                      if (!found) return null;
+                      return (
+                        <div className="p-2 rounded bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-300 space-y-0.5 mt-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-zinc-100">{found.name}</strong>
+                            <span className="text-[10px] text-violet-300">
+                              {formatAbilityCost(found)} · {formatActionTimingLabel(found.actionType)}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-zinc-400">{found.summary}</p>
+                        </div>
+                      );
+                    })()}
 
                     {otherKind === 'recovery_bonus' && (
                       <div className="p-2.5 rounded bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 space-y-1">
@@ -1283,6 +1329,37 @@ export function AdvancementModal({
                   )}
                 </div>
               )}
+
+              {/* 2026 Genre Advancement Callout (Tier 3 / Tier 6 rewards) */}
+              {(() => {
+                const rewardNote = getGenreTierRewardNote(character.genre, newTier);
+                if (!rewardNote) return null;
+                const genreSug = getGenreAbilitySuggestions(character.genre, newTier, crdRefPack);
+                return (
+                  <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-700/60 space-y-1.5 text-xs">
+                    <div className="text-[10px] uppercase tracking-wider font-bold text-amber-300">
+                      2026 Genre Reward — Tier {newTier}
+                    </div>
+                    <p className="text-[11px] text-amber-100">{rewardNote}</p>
+                    {genreSug.recommendedForTier.length > 0 && newTier >= 3 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {genreSug.recommendedForTier.map((name) => (
+                          <span
+                            key={name}
+                            className="px-1.5 py-0.5 rounded bg-zinc-950/80 border border-amber-800/60 text-[10px] text-amber-200"
+                          >
+                            {stripAbilityVersionSuffix(name)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-[10px] text-amber-200/70">
+                      After completing Tier-Up, add the chosen reward via the sheet Editor or an
+                      Other → Genre Ability advancement (GM Advance).
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Focus Progression (2026 Tree Choice OR Legacy Linear Grant) */}
               <div className="p-3.5 rounded-lg bg-zinc-950/80 border border-zinc-800 space-y-3">

@@ -10,6 +10,7 @@ import {
   canAbilityBeRolled,
   extractEnablerRollModifier,
   extractEnablerRollModifiers,
+  extractMinRollSpec,
   getApplicableEnablerModifiers,
   getInitiativeSummary,
   isAbilityRelevantToInitiative,
@@ -598,5 +599,25 @@ describe('enablerModifiers: Initiative linking (abilities, traits, artifacts, ge
       defenseKind: 'block',
     });
     assert.ok(uteDef.some((m) => m.abilityName.includes('Using the Environment') && m.effect.easeSteps === 1));
+  });
+
+  it('extracts non-initiative minimum-roll floors and effort step scaling', () => {
+    const tech = getCrdAbility('Technology Expert');
+    const techMods = extractEnablerRollModifiers(tech);
+    assert.equal(techMods.length, 1);
+    assert.equal(techMods[0].effect.minRoll, 9);
+    assert.equal(techMods[0].effect.minRollEffortStep, 3);
+    assert.equal(techMods[0].effect.preventsNat1Gmi, true);
+
+    const stones = getCrdAbility('Field of Stones');
+    const stoneMods = extractEnablerRollModifiers(stones);
+    assert.equal(stoneMods.length, 1);
+    assert.equal(stoneMods[0].effect.minRoll, 15);
+    assert.equal(stoneMods[0].isAutomatic, false);
+
+    const perfectAttack = getCrdAbility('Perfect Attack');
+    const paSpec = extractMinRollSpec(perfectAttack.description);
+    assert.equal(paSpec.minRoll, 9);
+    assert.equal(paSpec.preventsNat1Gmi, true);
   });
 });

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { buildCharacterFromWizard } from './cypherCatalog';
+import { createDefaultCypherCharacter } from './cypherRules';
 import {
   applyAdvancementChoice,
   applyTierUp,
@@ -360,11 +361,11 @@ describe('Guided advancement, undo, and dual-ruleset tier-up', () => {
     );
     assert.ok(blockedGenre.error);
 
-    // Allowed with GM override at Tier 1
+    // Allowed with dedicated genre tier GM override at Tier 1
     const firstOther = applyAdvancementChoice(
       pc,
       { type: 'other', otherKind: 'genre_ability', genreAbilityName: 'Tough' },
-      { paymentMode: 'xp', grantResourcePoint: true, gmOverrideOtherLimit: true, crdPack, csrdPack }
+      { paymentMode: 'xp', grantResourcePoint: true, gmOverrideGenreTier: true, crdPack, csrdPack }
     );
     assert.equal(firstOther.error, undefined);
     pc = firstOther.character;
@@ -471,5 +472,27 @@ describe('Guided advancement, undo, and dual-ruleset tier-up', () => {
       { paymentMode: 'xp', grantResourcePoint: false, crdPack, csrdPack }
     );
     assert.ok(blockedCombatSpec.error?.includes('Tier 4+'));
+  });
+
+  it('decouples genre_ability Tier 3+ override from gmOverrideOtherLimit', () => {
+    const t1 = createDefaultCypherCharacter({
+      tier: 1,
+      advancement: { xpCurrent: 8, xpTotalEarned: 8, resourcePoints: 0, tierHistory: [{ tier: 1, completedChoices: [] }] },
+    });
+
+    const blockedWithOtherOverride = applyAdvancementChoice(
+      t1,
+      { type: 'other', otherKind: 'genre_ability', genreAbilityName: 'A Bit of Magic' },
+      { paymentMode: 'xp', grantResourcePoint: false, gmOverrideOtherLimit: true, crdPack, csrdPack }
+    );
+    assert.ok(blockedWithOtherOverride.error?.includes('Tier 3+'));
+
+    const allowedWithGenreOverride = applyAdvancementChoice(
+      t1,
+      { type: 'other', otherKind: 'genre_ability', genreAbilityName: 'A Bit of Magic' },
+      { paymentMode: 'xp', grantResourcePoint: false, gmOverrideGenreTier: true, crdPack, csrdPack }
+    );
+    assert.equal(allowedWithGenreOverride.error, undefined);
+    assert.ok(allowedWithGenreOverride.character.abilities.some((a) => a.name === 'A Bit of Magic'));
   });
 });

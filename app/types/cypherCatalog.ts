@@ -190,6 +190,10 @@ export interface CatalogAbility {
   /** Non-numeric cost indicator (e.g. "variable") */
   costLabel?: string;
   isVariableCost?: boolean;
+  /** Non-Pool minor wound cost (e.g. Open Inner Eye). */
+  minorWoundCost?: number;
+  /** Expanded GM intrusion ceiling on d20 (e.g. Gut Ripper: 3 for 1–3). */
+  gmIntrusionMax?: number;
   actionType: CatalogActionTiming;
   actionText?: string;
   genreRestricted?: boolean;
@@ -280,4 +284,69 @@ export interface ArtifactCatalogPack {
     d10: ArtifactQuirkEntry[];
     d20: ArtifactQuirkEntry[];
   };
+}
+
+// ============================================================================
+// OG-CRD (2026) Reference Bundle Types
+// ============================================================================
+
+export type OgCrdWoundPacing = 'realistic' | 'standard' | 'heroic';
+
+export interface OgCrdGenreEntry {
+  id: string;
+  genre: string;
+  subgenre?: string;
+  summary: string;
+  touchstones: string[];
+  skills?: string;
+  skillsOptions: string[];
+  species?: string;
+  types?: string;
+  focus?: string;
+  focusOptions: string[];
+  currency?: string;
+  wounds?: string;
+  woundPacing?: OgCrdWoundPacing;
+  advancement?: string;
+  abilitiesOrigin: string[];
+  abilitiesMid: string[];
+  abilitiesHigh: string[];
+  ref: string[];
+}
+
+export interface OgCrdNamedEntry {
+  name: string;
+  description: string;
+  effortAllowed?: boolean;
+}
+
+export interface OgCrdTableEntry {
+  name: string;
+  cols: string[];
+  rows: string[][];
+  ref: string[];
+}
+
+export interface OgCrdGlossaryEntry {
+  term: string;
+  def: string;
+}
+
+export interface OgCrdReferencePack {
+  schemaVersion: 'og-crd-reference-v1';
+  sourcePack: 'crd_2026';
+  label: string;
+  sourceUrl: string;
+  version: string;
+  updated: string;
+  license: string;
+  attribution: string;
+  genres: OgCrdGenreEntry[];
+  powerShifts: OgCrdNamedEntry[];
+  playerIntrusions: OgCrdNamedEntry[];
+  gmIntrusions: string[];
+  tables: OgCrdTableEntry[];
+  glossary: OgCrdGlossaryEntry[];
+  differences: OgCrdNamedEntry[];
+  arcIdeas: OgCrdNamedEntry[];
 }

@@ -27,6 +27,8 @@ import {
   CatalogSpecies,
   CatalogType,
   CypherCatalogPack,
+  OgCrdGenreEntry,
+  OgCrdReferencePack,
 } from '../types/cypherCatalog';
 import { createDefaultCypherCharacter, makeId } from './cypherRules';
 import { extractAbilityMechanicsFromText } from './sheetModifiers';
@@ -37,7 +39,11 @@ import { extractAbilityMechanicsFromText } from './sheetModifiers';
 
 const GENRE_MATCH_KEYWORDS: Record<string, string[]> = {
   real_world: ['real world', 'historical', 'modern', 'crime', 'spy', 'any genre'],
+  real_world_magic: ['real world', 'modern', 'fantasy', 'magic', 'any genre'],
   fantasy: ['fantasy', 'dungeon fantasy', 'swords & sorcery', 'epic fantasy', 'any genre'],
+  fantasy_dungeon: ['dungeon fantasy', 'fantasy', 'any genre'],
+  fantasy_swords_sorcery: ['swords & sorcery', 'fantasy', 'any genre'],
+  fantasy_epic: ['epic fantasy', 'fantasy', 'any genre'],
   hard_sci_fi: ['hard science fiction', 'science fiction', 'sci-fi', 'any genre'],
   space_opera: ['space opera', 'science fiction', 'sci-fi', 'any genre'],
   postapocalypse: ['postapocalypse', 'survivor', 'any genre'],
@@ -260,6 +266,7 @@ export function catalogAbilityToCharacterAbility(
           amount: ability.cost ?? 0,
           ...(ability.isVariableCost ? { scalable: true } : {}),
           ...(ability.costLabel ? { costLabel: ability.costLabel } : {}),
+          ...(ability.minorWoundCost ? { minorWoundCost: ability.minorWoundCost } : {}),
         }
       : undefined;
 
@@ -274,6 +281,9 @@ export function catalogAbilityToCharacterAbility(
     actionType: toLegacyActionType(ability.actionType),
     actionTiming: ability.actionType,
     ...(cost ? { cost } : {}),
+    ...(ability.gmIntrusionMax && ability.gmIntrusionMax > 1
+      ? { gmIntrusionMax: ability.gmIntrusionMax }
+      : {}),
     description: ability.summary,
     sourcePack: ability.sourcePack,
     ...(ability.rawSourceText ? { rawSourceText: ability.rawSourceText } : {}),
@@ -1132,4 +1142,124 @@ export function catalogArtifactToArtifactItem(
     ...(artifact.sourceRef ? { sourceRef: artifact.sourceRef } : {}),
     ...(options?.quirk ? { quirk: options.quirk } : {}),
   };
+}
+
+// ============================================================================
+// OG-CRD (2026) Genre Reference & Tier 1/3/6 Reward Helpers
+// ============================================================================
+
+const GENRE_ID_TO_CRD_REF_KEY: Record<string, string> = {
+  real_world: 'real_world',
+  real_world_magic: 'real_world_and_there_s_magic',
+  fantasy: 'fantasy',
+  fantasy_dungeon: 'fantasy',
+  fantasy_swords_sorcery: 'fantasy',
+  fantasy_epic: 'fantasy',
+  hard_sci_fi: 'science_fiction',
+  space_opera: 'science_fiction',
+  postapocalypse: 'science_fiction',
+  superheroes: 'superheroes',
+};
+
+export function getGenreReferenceEntry(
+  genre: GenreId,
+  refPack?: OgCrdReferencePack | null
+): OgCrdGenreEntry | undefined {
+  if (!refPack) return undefined;
+  const exact = refPack.genres.find((g) => g.id === genre);
+  if (exact) return exact;
+  const mappedId = GENRE_ID_TO_CRD_REF_KEY[genre];
+  if (mappedId) {
+    return refPack.genres.find((g) => g.id === mappedId);
+  }
+  return undefined;
+}
+
+export interface GenreAbilitySuggestions {
+  origin: string[];
+  mid: string[];
+  high: string[];
+  /** Recommended official list for the character's current tier. */
+  recommendedForTier: string[];
+  recommendedLabel: string;
+}
+
+export function getGenreAbilitySuggestions(
+  genre: GenreId,
+  tier: Tier,
+  refPack?: OgCrdReferencePack | null
+): GenreAbilitySuggestions {
+  const entry = getGenreReferenceEntry(genre, refPack);
+  const origin = entry?.abilitiesOrigin ?? [];
+  const mid = entry?.abilitiesMid ?? [];
+  const high = entry?.abilitiesHigh ?? [];
+
+  if (tier >= 6 && high.length > 0) {
+    return {
+      origin,
+      mid,
+      high,
+      recommendedForTier: high,
+      recommendedLabel: `High-Tier ${entry?.subgenre ?? entry?.genre ?? ''} Abilities`,
+    };
+  }
+  if (tier >= 3 && mid.length > 0) {
+    return {
+      origin,
+      mid,
+      high,
+      recommendedForTier: mid,
+      recommendedLabel: `Mid-Tier ${entry?.subgenre ?? entry?.genre ?? ''} Abilities`,
+    };
+  }
+  if (origin.length > 0) {
+    return {
+      origin,
+      mid,
+      high,
+      recommendedForTier: origin,
+      recommendedLabel: `Origin ${entry?.genre ?? ''} Abilities`,
+    };
+  }
+  return {
+    origin,
+    mid,
+    high,
+    recommendedForTier: [...mid, ...high],
+    recommendedLabel: 'Genre Abilities',
+  };
+}
+
+export function getGenreTierRewardNote(genre: GenreId, targetTier: Tier): string | null {
+  if (genre === 'real_world' && (targetTier === 3 || targetTier === 6)) {
+    return `Real World (Tier ${targetTier}): OG-CRD grants training in an additional skill.`;
+  }
+  if (genre === 'real_world_magic') {
+    if (targetTier === 3) {
+      return "Real World …and there's Magic (Tier 3): GM may grant a Mid-Tier magic ability.";
+    }
+    if (targetTier === 6) {
+      return "Real World …and there's Magic (Tier 6): GM may grant a High-Tier magic ability.";
+    }
+  }
+  if (genre.startsWith('fantasy')) {
+    if (targetTier === 3) {
+      return 'Fantasy (Tier 3): OG-CRD grants 1 Mid-Tier Fantasy ability.';
+    }
+    if (targetTier === 6) {
+      return 'Fantasy (Tier 6): OG-CRD grants 1 High-Tier Fantasy ability (and you may swap your Tier 3 Mid-Tier pick).';
+    }
+  }
+  if (genre === 'hard_sci_fi' || genre === 'space_opera' || genre === 'postapocalypse') {
+    if (targetTier === 3) {
+      return 'Science Fiction (Tier 3): OG-CRD grants 1 Mid-Tier Sci-Fi ability.';
+    }
+    if (targetTier === 6) {
+      return 'Science Fiction (Tier 6): OG-CRD grants 1 High-Tier Sci-Fi ability (and you may swap your Tier 3 Mid-Tier pick).';
+    }
+  }
+  if (genre === 'superheroes' && targetTier === 1) {
+    return 'Superheroes (Tier 1): OG-CRD grants 1 Origin Superhero ability plus Power Shifts for your Rank.';
+  }
+  return null;
 }

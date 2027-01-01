@@ -84,7 +84,7 @@ import {
   getSkillRollRole,
   inferSkillStat,
 } from '../../lib/skillAndAbilityRules';
-import { useCypherCatalog } from '../hooks/useCypherCatalog';
+import { useCypherCatalog, useOgCrdReference } from '../hooks/useCypherCatalog';
 import { AdvancementModal } from './AdvancementModal';
 import { FocusTreeModal } from './FocusTreeModal';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
@@ -184,6 +184,7 @@ export function CharacterSheetView({
   } | null>(null);
   const [showPlayerIntrusionForm, setShowPlayerIntrusionForm] = useState(false);
   const [playerIntrusionNote, setPlayerIntrusionNote] = useState('');
+  const crdRefPack = useOgCrdReference(showPlayerIntrusionForm);
 
   const [statusNotice, setStatusNotice] = useState<{ id: number; message: string } | null>(
     null
@@ -362,9 +363,10 @@ export function CharacterSheetView({
   };
 
   // --- Use Non-Rollable Action Ability (Spend Pool & Log) ---
-  const handleUseAbility = (ability: CharacterAbility) => {
-    const costStat = ability.cost?.stat;
+  const handleUseAbility = (ability: CharacterAbility, chosenStat?: StatName) => {
+    const costStat = chosenStat ?? ability.cost?.stat;
     const rawCost = ability.cost?.amount ?? 0;
+    const minorWoundCost = ability.cost?.minorWoundCost ?? 0;
     const effectiveEdge = costStat ? sheetMods.stats[costStat].effectiveEdge : 0;
     const netCost =
       costStat && rawCost > 0
@@ -379,19 +381,63 @@ export function CharacterSheetView({
         );
         return;
       }
+    }
+
+    let nextWounds = character.wounds;
+    if (minorWoundCost > 0) {
+      for (let i = 0; i < minorWoundCost; i++) {
+        nextWounds = applyWound(
+          {
+            ...sheetMods.wounds.effectiveTrack,
+            minor: { ...sheetMods.wounds.effectiveTrack.minor, current: nextWounds.minor.current },
+            moderate: {
+              ...sheetMods.wounds.effectiveTrack.moderate,
+              current: nextWounds.moderate.current,
+            },
+            major: { ...sheetMods.wounds.effectiveTrack.major, current: nextWounds.major.current },
+          },
+          'minor'
+        ).wounds;
+      }
+    }
+
+    if ((costStat && netCost > 0) || minorWoundCost > 0) {
       onUpdate({
         ...character,
-        stats: {
-          ...character.stats,
-          [costStat]: { ...block, currentPool: block.currentPool - netCost },
-        },
+        ...(costStat && netCost > 0
+          ? {
+              stats: {
+                ...character.stats,
+                [costStat]: {
+                  ...character.stats[costStat],
+                  currentPool: character.stats[costStat].currentPool - netCost,
+                },
+              },
+            }
+          : {}),
+        ...(minorWoundCost > 0
+          ? {
+              wounds: {
+                ...character.wounds,
+                minor: { ...character.wounds.minor, current: nextWounds.minor.current },
+                moderate: { ...character.wounds.moderate, current: nextWounds.moderate.current },
+                major: { ...character.wounds.major, current: nextWounds.major.current },
+              },
+            }
+          : {}),
       });
     }
 
-    const costSummary =
-      costStat && rawCost > 0
-        ? `−${netCost} ${STAT_CONFIG[costStat].label}${netCost !== rawCost ? ` (raw ${rawCost}, Edge ${effectiveEdge})` : ''}`
-        : 'No Pool cost';
+    const costParts: string[] = [];
+    if (costStat && rawCost > 0) {
+      costParts.push(
+        `−${netCost} ${STAT_CONFIG[costStat].label}${netCost !== rawCost ? ` (raw ${rawCost}, Edge ${effectiveEdge})` : ''}`
+      );
+    }
+    if (minorWoundCost > 0) {
+      costParts.push(`+${minorWoundCost} minor wound${minorWoundCost > 1 ? 's' : ''}`);
+    }
+    const costSummary = costParts.length > 0 ? costParts.join(', ') : 'No Pool cost';
 
     flashNotice(`Used ${ability.name} (${costSummary}).`);
     onLogRoll({
@@ -803,6 +849,8 @@ export function CharacterSheetView({
         ),
       });
       flashNotice(`${art.name} DEPLETED (${res.summary})!`);
+    } else if (res.gmIntrusion) {
+      flashNotice(`${art.name} GM INTRUSION (${res.summary})`);
     } else {
       flashNotice(`${art.name}: ${res.summary}`);
     }
@@ -816,7 +864,7 @@ export function CharacterSheetView({
       label: `Depletion: ${art.name}`,
       dieLabel: res.dieLabel,
       dieValue: res.roll,
-      succeeded: !res.depleted,
+      succeeded: !res.depleted && !res.gmIntrusion,
       summary: res.summary,
     });
   };
@@ -1596,6 +1644,21 @@ export function CharacterSheetView({
                     Cancel
                   </button>
                 </div>
+                {crdRefPack && crdRefPack.playerIntrusions.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {crdRefPack.playerIntrusions.map((pi) => (
+                      <button
+                        key={pi.name}
+                        type="button"
+                        onClick={() => setPlayerIntrusionNote(`${pi.name}: ${pi.description}`)}
+                        title={pi.description}
+                        className="px-1.5 py-0.5 rounded bg-zinc-950/80 border border-amber-800/60 hover:border-amber-400 text-[10px] text-amber-200 transition-colors"
+                      >
+                        {pi.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <input
                   type="text"
                   value={playerIntrusionNote}
@@ -2323,28 +2386,47 @@ export function CharacterSheetView({
                         </span>
                       ))}
                       {interaction.mode === 'use_only' && (
-                        <button
-                          onClick={() => handleUseAbility(a)}
-                          className="px-2 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
-                          title="Use this ability (no d20 roll required)"
-                        >
-                          Use
-                        </button>
+                        a.cost?.altStats && a.cost.altStats.length > 0 ? (
+                          <div className="flex items-center gap-1">
+                            {[a.cost.stat, ...a.cost.altStats].map((st) => (
+                              <button
+                                key={st}
+                                onClick={() => handleUseAbility(a, st)}
+                                className="px-1.5 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
+                                title={`Use ${a.name} paying from ${STAT_CONFIG[st].label}${a.cost?.minorWoundCost ? ` (+${a.cost.minorWoundCost} minor wound)` : ''}`}
+                              >
+                                Use ({STAT_CONFIG[st].label})
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => handleUseAbility(a)}
+                            className="px-2 py-0.5 rounded bg-sky-700/80 hover:bg-sky-600 text-[10px] font-bold text-white"
+                            title={`Use this ability (no d20 roll required${a.cost?.scalable ? '; scalable + cost' : ''}${a.cost?.minorWoundCost ? `; +${a.cost.minorWoundCost} minor wound` : ''})`}
+                          >
+                            Use
+                          </button>
+                        )
                       )}
                       {interaction.mode === 'roll_attack' && (
                         <button
                           onClick={() =>
                             isAttackTaskFocused && focusedTask
-                              ? onOpenRoller(
-                                  buildGmTaskPreset(focusedTask, character, {
+                              ? onOpenRoller({
+                                  ...buildGmTaskPreset(focusedTask, character, {
                                     label: `${a.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
                                     stat: interaction.stat,
                                     abilityCost: a.cost?.amount ?? 0,
                                     abilityId: a.id,
                                     abilityTrained: a.isTrained,
                                     weaponBaseDamage: interaction.baseDamage ?? 0,
-                                  })
-                                )
+                                  }),
+                                  abilityAltStats: a.cost?.altStats,
+                                  abilityScalable: a.cost?.scalable,
+                                  abilityMinorWoundCost: a.cost?.minorWoundCost,
+                                  gmIntrusionMax: a.gmIntrusionMax,
+                                })
                               : onOpenRoller({
                                   label: a.name,
                                   kind: 'attack',
@@ -2352,6 +2434,10 @@ export function CharacterSheetView({
                                   baseDifficulty: 3,
                                   abilityCost: a.cost?.amount ?? 0,
                                   abilityId: a.id,
+                                  abilityAltStats: a.cost?.altStats,
+                                  abilityScalable: a.cost?.scalable,
+                                  abilityMinorWoundCost: a.cost?.minorWoundCost,
+                                  gmIntrusionMax: a.gmIntrusionMax,
                                   abilityTrained: a.isTrained,
                                   weaponBaseDamage: interaction.baseDamage ?? 0,
                                   isAttack: true,
@@ -2372,6 +2458,10 @@ export function CharacterSheetView({
                               baseDifficulty: 3,
                               abilityCost: a.cost?.amount ?? 0,
                               abilityId: a.id,
+                              abilityAltStats: a.cost?.altStats,
+                              abilityScalable: a.cost?.scalable,
+                              abilityMinorWoundCost: a.cost?.minorWoundCost,
+                              gmIntrusionMax: a.gmIntrusionMax,
                               abilityTrained: a.isTrained,
                             })
                           }

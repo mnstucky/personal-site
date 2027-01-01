@@ -1,8 +1,34 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { loadOgCrdCatalog, loadOgCsrdCatalog } from '../../lib/cypherCatalogLoader';
-import type { CypherCatalogPack } from '../../types/cypherCatalog';
+import {
+  loadOgCrdCatalog,
+  loadOgCrdReference,
+  loadOgCsrdCatalog,
+} from '../../lib/cypherCatalogLoader';
+import type { CypherCatalogPack, OgCrdReferencePack } from '../../types/cypherCatalog';
+
+export function useOgCrdReference(enabled = true) {
+  const [refPack, setRefPack] = useState<OgCrdReferencePack | null>(null);
+
+  useEffect(() => {
+    if (!enabled || refPack) return;
+    let active = true;
+    loadOgCrdReference()
+      .then((pack) => {
+        if (!active) return;
+        setRefPack(pack);
+      })
+      .catch(() => {
+        // Non-fatal fallback: UI gracefully handles missing reference data
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, refPack]);
+
+  return refPack;
+}
 
 export function useCypherCatalog(includeLegacy: boolean) {
   const [crdPack, setCrdPack] = useState<CypherCatalogPack | null>(null);
