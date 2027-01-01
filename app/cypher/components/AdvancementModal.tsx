@@ -44,6 +44,7 @@ import { classifyAbilityInteraction, inferSkillStat } from '../../lib/skillAndAb
 import { computeCharacterSheetModifiers } from '../../lib/sheetModifiers';
 import { useOgCrdReference } from '../hooks/useCypherCatalog';
 import { STAT_LIST } from '../constants';
+import { OTHER_ADVANCEMENT_OPTIONS as OTHER_OPTIONS } from './advancement/constants';
 import { FocusSkillTree } from './FocusSkillTree';
 import { ModalShell } from './ui/ModalShell';
 
@@ -56,48 +57,6 @@ interface AdvancementModalProps {
   onUpdate: (updated: CypherCharacter, notice?: string) => void;
   onClose: () => void;
 }
-
-const OTHER_OPTIONS: Array<{
-  kind: OtherAdvancementKind;
-  title: string;
-  subtitle: string;
-}> = [
-  {
-    kind: 'focus_ability',
-    title: 'Focus Ability',
-    subtitle: 'Pick a connected node from your Focus skill tree',
-  },
-  {
-    kind: 'genre_ability',
-    title: 'Genre Ability (Tier 3+)',
-    subtitle: 'Choose a genre ability (OG-CRD Tier 3 or higher)',
-  },
-  {
-    kind: 'recovery_bonus',
-    title: '+2 Recovery Rolls',
-    subtitle: 'Permanently add +2 to all recovery rolls',
-  },
-  {
-    kind: 'armor_proficiency',
-    title: 'Armor Proficiency',
-    subtitle: 'Freely use Light, Medium & Heavy armor',
-  },
-  {
-    kind: 'weapon_proficiency',
-    title: 'Weapon Proficiency',
-    subtitle: 'Freely use Light, Medium & Heavy weapons',
-  },
-  {
-    kind: 'type_ability',
-    title: 'Type / Flavor Ability',
-    subtitle: 'Add a Type, Flavor, or extra special ability',
-  },
-  {
-    kind: 'custom',
-    title: 'Custom / Legacy Other',
-    subtitle: 'Record any house-rule or classic CSRD option',
-  },
-];
 
 export function AdvancementModal({
   character,

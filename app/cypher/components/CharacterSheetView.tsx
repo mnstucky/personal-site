@@ -10,7 +10,6 @@ import {
   DiceRollLogEntry,
   DiceRollPreset,
   GmTask,
-  RecoveryDuration,
   RecoveryRollSlot,
   StatName,
   WoundSeverity,
@@ -24,29 +23,21 @@ import {
   RECOVERY_DURATION_LABELS,
   RECOVERY_LINKED_LABELS,
   RECOVERY_WOUND_NOTES,
-  SHIELD_MAX_WOUNDS,
   SKILL_LEVEL_LABELS,
   TREATMENT_SPECS,
   applyWound,
   applyWoundToShield,
   buildGmTaskPreset,
   canRallyWoundInGenre,
-  deriveShieldStatus,
   ensureUnarmedWeapon,
   expireActiveEffectsForRecovery,
   getArmorModifiers,
   getDefenseModifiers,
   getEffectivePoolCost,
-  getFollowerAssetGrant,
-  getFollowerDefaultDamage,
-  getFollowerDefaultHealth,
   getShieldMaxWounds,
   getShieldWounds,
   getSkillSteps,
   getSkillTierWarning,
-  getWeaponActionReminder,
-  getWeaponAttackMode,
-  getWeaponAttackModifiers,
   isCharacterDead,
   isSkillRelevantToTask,
   makeId,
@@ -59,7 +50,6 @@ import {
 import {
   catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
-  collectCharacterConversionNotes,
   findSkillByName,
   formatActionTimingLabel,
 } from '../../lib/cypherCatalog';
@@ -90,8 +80,14 @@ import { useCypherCatalog, useOgCrdReference } from '../hooks/useCypherCatalog';
 import { AdvancementModal } from './AdvancementModal';
 import { FocusTreeModal } from './FocusTreeModal';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
+import { CounterBox } from './sheet/CounterBox';
+import { FollowersAndNotesPanel } from './sheet/FollowersAndNotesPanel';
+import {
+  RecoveryResultModal,
+  type PendingRecoveryState,
+} from './sheet/RecoveryResultModal';
+import { WeaponsAndArmorPanel } from './sheet/WeaponsAndArmorPanel';
 import { CatalogPickerModal } from './CatalogPickerModal';
-import { ModalShell } from './ui/ModalShell';
 import type { CypherKind, CypherPowerTier } from '../../types/cypher';
 
 interface CharacterSheetViewProps {
@@ -128,23 +124,7 @@ export function CharacterSheetView({
     checkFocusFallback: showFocusTreeModal || advanceModalMode !== null,
   });
   const { crdPack, csrdPack, isLoadingCrd, isLoadingCsrd } = useCypherCatalog(needsLegacyCatalog);
-  const [pendingRecovery, setPendingRecovery] = useState<{
-    slotId: string;
-    duration: RecoveryDuration;
-    label: string;
-    rolledDie: number;
-    total: number;
-    remaining: number;
-    expiredNames: string[];
-    woundSummary?: string;
-    needsOneHourChoice?: boolean;
-    needsTenHourChoice?: boolean;
-    preTenHourWounds?: CypherCharacter['wounds'];
-    majorTaskOffered?: boolean;
-    perStatBonusNotes?: string[];
-    bonusParts?: string[];
-    asLastAction?: boolean;
-  } | null>(null);
+  const [pendingRecovery, setPendingRecovery] = useState<PendingRecoveryState | null>(null);
   const [oneActionAsLast, setOneActionAsLast] = useState(false);
   const [currencyDelta, setCurrencyDelta] = useState('');
   const [lastDepletionRoll, setLastDepletionRoll] = useState<{
@@ -1857,245 +1837,16 @@ export function CharacterSheetView({
       </div>
 
       {/* Weapons, Armor, Shields */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Weapons */}
-        <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-          <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-            Weapons (Click Attack to Roll)
-          </h3>
-          <div className="space-y-1.5">
-            {weaponsWithUnarmed.map((w) => {
-              const mod = getWeaponAttackModifiers(character, w, sheetMods);
-              const attackMode = getWeaponAttackMode(w);
-              const actionReminder = getWeaponActionReminder(w.weight);
-              const weightLabel = w.weight === 'unarmed' ? 'Light' : w.weight;
-              return (
-                <div
-                  key={w.id}
-                  className={`flex items-center justify-between gap-2 p-2 rounded border transition-all ${
-                    isAttackTaskFocused
-                      ? 'bg-amber-950/30 border-amber-400 ring-1 ring-amber-500/40'
-                      : 'bg-zinc-900/70 border-zinc-800'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-bold text-zinc-100">{w.name}</span>
-                      {isAttackTaskFocused && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
-                          Suggested
-                        </span>
-                      )}
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 capitalize">
-                        {weightLabel}
-                      </span>
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-400 capitalize">
-                        {attackMode}
-                      </span>
-                      {mod.isExplosive && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 font-semibold">
-                          Explosive · Area
-                        </span>
-                      )}
-                      <span
-                        className="text-[10px] text-orange-300 font-bold"
-                        title={
-                          mod.damageBonusSources.length > 0
-                            ? `Includes ${mod.damageBonusSources.map((s) => `+${s.value} from ${s.sourceName}`).join(', ')}`
-                            : undefined
-                        }
-                      >
-                        {mod.totalBaseDamage} dmg
-                      </span>
-                      {mod.damageBonusSources.map((src) => (
-                        <span
-                          key={src.sourceId}
-                          className="text-[9px] px-1.5 py-0.5 rounded bg-violet-950/50 border border-violet-800/60 text-violet-200"
-                        >
-                          +{src.value} {src.sourceName}
-                        </span>
-                      ))}
-                      {actionReminder && (
-                        <span
-                          className={`text-[9px] px-1.5 py-0.5 rounded border font-semibold ${
-                            actionReminder === 'First Action'
-                              ? 'bg-emerald-950/50 text-emerald-300 border-emerald-900/60'
-                              : 'bg-amber-950/50 text-amber-300 border-amber-900/60'
-                          }`}
-                        >
-                          {actionReminder}
-                        </span>
-                      )}
-                      {!mod.proficient && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-red-950/50 text-red-300 border border-red-900/60">
-                          Unproficient (−1)
-                        </span>
-                      )}
-                    </div>
-                    {w.notes && (
-                      <div className="text-[10px] text-zinc-500">{w.notes}</div>
-                    )}
-                  </div>
-                  <button
-                    onClick={() =>
-                      isAttackTaskFocused && focusedTask
-                        ? onOpenRoller(
-                            buildGmTaskPreset(focusedTask, character, {
-                              label: `Attack: ${w.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
-                              stat: mod.stat,
-                              skillSteps: mod.skillSteps,
-                              situationalSteps: mod.steps,
-                              situationalNotes: mod.notes,
-                              weaponId: w.id,
-                              weaponBaseDamage: mod.totalBaseDamage,
-                              weaponTraits: w.traits,
-                              isAreaAttack: mod.isExplosive || focusedTask.isAreaAttack,
-                            })
-                          )
-                        : onOpenRoller({
-                            label: `Attack: ${w.name}`,
-                            kind: 'attack',
-                            stat: mod.stat,
-                            baseDifficulty: 3,
-                            skillSteps: mod.skillSteps,
-                            situationalSteps: mod.steps,
-                            situationalNotes: mod.notes,
-                            weaponId: w.id,
-                            weaponBaseDamage: mod.totalBaseDamage,
-                            weaponTraits: w.traits,
-                            isAreaAttack: mod.isExplosive,
-                            isAttack: true,
-                          })
-                    }
-                    className={`px-2.5 py-1 rounded text-white text-[10px] font-bold shrink-0 ${
-                      isAttackTaskFocused
-                        ? 'bg-amber-600 hover:bg-amber-500'
-                        : 'bg-orange-600/80 hover:bg-orange-500'
-                    }`}
-                  >
-                    Attack
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Armor & Shields */}
-        <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-          <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-            Armor & Shields
-          </h3>
-          {character.inventory.armor.length === 0 && character.inventory.shields.length === 0 ? (
-            <p className="text-xs italic text-zinc-600">No armor or shields listed.</p>
-          ) : (
-            <div className="space-y-1.5">
-              {character.inventory.armor.map((a) => (
-                <div
-                  key={a.id}
-                  className="p-2 rounded bg-zinc-900/70 border border-zinc-800 text-xs flex justify-between items-center gap-2"
-                >
-                  <div>
-                    <div className="font-bold text-zinc-100">
-                      {a.name}{' '}
-                      <span className="text-[10px] font-normal text-zinc-400 capitalize">
-                        ({a.weight})
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-zinc-400">
-                      Block {a.blockModifier >= 0 ? `+${a.blockModifier}` : a.blockModifier} · Dodge{' '}
-                      −{Math.abs(a.dodgePenalty)}
-                      {a.reducesWoundSeverity ? ' · Reduces wound severity' : ''}
-                    </div>
-                  </div>
-                  <span
-                    className={`text-[9px] px-1.5 py-0.5 rounded border ${
-                      a.equipped
-                        ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
-                        : 'bg-zinc-800 border-zinc-700 text-zinc-500'
-                    }`}
-                  >
-                    {a.equipped ? 'Equipped' : 'Stowed'}
-                  </span>
-                </div>
-              ))}
-              {character.inventory.shields.map((s) => {
-                const maxShieldWounds = getShieldMaxWounds(character);
-                const wounds = getShieldWounds(s, maxShieldWounds);
-                const status = deriveShieldStatus(wounds, maxShieldWounds);
-                const hasAnyWound = wounds.minor > 0 || wounds.moderate > 0 || wounds.major > 0;
-                return (
-                  <div
-                    key={s.id}
-                    className="p-2 rounded bg-zinc-900/70 border border-zinc-800 text-xs space-y-1.5"
-                  >
-                    <div className="flex justify-between items-center gap-2">
-                      <div>
-                        <div className="font-bold text-zinc-100">{s.name}</div>
-                        {s.notes && <div className="text-[10px] text-zinc-500">{s.notes}</div>}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {hasAnyWound && (
-                          <button
-                            type="button"
-                            onClick={() => handleResetShield(s.id)}
-                            className="text-[10px] px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
-                            title="Repair all wounds on this shield"
-                          >
-                            Reset
-                          </button>
-                        )}
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded border font-bold capitalize ${
-                            status === 'intact'
-                              ? 'bg-emerald-950/40 border-emerald-700 text-emerald-300'
-                              : status === 'damaged'
-                                ? 'bg-amber-950/40 border-amber-700 text-amber-300'
-                                : 'bg-red-950/50 border-red-700 text-red-300'
-                          }`}
-                        >
-                          {status}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 text-[10px] text-zinc-400">
-                      {(['minor', 'moderate', 'major'] as const).map((sev) => (
-                        <div key={sev} className="flex items-center gap-1">
-                          <span className="capitalize">{sev}</span>
-                          {Array.from({ length: maxShieldWounds[sev] }).map((_, idx) => {
-                            const filled = idx < wounds[sev];
-                            const isBonusPip = idx >= SHIELD_MAX_WOUNDS[sev];
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => handleToggleShieldWound(s.id, sev, idx)}
-                                className={`w-3 h-3 rounded-sm border transition-colors ${
-                                  filled
-                                    ? sev === 'major'
-                                      ? 'bg-red-500 border-red-400'
-                                      : sev === 'moderate'
-                                        ? 'bg-amber-500 border-amber-400'
-                                        : 'bg-sky-500 border-sky-400'
-                                    : isBonusPip
-                                      ? 'bg-violet-950/40 border-violet-500/80 hover:border-violet-300'
-                                      : 'bg-zinc-800 border-zinc-600 hover:border-zinc-400'
-                                }`}
-                                title={`Click to ${filled ? 'remove' : 'add'} ${sev} wound on ${s.name}${isBonusPip ? ' (Shield Master)' : ''}`}
-                                aria-label={`Shield ${s.name} ${sev} wound ${idx + 1}`}
-                              />
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+      <WeaponsAndArmorPanel
+        character={character}
+        sheetMods={sheetMods}
+        weaponsWithUnarmed={weaponsWithUnarmed}
+        isAttackTaskFocused={isAttackTaskFocused}
+        focusedTask={focusedTask}
+        onOpenRoller={onOpenRoller}
+        onResetShield={handleResetShield}
+        onToggleShieldWound={handleToggleShieldWound}
+      />
 
       {/* Skills & Special Abilities */}
       <div className="columns-1 lg:columns-2 gap-4">
@@ -3301,114 +3052,7 @@ export function CharacterSheetView({
       </div>
 
       {/* Followers & Notes */}
-      {(character.followers.length > 0 ||
-        character.background ||
-        character.appearance ||
-        character.notes) && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {character.followers.length > 0 && (
-            <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                  Followers
-                </h3>
-                <span className="text-[9px] text-zinc-500">
-                  +1 Lvl every 2 tiers after acquiring
-                </span>
-              </div>
-              {character.followers.map((f) => {
-                const defaultHealth = getFollowerDefaultHealth(f.level);
-                const defaultDmg = getFollowerDefaultDamage(f.level);
-                const assetGrant = getFollowerAssetGrant(f);
-                return (
-                  <div
-                    key={f.id}
-                    className="p-2.5 rounded bg-zinc-900/70 border border-zinc-800 text-xs space-y-1.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-bold text-zinc-100">
-                        {f.name}{' '}
-                        <span className="text-zinc-400 font-normal">
-                          Lvl {f.level} · {f.role}
-                        </span>
-                      </div>
-                      <span
-                        className="px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/60 text-[10px] font-bold text-emerald-300"
-                        title="OG-CRD: Followers grant +1 asset, or +2 assets if level or relevant modification is 5+."
-                      >
-                        +{assetGrant} Asset{assetGrant > 1 ? 's' : ''}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-zinc-300">
-                      <span>
-                        <span className="text-zinc-500">Health:</span>{' '}
-                        {f.healthOrWounds?.trim() || `${defaultHealth} (Lvl×3)`}
-                      </span>
-                      <span>
-                        <span className="text-zinc-500">Damage:</span>{' '}
-                        {f.damage ?? defaultDmg}
-                      </span>
-                    </div>
-                    {f.modifications && f.modifications.length > 0 && (
-                      <div className="text-[10px] text-sky-300">
-                        <span className="text-zinc-500">Modifications:</span>{' '}
-                        {f.modifications.join(', ')}
-                      </div>
-                    )}
-                    {f.abilities && f.abilities.length > 0 && (
-                      <div className="text-[10px] text-violet-300">
-                        <span className="text-zinc-500">Abilities:</span>{' '}
-                        {f.abilities.join(', ')}
-                      </div>
-                    )}
-                    {f.notes && <div className="text-[10px] text-zinc-400">{f.notes}</div>}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {(character.background || character.appearance || character.notes) && (
-            <div className="p-3 rounded-lg bg-zinc-950/60 border border-zinc-800 space-y-1.5 text-xs">
-              <h3 className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest">
-                Background & Notes
-              </h3>
-              {character.appearance && (
-                <p className="text-zinc-400">
-                  <strong className="text-zinc-300">Appearance:</strong> {character.appearance}
-                </p>
-              )}
-              {character.background && (
-                <p className="text-zinc-400">
-                  <strong className="text-zinc-300">Background:</strong> {character.background}
-                </p>
-              )}
-              {character.notes && (
-                <p className="text-zinc-400 whitespace-pre-wrap">
-                  <strong className="text-zinc-300">Notes:</strong> {character.notes}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Legacy Conversion Summary (only shown when imported 2015–2025 options have notes) */}
-      {(() => {
-        const conversionNotes = collectCharacterConversionNotes(character);
-        if (conversionNotes.length === 0) return null;
-        return (
-          <details className="px-3 py-1.5 rounded-lg bg-amber-950/25 border border-amber-800/60 text-[11px] text-amber-200">
-            <summary className="cursor-pointer font-bold text-amber-300 select-none">
-              Legacy (2015–2025) → 2026 Conversion Summary ({conversionNotes.length})
-            </summary>
-            <ul className="mt-1.5 space-y-0.5 text-[10px] text-amber-200/90 list-disc list-inside">
-              {conversionNotes.map((note, idx) => (
-                <li key={idx}>{note}</li>
-              ))}
-            </ul>
-          </details>
-        );
-      })()}
+      <FollowersAndNotesPanel character={character} />
       </div>
 
       {showFocusTreeModal && (
@@ -3471,195 +3115,20 @@ export function CharacterSheetView({
       )}
 
       {pendingRecovery && (
-        <ModalShell
+        <RecoveryResultModal
+          character={character}
+          sheetMods={sheetMods}
+          pendingRecovery={pendingRecovery}
           onClose={() => setPendingRecovery(null)}
-          ariaLabel={`${pendingRecovery.label} recovery roll result`}
-        >
-          <div className="w-full max-w-md rounded-xl bg-zinc-900 border border-emerald-700/70 shadow-2xl p-4 space-y-3 text-xs">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">
-                  {pendingRecovery.label}
-                </p>
-                <h2 className="text-lg font-bold text-emerald-100 leading-tight mt-0.5">
-                  Rolled {pendingRecovery.total}
-                </h2>
-                <p className="text-[11px] text-emerald-300/90 mt-1">
-                  1d6: {pendingRecovery.rolledDie} + Tier {character.tier}
-                  {pendingRecovery.bonusParts && pendingRecovery.bonusParts.length > 0
-                    ? ` ${pendingRecovery.bonusParts.map((part) => `(${part})`).join(' ')}`
-                    : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingRecovery(null)}
-                aria-label="Close"
-                className="text-zinc-400 hover:text-white text-lg leading-none px-1"
-              >
-                ×
-              </button>
-            </div>
-
-            {sheetMods.recoveries.conditionalNotes.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {sheetMods.recoveries.conditionalNotes.map((note, idx) => (
-                  <span
-                    key={`rec-cond-${note.sourceId}-${idx}`}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-950/70 border border-zinc-700/80 text-zinc-300"
-                  >
-                    {note.label}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {pendingRecovery.perStatBonusNotes && pendingRecovery.perStatBonusNotes.length > 0 && (
-              <div className="text-[11px] text-violet-300 font-medium">
-                Auto-restored: {pendingRecovery.perStatBonusNotes.join(' · ')}
-              </div>
-            )}
-
-            {pendingRecovery.woundSummary && (
-              <div className="text-[11px] text-emerald-300 font-medium">
-                Wounds: {pendingRecovery.woundSummary}
-              </div>
-            )}
-
-            {pendingRecovery.needsOneHourChoice && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[11px] text-zinc-300">Wound removal choice:</span>
-                <button
-                  onClick={() => handleOneHourWoundChoice('moderate')}
-                  disabled={character.wounds.moderate.current <= 0}
-                  className="px-2 py-1 rounded bg-zinc-950 border border-orange-700/60 hover:bg-orange-950/60 text-orange-300 disabled:opacity-40 text-[10px] font-bold"
-                >
-                  −1 Moderate ({character.wounds.moderate.current})
-                </button>
-                <button
-                  onClick={() => handleOneHourWoundChoice('minor')}
-                  disabled={character.wounds.minor.current <= 0}
-                  className="px-2 py-1 rounded bg-zinc-950 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 disabled:opacity-40 text-[10px] font-bold"
-                >
-                  −All Minor ({character.wounds.minor.current})
-                </button>
-              </div>
-            )}
-
-            {pendingRecovery.needsTenHourChoice && (
-              <div className="space-y-1 pt-0.5">
-                <div className="text-[11px] text-zinc-300">
-                  10-hour wound removal (OG-CRD):
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    onClick={() => handleTenHourWoundChoice('all')}
-                    className="px-2 py-1 rounded bg-zinc-950 border border-emerald-700/60 hover:bg-emerald-950/60 text-emerald-300 text-[10px] font-bold"
-                  >
-                    Remove All Minor &amp; Mod
-                  </button>
-                  <button
-                    onClick={() => handleTenHourWoundChoice('swap_moderate_for_minor')}
-                    className="px-2 py-1 rounded bg-zinc-950 border border-amber-700/60 hover:bg-amber-950/60 text-amber-300 text-[10px] font-bold"
-                    title="Exchange removing one moderate wound for removing all minor wounds instead"
-                  >
-                    Swap: Keep 1 Mod, Clear All Minor
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {pendingRecovery.majorTaskOffered && character.wounds.major.current > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[11px] text-zinc-300">Major wound:</span>
-                <button
-                  onClick={handleTenHourMajorTask}
-                  className="px-2 py-1 rounded bg-zinc-950 border border-red-700/60 hover:bg-red-950/60 text-red-300 text-[10px] font-bold"
-                >
-                  Roll D6 Might (−1 Major)
-                </button>
-              </div>
-            )}
-
-            {pendingRecovery.duration === 'ten_hour' && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={handleResetRecoveries}
-                  className="px-2 py-1 rounded bg-zinc-950 border border-sky-700/60 hover:bg-sky-950/60 text-sky-300 text-[10px] font-bold"
-                  title="Ten-hour recovery usually begins a new day and refreshes all 4 recovery rolls."
-                >
-                  Start New Day (Reset All Recoveries)
-                </button>
-              </div>
-            )}
-
-            {pendingRecovery.expiredNames.length > 0 && (
-              <div className="text-[11px] text-amber-300">
-                Ended effects: {pendingRecovery.expiredNames.join(', ')}
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-zinc-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-300">
-                  Points left: <strong className="text-emerald-200">{pendingRecovery.remaining}</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleRerollRecovery}
-                  disabled={character.advancement.xpCurrent < 1}
-                  className="px-2.5 py-1 rounded border border-amber-700/70 bg-amber-950/60 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed text-[10px] font-bold text-amber-200"
-                  title="Spend 1 XP to reroll 1d6 and keep the higher result"
-                >
-                  Reroll (1 XP)
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['might', 'speed', 'intellect'] as StatName[]).map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => allocateRecoveryPoint(s)}
-                    disabled={
-                      pendingRecovery.remaining <= 0 ||
-                      character.stats[s].currentPool >= sheetMods.stats[s].effectiveMaxPool
-                    }
-                    className="px-2 py-1.5 rounded-lg bg-zinc-950 border border-zinc-700 hover:border-emerald-500 disabled:opacity-40 text-[10px] font-bold text-zinc-100"
-                  >
-                    <div>+1 {STAT_CONFIG[s].label}</div>
-                    <div className="text-[9px] font-normal text-zinc-400">
-                      {character.stats[s].currentPool}/{sheetMods.stats[s].effectiveMaxPool}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </ModalShell>
+          onOneHourWoundChoice={handleOneHourWoundChoice}
+          onTenHourWoundChoice={handleTenHourWoundChoice}
+          onTenHourMajorTask={handleTenHourMajorTask}
+          onResetRecoveries={handleResetRecoveries}
+          onRerollRecovery={handleRerollRecovery}
+          onAllocatePoint={allocateRecoveryPoint}
+        />
       )}
     </>
   );
 }
 
-function CounterBox({
-  label,
-  value,
-  sublabel,
-}: {
-  label: string;
-  value: string | number;
-  sublabel?: string;
-}) {
-  return (
-    <div
-      className="bg-zinc-950/60 border border-zinc-800 p-2 rounded-lg text-center"
-      title={sublabel}
-    >
-      <p className="text-[9px] text-zinc-500 uppercase tracking-wider">{label}</p>
-      <p className="text-base font-bold text-zinc-100 mt-0.5">{value}</p>
-      {sublabel && (
-        <p className="text-[8px] text-violet-300 truncate mt-0.5">{sublabel}</p>
-      )}
-    </div>
-  );
-}
