@@ -1817,6 +1817,152 @@ export function CharacterSheetEditor({
         <section className="space-y-2 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">
           <div className="flex justify-between items-center">
             <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+              Followers (OG-CRD)
+            </h3>
+            <button
+              type="button"
+              onClick={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  followers: [
+                    ...prev.followers,
+                    {
+                      id: makeId('fol'),
+                      name: '',
+                      level: 2,
+                      role: '',
+                      modifications: [],
+                      healthOrWounds: '',
+                      damage: undefined,
+                      abilities: [],
+                      notes: '',
+                    },
+                  ],
+                }))
+              }
+              className="text-[10px] text-emerald-400 hover:text-emerald-300"
+            >
+              + Add Follower
+            </button>
+          </div>
+          {form.followers.length === 0 && (
+            <p className="text-[10px] text-zinc-600 italic">
+              No followers. Defaults: Health = Lvl×3, Damage = Lvl, +1 asset (+2 at Lvl/mod 5+).
+            </p>
+          )}
+          {form.followers.map((fol, i) => {
+            const updateFol = (patch: Partial<typeof fol>) =>
+              setForm((prev) => ({
+                ...prev,
+                followers: prev.followers.map((item, idx) =>
+                  idx === i ? { ...item, ...patch } : item
+                ),
+              }));
+            return (
+              <div
+                key={fol.id}
+                className="p-2 rounded bg-zinc-900/70 border border-zinc-800 space-y-1.5"
+              >
+                <div className="flex gap-1.5 items-center">
+                  <input
+                    value={fol.name}
+                    onChange={(e) => updateFol({ name: e.target.value })}
+                    placeholder="Follower name"
+                    className={`${inputCls} flex-1`}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={fol.level}
+                    onChange={(e) =>
+                      updateFol({ level: Math.max(1, Math.min(10, numVal(e.target.value, 1))) })
+                    }
+                    className="w-14 bg-zinc-800 border border-zinc-700 rounded px-1.5 py-1 text-xs"
+                    title="Follower level"
+                  />
+                  <input
+                    value={fol.role}
+                    onChange={(e) => updateFol({ role: e.target.value })}
+                    placeholder="Role (e.g. Scout)"
+                    className={`${inputCls} flex-1`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        followers: removeAt(prev.followers, i),
+                      }))
+                    }
+                    className="text-zinc-500 hover:text-red-400 text-base px-1"
+                    aria-label="Remove follower"
+                  >
+                    &times;
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <input
+                    value={fol.healthOrWounds ?? ''}
+                    onChange={(e) => updateFol({ healthOrWounds: e.target.value })}
+                    placeholder={`Health (default ${Math.max(1, fol.level) * 3})`}
+                    className={inputCls}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={fol.damage ?? ''}
+                    onChange={(e) =>
+                      updateFol({
+                        damage: e.target.value === '' ? undefined : Math.max(0, numVal(e.target.value)),
+                      })
+                    }
+                    placeholder={`Damage (default ${Math.max(1, fol.level)})`}
+                    className={inputCls}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <input
+                    value={(fol.modifications ?? []).join(', ')}
+                    onChange={(e) =>
+                      updateFol({
+                        modifications: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="Modifications (comma-sep, e.g. Perception Lvl 5)"
+                    className={inputCls}
+                  />
+                  <input
+                    value={(fol.abilities ?? []).join(', ')}
+                    onChange={(e) =>
+                      updateFol({
+                        abilities: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="Abilities (comma-separated)"
+                    className={inputCls}
+                  />
+                </div>
+                <input
+                  value={fol.notes ?? ''}
+                  onChange={(e) => updateFol({ notes: e.target.value })}
+                  placeholder="Notes"
+                  className={inputCls}
+                />
+              </div>
+            );
+          })}
+        </section>
+
+        <section className="space-y-2 p-3 rounded-lg bg-zinc-950/50 border border-zinc-800">
+          <div className="flex justify-between items-center">
+            <h3 className="text-[10px] font-bold uppercase tracking-widest text-zinc-500">
               Active Effects & Notes
             </h3>
             <button

@@ -236,4 +236,66 @@ describe('skillAndAbilityRules: skills roll role, stat inference & matching', ()
     assert.equal(cancelledMatch.autoMatchedSkills.length, 2);
     assert.equal(cancelledMatch.autoSkillSteps, 0);
   });
+
+  it('ignores legacy CSRD prose sentence skills and No-GMI pseudo-skills, and cancels Trained + Inability across roll types', () => {
+    const charmingInability: SkillEntry = {
+      id: 'sk_prose',
+      name: 'You were never good at studying or retaining facts. Any task involving lore, knowledge, or understanding is hindered.',
+      level: 'inability',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+    const noGmiDodge: SkillEntry = {
+      id: 'sk_nogmi',
+      name: 'Defense / No-GMI (dodge)',
+      level: 'trained',
+      isTierRestricted: true,
+      isCombatSkill: true,
+      tierRestrictionBypassed: true,
+    };
+    const pc = createDefaultCypherCharacter({ skills: [charmingInability, noGmiDodge] });
+
+    const randomMatch = getMatchingSkillsForRoll(pc, {
+      kind: 'task',
+      stat: 'intellect',
+      label: 'Good luck task',
+      isAttack: false,
+    });
+    assert.equal(randomMatch.autoSkill, null);
+    assert.equal(randomMatch.autoSkillSteps, 0);
+
+    const dodgeMatch = getMatchingSkillsForRoll(pc, {
+      kind: 'defense',
+      stat: 'speed',
+      label: 'Defend: Dodge',
+      isAttack: false,
+      defenseKind: 'dodge',
+    });
+    assert.equal(dodgeMatch.autoSkillSteps, 0);
+
+    const stealthTrained: SkillEntry = {
+      id: 'sk_st_t',
+      name: 'Stealth',
+      level: 'trained',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+    const stealthInab: SkillEntry = {
+      id: 'sk_st_i',
+      name: 'Stealth',
+      level: 'inability',
+      isTierRestricted: false,
+      isCombatSkill: false,
+    };
+    const cancelPc = createDefaultCypherCharacter({ skills: [stealthTrained, stealthInab] });
+    const cancelMatch = getMatchingSkillsForRoll(cancelPc, {
+      kind: 'task',
+      stat: 'speed',
+      label: 'Stealth past the guard',
+      isAttack: false,
+    });
+    assert.equal(cancelMatch.autoMatchedSkills.length, 2);
+    assert.equal(cancelMatch.autoSkillSteps, 0);
+    assert.equal(cancelMatch.autoSkill, null);
+  });
 });

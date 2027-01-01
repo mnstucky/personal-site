@@ -752,6 +752,71 @@ export function extractEnablerRollModifiers(
     ];
   }
 
+  // Taunting Defense: 2 Int, foe's melee attack is hindered (+1 defense ease); +1 minor wound if hit
+  if (normName === 'taunting defense' || /\byour\s+foe's\s+attack\s+is\s+hindered,\s+but\s+if\s+they\s+hit,\s+they\s+deal\s+an\s+additional\s+minor\s+wound\b/i.test(rawDesc)) {
+    const tdEffect: EnablerModifierEffect = {
+      easeSteps: 1,
+      assetSteps: 0,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+      ...(poolCost ? { poolCost } : { poolCost: { stat: 'intellect', amount: 2 } }),
+    };
+    return [
+      {
+        abilityId: ability.id,
+        abilityName: ability.name,
+        effect: tdEffect,
+        scopes: ['defense_block', 'defense_dodge'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(tdEffect),
+        conditionLabel: 'vs. melee (+1 minor wound if hit)',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+    ];
+  }
+
+  // Using the Environment: 4 Int, cover (+1 defense ease) and +1 asset on melee attacks until 10-min recovery
+  if (normName === 'using the environment' || /\byou\s+have\s+cover\s+and\s+an\s+asset\s+on\s+your\s+melee\s+attacks\b/i.test(rawDesc)) {
+    const atkEffect: EnablerModifierEffect = {
+      easeSteps: 0,
+      assetSteps: 1,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+      ...(poolCost ? { poolCost } : { poolCost: { stat: 'intellect', amount: 4 } }),
+    };
+    const defEffect: EnablerModifierEffect = {
+      easeSteps: 1,
+      assetSteps: 0,
+      damageBonus: 0,
+      freeEffortLevels: 0,
+    };
+    return [
+      {
+        abilityId: `${ability.id}:melee`,
+        abilityName: ability.name,
+        effect: atkEffect,
+        scopes: ['melee_attack'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(atkEffect),
+        conditionLabel: 'With nearby cover (until 10-min recovery)',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+      {
+        abilityId: `${ability.id}:cover`,
+        abilityName: `${ability.name} (Cover)`,
+        effect: defEffect,
+        scopes: ['defense_block', 'defense_dodge'],
+        keywords: [],
+        bonusLabel: buildBonusLabel(defEffect),
+        conditionLabel: 'Cover active (until 10-min recovery)',
+        isAutomatic: false,
+        description: rawDesc,
+      },
+    ];
+  }
+
   // Tough As Nails: while impaired/debilitated (major wound), Might tasks & defenses eased
   if (
     /\bwhen\s+you\s+are\s+impaired\s+or\s+debilitated\s+on\s+the\s+damage\s+track,\s+might-based\s+tasks\s+and\s+defense\s+rolls\s+you\s+attempt\s+are\s+eased\b/i.test(

@@ -63,6 +63,8 @@ export interface CatalogDescriptor {
   armorBonus?: number;
   /** OG-CSRD: recovery roll bonus */
   recoveryBonus?: number;
+  /** OG-CSRD: special pool (e.g. Lucky descriptor's Luck Pool) */
+  specialPool?: { name: string; max: number };
   rawSourceText?: string;
   conversionNotes?: string[];
   ref: string[];
@@ -83,6 +85,7 @@ export interface CatalogSpecies {
   noGmiDefense?: string;
   extraMinorWounds?: number;
   benefits: string[];
+  sidebar?: string;
   ref: string[];
 }
 
@@ -120,6 +123,7 @@ export interface CatalogType {
   };
   proficiencies: ProficiencyCategory[];
   customWeapons?: string[];
+  startingWeaponCount?: number;
   cypherLimit: number;
   superheroRank?: number;
   powerShifts?: number;
@@ -130,6 +134,7 @@ export interface CatalogType {
   /** OG-CSRD ability names grouped by tier (1–6) */
   tierAbilities?: Partial<Record<Tier, string[]>>;
   equipment: string[];
+  sidebar?: string;
   conversionNotes?: string[];
   rawSourceText?: string;
   ref: string[];
@@ -167,6 +172,7 @@ export interface CatalogFocus {
   summary: string;
   progressionMode: 'tree_choice' | 'linear_grant';
   equipment: string[];
+  gmIntrusions?: string[];
   tiers: CatalogFocusTier[];
   conversionNotes?: string[];
   ref: string[];
@@ -179,11 +185,18 @@ export interface CatalogAbility {
   name: string;
   cost?: number;
   costPool?: StatName;
+  /** All eligible Pools when an ability offers a choice (e.g. "Might or Speed") */
+  costPools?: StatName[];
+  /** Non-numeric cost indicator (e.g. "variable") */
+  costLabel?: string;
   isVariableCost?: boolean;
   actionType: CatalogActionTiming;
   actionText?: string;
   genreRestricted?: boolean;
   note?: string;
+  sidebar?: string;
+  dupMajor?: string | boolean;
+  dupMinor?: string | boolean;
   effects: string[];
   summary: string;
   rawSourceText?: string;

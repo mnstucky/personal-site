@@ -301,10 +301,11 @@ describe('cypher catalog integrity & helpers', () => {
 });
 
 describe('artifact catalog integrity & helpers', () => {
-  it('contains all 212 OG-CSRD artifacts and Fairy Tale quirk tables with clean fields', () => {
+  it('contains all 213 OG-CSRD artifacts (including Well of Potential) and Fairy Tale quirk tables with clean fields', () => {
     assert.equal(artifactPack.sourcePack, 'csrd_2015');
     assert.equal(artifactPack.edition, 'og-csrd-legacy');
-    assert.equal(artifactPack.artifacts.length, 212);
+    assert.equal(artifactPack.artifacts.length, 213);
+    assert.ok(artifactPack.artifacts.some((a) => a.name === 'Well of Potential'));
 
     const byGenre = new Map<string, number>();
     const ids = new Set<string>();
@@ -379,6 +380,89 @@ describe('artifact catalog integrity & helpers', () => {
     assert.equal(diceRes.parseable, true);
     assert.equal(diceRes.dieLabel, 'd100');
     assert.ok(diceRes.roll >= 1 && diceRes.roll <= 100);
+  });
+});
+
+describe('OG-CRD & OG-CSRD catalog sync and species audit fixes', () => {
+  it('preserves string costs, variable costs, dual-pool costs, extended timings, sidebars, focus GM intrusions, and Lucky specialPool', () => {
+    const divine = crdPack.abilities.find((a) => a.name === 'Divine Radiance')!;
+    assert.equal(divine.cost, 1);
+    assert.equal(divine.costPool, 'intellect');
+
+    const convenient = crdPack.abilities.find((a) => a.name === 'Convenient Device')!;
+    assert.equal(convenient.costLabel, 'variable');
+    assert.equal(convenient.isVariableCost, true);
+
+    const defendResp = crdPack.abilities.find((a) => a.name === 'Defend and Respond')!;
+    assert.deepEqual(defendResp.costPools, ['might', 'speed']);
+
+    const totallyChill = crdPack.abilities.find((a) => a.name === 'Totally Chill')!;
+    assert.equal(totallyChill.actionType, 'passive');
+
+    const ditch = crdPack.abilities.find((a) => a.name === 'Ditch Assumption')!;
+    assert.equal(ditch.actionType, 'extended');
+
+    assert.equal(crdPack.foci.filter((f) => (f.gmIntrusions?.length ?? 0) > 0).length, 42);
+    assert.ok(crdPack.types.find((t) => t.name === 'Two-Weapon Fighter')?.startingWeaponCount === 2);
+
+    const thinkingAhead = csrdPack.abilities.find((a) => a.name === 'Thinking Ahead')!;
+    assert.equal(thinkingAhead.costLabel, 'variable');
+    assert.equal(thinkingAhead.costPool, 'intellect');
+
+    const devoted = csrdPack.abilities.find((a) => a.name === 'Devoted Defender')!;
+    assert.deepEqual(devoted.costPools, ['might', 'intellect']);
+
+    const lucky = csrdPack.descriptors.find((d) => d.name === 'Lucky')!;
+    assert.deepEqual(lucky.specialPool, { name: 'Luck', max: 3 });
+
+    // Lightning bolt prefix lookup resolves CSRD cybernetic focus abilities
+    const fastChrome = findAbilityByName('⚡Fast Chrome', 'csrd_2015', crdPack, csrdPack);
+    assert.ok(fastChrome);
+    assert.equal(fastChrome.name, 'Fast Chrome');
+  });
+
+  it('does not insert bogus trained Attacking/Defense skills for species damage or noGmiDefense', () => {
+    const fighter = crdPack.types.find((t) => t.name === 'Fighter')!;
+    const strong = crdPack.descriptors.find((d) => d.name === 'Strong')!;
+    const dwarf = crdPack.species.find((s) => s.name === 'Dwarf')!;
+    const aarak = crdPack.species.find((s) => s.name === 'Aarak')!;
+    const focus = crdPack.foci[0];
+
+    const dwarfPc = buildCharacterFromWizard({
+      name: 'Gimli',
+      genre: 'fantasy',
+      selectedType: fighter,
+      selectedDescriptor: strong,
+      selectedSpecies: dwarf,
+      selectedFocus: focus,
+      chosenFocusTier1Abilities: focus.tiers[0].abilities.slice(0, 2).map((a) => a.name),
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Athletics', 'History'],
+      includeStartingGear: false,
+      crdPack,
+    });
+    assert.ok(!dwarfPc.skills.some((s) => /attacking \(axes\)/i.test(s.name)));
+    assert.ok(dwarfPc.notes?.includes('+1 damage with axes'));
+
+    const aarakPc = buildCharacterFromWizard({
+      name: 'Bird',
+      genre: 'fantasy',
+      selectedType: fighter,
+      selectedDescriptor: strong,
+      selectedSpecies: aarak,
+      selectedFocus: focus,
+      chosenFocusTier1Abilities: focus.tiers[0].abilities.slice(0, 2).map((a) => a.name),
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'speed',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Athletics', 'History'],
+      includeStartingGear: false,
+      crdPack,
+    });
+    assert.ok(!aarakPc.skills.some((s) => /no-gmi/i.test(s.name)));
+    assert.ok(aarakPc.notes?.includes('Species No-GMI on 1'));
   });
 });
 

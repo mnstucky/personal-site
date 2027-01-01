@@ -5,12 +5,74 @@ import {
   SkillEntry,
   StatName,
 } from '../types/cypher';
-import { doesAttackSkillMatchWeapon, getSkillSteps } from './cypherRules';
+import { combineSkillSteps, doesAttackSkillMatchWeapon, getSkillSteps } from './cypherRules';
 import {
   RollContext,
   canAbilityBeRolled,
   isEnablerOrPassiveAbility,
 } from './enablerModifiers';
+
+function isProseSentenceSkill(name: string): boolean {
+  const trimmed = name.trim();
+  return (
+    trimmed.length > 48 ||
+    /\byou(?:'re|\s+are|\s+were)\b/i.test(trimmed) ||
+    /\b(?:are|is)\s+hindered\b/i.test(trimmed)
+  );
+}
+
+const MATCH_STOPWORDS = new Set([
+  'that',
+  'this',
+  'with',
+  'from',
+  'have',
+  'your',
+  'youre',
+  'when',
+  'task',
+  'tasks',
+  'roll',
+  'rolls',
+  'good',
+  'never',
+  'just',
+  'some',
+  'more',
+  'than',
+  'into',
+  'over',
+  'under',
+  'very',
+  'much',
+  'most',
+  'also',
+  'only',
+  'other',
+  'they',
+  'them',
+  'their',
+  'were',
+  'been',
+  'make',
+  'made',
+  'using',
+  'involving',
+  'related',
+  'trained',
+  'specialized',
+  'hindered',
+  'eased',
+  'actions',
+  'action',
+  'skills',
+  'skill',
+  'abilities',
+  'ability',
+  'special',
+  'points',
+  'point',
+]);
 
 // ============================================================================
 // Ability Interaction Classification (Enabler vs Use-Only vs Attack vs Task)
@@ -130,6 +192,7 @@ export function getDefenseKindFromSkill(skill: SkillEntry): DefenseKind | undefi
     return skill.specialization.target;
   }
   const lower = skill.name.toLowerCase();
+  if (/no-?gmi/.test(lower) || isProseSentenceSkill(skill.name)) return undefined;
   if (/\bblock(?:ing)?\b/.test(lower)) return 'block';
   if (/\bdodg(?:e|ing)\b|\bspeed\s+defense\b/.test(lower)) return 'dodge';
   if (/\bmight\s+defense\b|\bmight\s+endur/.test(lower)) return 'might_endure';
@@ -142,6 +205,12 @@ export function getDefenseKindFromSkill(skill: SkillEntry): DefenseKind | undefi
  * to defense rolls or weapon attacks) vs a standalone rollable skill.
  */
 export function getSkillRollRole(skill: SkillEntry): SkillRollRole {
+  if (isProseSentenceSkill(skill.name)) {
+    return 'rollable';
+  }
+  if (/no-?gmi/.test(skill.name.toLowerCase())) {
+    return 'rollable';
+  }
   if (
     skill.specialization?.kind === 'defense' ||
     getDefenseKindFromSkill(skill) !== undefined ||
@@ -272,11 +341,16 @@ export function getMatchingSkillsForRoll(
       continue;
     }
 
+    // Skip full-sentence legacy descriptor prose from blind keyword auto-matching
+    if (isProseSentenceSkill(skill.name)) {
+      continue;
+    }
+
     // Check explicit keyword match between skill name and roll label/description
     const tokens = skill.name
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 4);
+      .filter((t) => t.length >= 4 && !MATCH_STOPWORDS.has(t));
     const matchesText =
       tokens.length > 0 &&
       tokens.some((tok) => {
@@ -306,9 +380,8 @@ export function getMatchingSkillsForRoll(
     }
   }
 
-  // Pick best autoSkill if there's an exact match:
-  // For initiative with multiple matching skills (e.g. Trained + Inability or two Trainings),
-  // combine steps clamped to [-1, 3] per Cypher rules.
+  // Combine all exact-matching skills (e.g. Trained + Inability cancels to 0,
+  // two Trained stack to Specialized), clamped to [-1, 3] per Cypher rules.
   let autoSkill: SkillEntry | null = null;
   let autoSkillSteps = 0;
   let autoMatchedSkills: SkillEntry[] = [];
@@ -316,16 +389,9 @@ export function getMatchingSkillsForRoll(
     const sorted = [...exactMatches].sort(
       (a, b) => getSkillSteps(b.level) - getSkillSteps(a.level)
     );
-    if (isInitiative && exactMatches.length > 1) {
-      const summed = exactMatches.reduce((sum, s) => sum + getSkillSteps(s.level), 0);
-      autoSkillSteps = Math.max(-1, Math.min(3, summed));
-      autoMatchedSkills = sorted;
-      autoSkill = autoSkillSteps === 0 ? null : sorted[0];
-    } else {
-      autoSkill = sorted[0];
-      autoSkillSteps = getSkillSteps(sorted[0].level);
-      autoMatchedSkills = [sorted[0]];
-    }
+    autoMatchedSkills = sorted;
+    autoSkillSteps = combineSkillSteps(exactMatches);
+    autoSkill = autoSkillSteps === 0 ? null : sorted[0];
   }
 
   const seen = new Set<string>();

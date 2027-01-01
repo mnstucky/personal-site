@@ -42,6 +42,7 @@ import {
   getMatchingNoGmiRules,
 } from '../../lib/sheetModifiers';
 import { getMatchingSkillsForRoll } from '../../lib/skillAndAbilityRules';
+import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import {
   DiceRollOutcomeState,
   DiceRollerResultOverlay,
@@ -178,8 +179,18 @@ export function DiceRollerModal({
   const [defenseNotes, setDefenseNotes] = useState<string[]>(preset?.situationalNotes ?? []);
   const [consequenceApplied, setConsequenceApplied] = useState<string | null>(null);
   const [lastRoll, setLastRoll] = useState<DiceRollOutcomeState | null>(null);
+  const [lastLogEntry, setLastLogEntry] = useState<DiceRollLogEntry | null>(null);
+  const [lastSubmission, setLastSubmission] = useState<GmTaskSubmission | null>(null);
   const [enablerOverrides, setEnablerOverrides] = useState<Record<string, boolean>>({});
   const [xpSpentOnTaskLuckyShot, setXpSpentOnTaskLuckyShot] = useState<boolean>(false);
+
+  const usesLegacyCatalog =
+    character.sentence.descriptor?.sourcePack === 'csrd_2015' ||
+    character.sentence.secondaryDescriptor?.sourcePack === 'csrd_2015' ||
+    character.sentence.type?.sourcePack === 'csrd_2015' ||
+    character.sentence.focus?.sourcePack === 'csrd_2015' ||
+    character.abilities.some((a) => a.sourcePack === 'csrd_2015');
+  const { crdPack, csrdPack } = useCypherCatalog(usesLegacyCatalog);
 
   const isDefenseRoll = preset?.kind === 'defense' || !!activeDefenseKind;
   const isAutoHit = !!gmTask?.defenseAutoHit;
@@ -216,7 +227,7 @@ export function DiceRollerModal({
     hasGmTask: !!gmTask,
   };
 
-  const sheetMods = computeCharacterSheetModifiers(character);
+  const sheetMods = computeCharacterSheetModifiers(character, { crdPack, csrdPack });
   const matchingNoGmiRules = getMatchingNoGmiRules(sheetMods.noGmiOnNaturalOne, rollContext);
   const matchedSkills = getMatchingSkillsForRoll(character, rollContext);
   const applicableEnablers = getApplicableEnablerModifiers(character, rollContext, sheetMods);
@@ -601,6 +612,7 @@ export function DiceRollerModal({
 
     let updatedChar = character;
     let poolSpent = 0;
+    let otherPoolsSpent: Array<{ stat: StatName; amount: number }> = [];
     let didRefund = false;
     let xpSpentLuckyShot = false;
     let otherPoolRefundSummary: string | undefined;
@@ -648,6 +660,7 @@ export function DiceRollerModal({
       };
       // Keep prior spend context; only refund if the kept result is a Nat 20
       poolSpent = lastRoll.poolSpent;
+      otherPoolsSpent = lastRoll.otherPoolsSpent ?? [];
     } else {
       if (isLuckyShot && !xpSpentOnTaskLuckyShot && character.advancement.xpCurrent >= 1) {
         xpSpentLuckyShot = true;
@@ -680,6 +693,7 @@ export function DiceRollerModal({
       if (autoSpendPool && otherStatNetCosts.length > 0) {
         for (const entry of otherStatNetCosts) {
           if (entry.net > 0 && updatedChar.stats[entry.stat].currentPool >= entry.net) {
+            otherPoolsSpent.push({ stat: entry.stat, amount: entry.net });
             updatedChar = {
               ...updatedChar,
               stats: {
@@ -695,11 +709,14 @@ export function DiceRollerModal({
       }
     }
 
-    // Nat 20 automatically refunds pool spent on this task (primary + secondary stats)
+    // Nat 20 automatically refunds ONLY pool actually spent on this task (primary + secondary stats),
+    // whether rolled initially or via XP reroll. Never double-refund if already refunded.
+    const alreadyRefunded = isXpReroll && !!lastRoll?.poolRefunded;
     if (
       !keptPrevious &&
+      !alreadyRefunded &&
       finalOutcome.refundPool &&
-      (poolSpent > 0 || (!isXpReroll && autoSpendPool && otherStatNetCosts.some((e) => e.net > 0)))
+      (poolSpent > 0 || otherPoolsSpent.length > 0)
     ) {
       didRefund = true;
       if (poolSpent > 0) {
@@ -717,25 +734,23 @@ export function DiceRollerModal({
           },
         };
       }
-      if (!isXpReroll && autoSpendPool) {
+      if (otherPoolsSpent.length > 0) {
         const refundedOtherParts: string[] = [];
-        for (const entry of otherStatNetCosts) {
-          if (entry.net > 0) {
-            updatedChar = {
-              ...updatedChar,
-              stats: {
-                ...updatedChar.stats,
-                [entry.stat]: {
-                  ...updatedChar.stats[entry.stat],
-                  currentPool: Math.min(
-                    sheetMods.stats[entry.stat].effectiveMaxPool,
-                    updatedChar.stats[entry.stat].currentPool + entry.net
-                  ),
-                },
+        for (const entry of otherPoolsSpent) {
+          updatedChar = {
+            ...updatedChar,
+            stats: {
+              ...updatedChar.stats,
+              [entry.stat]: {
+                ...updatedChar.stats[entry.stat],
+                currentPool: Math.min(
+                  sheetMods.stats[entry.stat].effectiveMaxPool,
+                  updatedChar.stats[entry.stat].currentPool + entry.amount
+                ),
               },
-            };
-            refundedOtherParts.push(`+${entry.net} ${STAT_LABELS[entry.stat]}`);
-          }
+            },
+          };
+          refundedOtherParts.push(`+${entry.amount} ${STAT_LABELS[entry.stat]}`);
         }
         if (refundedOtherParts.length > 0) {
           otherPoolRefundSummary = `(${refundedOtherParts.join(', ')})`;
@@ -744,6 +759,9 @@ export function DiceRollerModal({
     } else if (keptPrevious && lastRoll?.poolRefunded) {
       didRefund = true;
       otherPoolRefundSummary = lastRoll.otherPoolRefundSummary;
+    } else if (alreadyRefunded) {
+      didRefund = true;
+      otherPoolRefundSummary = lastRoll?.otherPoolRefundSummary;
     }
 
     if (
@@ -846,6 +864,7 @@ export function DiceRollerModal({
       gmIntrusion: finalOutcome.gmIntrusion,
       refundPool: finalOutcome.refundPool,
       poolSpent,
+      otherPoolsSpent,
       otherPoolRefundSummary,
       poolRefunded: didRefund,
       stat,
@@ -890,7 +909,10 @@ export function DiceRollerModal({
         xpSpentLuckyShot,
         resolvedAt,
       };
+      setLastSubmission(submission);
       onResolveTask(gmTask.id, submission);
+    } else {
+      setLastSubmission(null);
     }
 
     const d20SummaryText = floorNote ? `d20: ${floorNote}` : `d20: ${finalD20}`;
@@ -902,7 +924,7 @@ export function DiceRollerModal({
           ? `SUCCESS (${d20SummaryText}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`
           : `FAIL (${d20SummaryText}${hideTarget ? '' : ` vs TN ${calc.targetNumber}`})`;
 
-    onLogRoll({
+    const logEntry: DiceRollLogEntry = {
       id: makeId('roll'),
       timestamp: resolvedAt,
       entryType: 'roll',
@@ -946,7 +968,46 @@ export function DiceRollerModal({
         : autoAppliedWound && woundSev
           ? `${outcomeText} · Applied ${woundSev} wound`
           : outcomeText,
-    });
+    };
+    setLastLogEntry(logEntry);
+    onLogRoll(logEntry);
+  };
+
+  const handleChangeNaturalMode = (mode: 'damage' | 'effect') => {
+    setChosenNaturalMode(mode);
+    if (!lastRoll || !isAttack || !lastRoll.succeeded) return;
+    if (!lastRoll.minorEffect && !lastRoll.majorEffect) return;
+
+    const bonusDmg = mode === 'effect' ? 0 : lastRoll.bonusDamage;
+    const adjustedDamage = lastRoll.baseDamagePart + lastRoll.effortDamagePart + bonusDmg;
+    const effectTag = lastRoll.majorEffect ? 'Major Effect' : 'Minor Effect';
+    const specialNote =
+      mode === 'effect'
+        ? `${lastRoll.d20 === 20 ? 'Natural 20' : 'Natural 19'} — Chose ${effectTag}${lastRoll.poolRefunded ? ' & Pool Refund' : ''}`
+        : lastRoll.specialLabel;
+
+    setLastRoll((prev) => (prev ? { ...prev, totalDamage: adjustedDamage } : prev));
+
+    if (lastLogEntry) {
+      const updatedEntry: DiceRollLogEntry = {
+        ...lastLogEntry,
+        bonusDamage: bonusDmg > 0 ? bonusDmg : undefined,
+        totalDamage: adjustedDamage,
+        special: specialNote,
+      };
+      setLastLogEntry(updatedEntry);
+      onLogRoll(updatedEntry);
+    }
+
+    if (gmTask && onResolveTask && lastSubmission) {
+      const updatedSubmission: GmTaskSubmission = {
+        ...lastSubmission,
+        totalDamage: adjustedDamage,
+        specialLabel: specialNote,
+      };
+      setLastSubmission(updatedSubmission);
+      onResolveTask(gmTask.id, updatedSubmission);
+    }
   };
 
   const handleUseCypherInRoller = (cypherId: string) => {
@@ -2140,7 +2201,7 @@ export function DiceRollerModal({
             damageApplied={damageApplied}
             consequenceApplied={consequenceApplied}
             statLabelMap={STAT_LABELS}
-            onChangeNaturalMode={setChosenNaturalMode}
+            onChangeNaturalMode={handleChangeNaturalMode}
             onChangeIgnoreTargetArmor={setIgnoreTargetArmor}
             onMarkDamageApplied={() => setDamageApplied(true)}
             onSetConsequenceApplied={setConsequenceApplied}

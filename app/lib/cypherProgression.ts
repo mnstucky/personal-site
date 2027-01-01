@@ -59,7 +59,7 @@ const ALL_WEAPON_PROFICIENCIES: ProficiencyCategory[] = [
 // ============================================================================
 
 export function stripAbilityVersionSuffix(name: string): string {
-  return name.trim().replace(/-v\d+$/i, '');
+  return name.trim().replace(/^⚡\s*/, '').replace(/-v\d+$/i, '');
 }
 
 export function normalizeAbilityKey(name: string): string {
@@ -862,13 +862,22 @@ export function applyAdvancementChoice(
           return { character, summary: '', error: 'Enter or select a skill name.' };
         }
         const catalogSkill = findSkillByName(cleanName, options.crdPack);
+        const isRestricted = catalogSkill?.tierRestricted ?? false;
+        const bypassed = payload.bypassTierRestriction ?? false;
+        if (isRestricted && !bypassed && character.tier < 2) {
+          return {
+            character,
+            summary: '',
+            error: `${cleanName} is a tier-restricted combat skill and requires Tier 2+ to become trained (enable bypass to override).`,
+          };
+        }
         const defaultStat =
           payload.newSkillStat ??
           inferSkillStat({
             id: '',
             name: cleanName,
             level: 'trained',
-            isTierRestricted: catalogSkill?.tierRestricted ?? false,
+            isTierRestricted: isRestricted,
             isCombatSkill: catalogSkill?.combat ?? false,
           });
         const newSkill: SkillEntry = {
@@ -877,8 +886,8 @@ export function applyAdvancementChoice(
           level: 'trained',
           defaultStat,
           isCombatSkill: catalogSkill?.combat ?? false,
-          isTierRestricted: catalogSkill?.tierRestricted ?? false,
-          tierRestrictionBypassed: payload.bypassTierRestriction ?? false,
+          isTierRestricted: isRestricted,
+          tierRestrictionBypassed: bypassed,
         };
         next.skills.push(newSkill);
         detail = `Skill Training (Trained: ${cleanName})`;
@@ -908,16 +917,42 @@ export function applyAdvancementChoice(
           return { character, summary: '', error: 'Select a skill to upgrade.' };
         }
         const prevLevel = target.level;
+        // Per OG-CRD, training in a skill with an inability cancels the inability out to untrained.
+        if (prevLevel === 'inability') {
+          next.skills = next.skills.filter((s) => s.id !== target.id);
+          detail = `Skill Training (Canceled Inability: ${target.name})`;
+          appliedDelta.removedSkillSnapshot = { ...target };
+          break;
+        }
         const nextLevel: SkillLevel | null =
-          prevLevel === 'inability'
-            ? 'trained'
-            : prevLevel === 'trained'
-              ? 'specialized'
-              : prevLevel === 'specialized'
-                ? 'expert'
-                : null;
+          prevLevel === 'trained'
+            ? 'specialized'
+            : prevLevel === 'specialized'
+              ? 'expert'
+              : null;
         if (!nextLevel) {
           return { character, summary: '', error: `${target.name} is already at Expert.` };
+        }
+        const bypassed =
+          Boolean(payload.bypassTierRestriction) || Boolean(target.tierRestrictionBypassed);
+        if (!bypassed) {
+          if (target.isTierRestricted && (nextLevel === 'specialized' || nextLevel === 'expert') && character.tier < 4) {
+            return {
+              character,
+              summary: '',
+              error: `${target.name} is a tier-restricted combat skill and requires Tier 4+ to become ${SKILL_LEVEL_LABELS_SHORT[nextLevel]} (enable bypass to override).`,
+            };
+          }
+          if (!target.isTierRestricted && nextLevel === 'specialized' && character.tier < 2) {
+            return {
+              character,
+              summary: '',
+              error: `Specializing in ${target.name} requires Tier 2+ (enable bypass to override).`,
+            };
+          }
+        }
+        if (payload.bypassTierRestriction) {
+          target.tierRestrictionBypassed = true;
         }
         target.level = nextLevel;
         detail = `Skill Training (${target.name} → ${SKILL_LEVEL_LABELS_SHORT[nextLevel]})`;

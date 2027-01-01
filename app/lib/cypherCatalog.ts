@@ -127,13 +127,21 @@ export function toLegacyActionType(timing: AbilityActionTiming): AbilityActionTy
 }
 
 export function formatAbilityCost(ability: CatalogAbility): string {
+  const formatPool = (p: StatName) => `${p[0].toUpperCase()}${p.slice(1)}`;
+  const poolLabel =
+    ability.costPools && ability.costPools.length > 1
+      ? ` ${ability.costPools.map(formatPool).join(' or ')}`
+      : ability.costPool
+        ? ` ${formatPool(ability.costPool)}`
+        : '';
+
+  if (ability.costLabel && (ability.cost === undefined || ability.cost === 0)) {
+    return `${ability.costLabel}${poolLabel}`;
+  }
   if (ability.cost === undefined || ability.cost === 0) {
     return 'Passive / 0';
   }
-  const pool = ability.costPool
-    ? ` ${ability.costPool[0].toUpperCase()}${ability.costPool.slice(1)}`
-    : '';
-  return `${ability.cost}${ability.isVariableCost ? '+' : ''}${pool}`;
+  return `${ability.cost}${ability.isVariableCost ? '+' : ''}${poolLabel}`;
 }
 
 export function getSourceBadgeLabel(sourcePack?: CatalogSourcePack): string {
@@ -190,14 +198,15 @@ export function findAbilityByName(
   crdPack: CypherCatalogPack,
   csrdPack?: CypherCatalogPack | null
 ): CatalogAbility | undefined {
-  const target = name.trim().toLowerCase();
+  const cleanName = (s: string) => s.trim().replace(/^⚡\s*/, '').toLowerCase();
+  const target = cleanName(name);
   const findIn = (pack?: CypherCatalogPack | null) =>
-    pack?.abilities.find((a) => a.name.trim().toLowerCase() === target);
+    pack?.abilities.find((a) => cleanName(a.name) === target);
 
   // Also tolerate OG-CRD focus suffixes like "Wounded Fury-v1" / "Basic Necromancy-v2"
   const baseTarget = target.replace(/-v\d+$/, '');
   const findFuzzyIn = (pack?: CypherCatalogPack | null) =>
-    pack?.abilities.find((a) => a.name.trim().toLowerCase().replace(/-v\d+$/, '') === baseTarget);
+    pack?.abilities.find((a) => cleanName(a.name).replace(/-v\d+$/, '') === baseTarget);
 
   if (preferredPack === 'csrd_2015') {
     return findIn(csrdPack) ?? findIn(crdPack) ?? findFuzzyIn(csrdPack) ?? findFuzzyIn(crdPack);
@@ -238,12 +247,19 @@ export function catalogAbilityToCharacterAbility(
     grantedBy?: CharacterAbility['grantedBy'];
   }
 ): CharacterAbility {
+  const altStats =
+    ability.costPools && ability.costPools.length > 1 && ability.costPool
+      ? ability.costPools.filter((p) => p !== ability.costPool)
+      : [];
+  const hasNumericCost = ability.cost !== undefined && ability.cost > 0;
   const cost =
-    ability.cost !== undefined && ability.cost > 0 && ability.costPool
+    (hasNumericCost || ability.costLabel) && ability.costPool
       ? {
           stat: ability.costPool,
-          amount: ability.cost,
+          ...(altStats.length > 0 ? { altStats } : {}),
+          amount: ability.cost ?? 0,
           ...(ability.isVariableCost ? { scalable: true } : {}),
+          ...(ability.costLabel ? { costLabel: ability.costLabel } : {}),
         }
       : undefined;
 
@@ -449,13 +465,21 @@ export function applySpeciesToCharacter(
     pushUniqueSkill(skillPick);
   }
   if (species.damage) {
-    pushUniqueSkill(`Attacking (${species.damage})`);
+    // OG-CRD: species.damage is "+1 damage with X", NOT training in Attacking.
   }
   if (species.noGmiDefense) {
-    pushUniqueSkill(`Defense / No-GMI (${species.noGmiDefense})`);
+    // OG-CRD: species.noGmiDefense is "No GM intrusion on natural 1", NOT training in Defense.
   }
 
   const nextNotes = [character.notes?.trim() ?? ''];
+  if (species.damage) {
+    const line = `Species damage (${species.name}): +1 damage with ${species.damage}`;
+    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+  }
+  if (species.noGmiDefense) {
+    const line = `Species No-GMI on 1 (${species.name}): ${species.noGmiDefense}`;
+    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+  }
   if (species.resistance) {
     const line = `Species resistance: ${species.resistance}`;
     if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
@@ -465,8 +489,19 @@ export function applySpeciesToCharacter(
     if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
   }
 
+  const nextWounds = species.extraMinorWounds
+    ? {
+        ...character.wounds,
+        minor: {
+          ...character.wounds.minor,
+          max: Math.max(3 + species.extraMinorWounds, character.wounds.minor.max + species.extraMinorWounds),
+        },
+      }
+    : character.wounds;
+
   return {
     ...character,
+    wounds: nextWounds,
     sentence: {
       ...character.sentence,
       species: {
@@ -645,12 +680,6 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
   if (input.speciesSkillChoice?.trim()) {
     addSkill(input.speciesSkillChoice, 'trained', true);
   }
-  if (input.selectedSpecies?.damage) {
-    addSkill(`Attacking (${input.selectedSpecies.damage})`, 'trained', true);
-  }
-  if (input.selectedSpecies?.noGmiDefense) {
-    addSkill(`Defense / No-GMI (${input.selectedSpecies.noGmiDefense})`, 'trained', true);
-  }
   if (input.selectedDescriptor.skills?.length) {
     for (const s of input.selectedDescriptor.skills) {
       addSkill(s, 'trained');
@@ -747,8 +776,18 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     (input.selectedDescriptor.recoveryBonus ?? 0) +
     (input.secondaryDescriptor?.recoveryBonus ?? 0);
 
-  // 8. Notes capturing species resistance / legacy traits / armor bonus conversion
+  // 8. Notes capturing species damage/no-GMI/resistance / legacy traits / armor bonus conversion
   const noteParts: string[] = [];
+  if (input.selectedSpecies?.damage) {
+    noteParts.push(
+      `Species damage (${input.selectedSpecies.name}): +1 damage with ${input.selectedSpecies.damage}`
+    );
+  }
+  if (input.selectedSpecies?.noGmiDefense) {
+    noteParts.push(
+      `Species No-GMI on 1 (${input.selectedSpecies.name}): ${input.selectedSpecies.noGmiDefense}`
+    );
+  }
   if (input.selectedSpecies?.resistance) {
     noteParts.push(`Species resistance: ${input.selectedSpecies.resistance}`);
   }
@@ -758,6 +797,21 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
   if (input.selectedDescriptor.armorBonus) {
     noteParts.push(
       `[Converted → 2026] ${input.selectedDescriptor.name} legacy +${input.selectedDescriptor.armorBonus} Armor → apply as +${input.selectedDescriptor.armorBonus} Block (Might) ease (GM override available).`
+    );
+  }
+  if (input.secondaryDescriptor?.armorBonus) {
+    noteParts.push(
+      `[Converted → 2026] ${input.secondaryDescriptor.name} legacy +${input.secondaryDescriptor.armorBonus} Armor → apply as +${input.secondaryDescriptor.armorBonus} Block (Might) ease (GM override available).`
+    );
+  }
+  if (input.selectedDescriptor.specialPool) {
+    noteParts.push(
+      `${input.selectedDescriptor.name} — ${input.selectedDescriptor.specialPool.name} Pool: ${input.selectedDescriptor.specialPool.max} pts (spend before other Pools; refreshes on recovery).`
+    );
+  }
+  if (input.secondaryDescriptor?.specialPool) {
+    noteParts.push(
+      `${input.secondaryDescriptor.name} — ${input.secondaryDescriptor.specialPool.name} Pool: ${input.secondaryDescriptor.specialPool.max} pts (spend before other Pools; refreshes on recovery).`
     );
   }
   for (const tr of input.selectedDescriptor.traits ?? []) {

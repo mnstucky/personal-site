@@ -91,6 +91,10 @@ export interface WeaponDamageBonusEntry {
   value: number;
   /** Lowercase weapon traits or special markers: 'unarmed' | 'melee' | 'ranged' | 'firearm' | 'bladed' | 'bashing' | 'any' | custom weapon keyword */
   matchTraits: string[];
+  /** Optional weight constraint (e.g. Gnome: 'light' melee, Orc: 'heavy' melee). */
+  requiredWeight?: 'light' | 'medium' | 'heavy' | 'unarmed';
+  /** Optional attack mode constraint (e.g. 'melee' or 'ranged'). */
+  requiredMode?: 'melee' | 'ranged';
   label: string;
   /** True when the bonus came from ability.mechanics.weaponDamageBonus */
   fromMechanics?: boolean;
@@ -637,6 +641,11 @@ export function computeCharacterSheetModifiers(
           pushBadge(abilityBadges, ab.id, `+${delta} ${cap} Wound${delta > 1 ? 's' : ''}`);
         }
       }
+    }
+
+    // --- 1a-ii. Shield Master (+1 moderate wound slot for shields) ---
+    if (key === 'shield master') {
+      pushBadge(abilityBadges, ab.id, 'Shield +1 Mod Wound');
     }
 
     // --- 1b. Ignores Minor Wounds (Armored Body) ---
@@ -1994,6 +2003,75 @@ export function computeCharacterSheetModifiers(
         ...(defenseKind ? { defenseKind } : { skillKeyword: lowerNoGmi }),
       });
     }
+
+    // Species +1 weapon/attack damage (OG-CRD speciesList.damage is +1 damage, NOT trained Attacking!)
+    const SPECIES_DAMAGE_FALLBACK: Record<string, string> = {
+      cyborg: 'melee attacks via conducted electricity',
+      "d'nec": 'light ranged energy weapons',
+      dragonfolk: 'your chosen energy—for example, acid, cold, or fire',
+      drakain: 'bladed weapons (or high-tech versions of the same)',
+      dwarf: 'axes',
+      elf: 'bows',
+      gnome: 'light melee weapons',
+      halfling: 'light thrown weapons',
+      hellborn: 'unarmed attacks',
+      orc: 'heavy melee weapons',
+      rigellian: 'ranged projectile weapons',
+      vendeer: 'spears (or high-tech versions of the same)',
+      zantari: 'ranged energy weapons',
+    };
+    const spDmgRaw = catalogSpecies?.damage ?? SPECIES_DAMAGE_FALLBACK[speciesName];
+    if (spDmgRaw) {
+      const lowerDmg = spDmgRaw.toLowerCase();
+      let entry: Omit<WeaponDamageBonusEntry, 'sourceKind' | 'sourceId' | 'sourceName' | 'value' | 'label'> | null = null;
+      if (/\baxes?\b/.test(lowerDmg)) {
+        entry = { matchTraits: ['axe', 'axes', 'hatchet', 'greataxe', 'battleaxe', 'handaxe', 'tomahawk'] };
+      } else if (/\bbows?\b/.test(lowerDmg)) {
+        entry = { matchTraits: ['bow', 'bows', 'longbow', 'shortbow', 'crossbow', 'recurve'] };
+      } else if (/\bspears?\b/.test(lowerDmg)) {
+        entry = { matchTraits: ['spear', 'spears', 'javelin', 'pike', 'halberd', 'lance', 'trident', 'glaive'] };
+      } else if (/\bbladed\b/.test(lowerDmg)) {
+        entry = { matchTraits: ['bladed'] };
+      } else if (/\bunarmed\b/.test(lowerDmg)) {
+        entry = { matchTraits: ['unarmed'] };
+      } else if (/\bthrown\b/.test(lowerDmg)) {
+        entry = {
+          matchTraits: ['thrown'],
+          ...(lowerDmg.includes('light') ? { requiredWeight: 'light' as const } : {}),
+        };
+      } else if (/\benergy\b/.test(lowerDmg) && !lowerDmg.includes('chosen energy')) {
+        entry = {
+          matchTraits: ['energy', 'laser', 'plasma', 'blaster', 'phaser', 'beam', 'ray', 'ion', 'pulse'],
+          ...(lowerDmg.includes('light') ? { requiredWeight: 'light' as const } : {}),
+          ...(lowerDmg.includes('ranged') ? { requiredMode: 'ranged' as const } : {}),
+        };
+      } else if (/\bprojectile\b/.test(lowerDmg)) {
+        entry = {
+          matchTraits: ['gun', 'bow', 'crossbow', 'sling', 'pistol', 'rifle', 'shotgun', 'revolver', 'carbine', 'smg', 'sniper', 'firearm', 'dart', 'blowgun'],
+          requiredMode: 'ranged',
+        };
+      } else if (/\bmelee\b/.test(lowerDmg)) {
+        entry = {
+          matchTraits: ['melee'],
+          requiredMode: 'melee',
+          ...(lowerDmg.includes('light')
+            ? { requiredWeight: 'light' as const }
+            : lowerDmg.includes('heavy')
+              ? { requiredWeight: 'heavy' as const }
+              : {}),
+        };
+      }
+      if (entry) {
+        weaponDamageBonuses.push({
+          sourceKind: 'species',
+          sourceId: spId,
+          sourceName: speciesRef.name,
+          value: 1,
+          label: `+1 dmg (${speciesRef.name}: ${spDmgRaw})`,
+          ...entry,
+        });
+      }
+    }
   }
 
   // --- 3b. Type ---
@@ -2435,6 +2513,9 @@ export function getMatchingWeaponDamageBonuses(
     /\b(gun|pistol|rifle|shotgun|revolver|firearm|smg|carbine|blaster|sniper)\b/i.test(nameLower);
 
   return bonuses.filter((b) => {
+    if (b.requiredWeight && b.requiredWeight !== weapon.weight) return false;
+    if (b.requiredMode === 'melee' && !isMelee) return false;
+    if (b.requiredMode === 'ranged' && !isRanged) return false;
     if (b.matchTraits.includes('any')) return true;
     for (const mt of b.matchTraits) {
       if (mt === 'unarmed' && isUnarmed) return true;
