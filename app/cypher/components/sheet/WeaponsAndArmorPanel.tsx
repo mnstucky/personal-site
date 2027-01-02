@@ -108,8 +108,13 @@ export function WeaponsAndArmorPanel({
                             ? 'bg-emerald-950/50 text-emerald-300 border-emerald-900/60'
                             : 'bg-amber-950/50 text-amber-300 border-amber-900/60'
                         }`}
+                        title={
+                          w.weight === 'heavy'
+                            ? 'OG-CRD: Requires two hands and a Last action; may move an immediate distance before or after, but the attack is hindered (−1).'
+                            : 'OG-CRD: Attack eased (+1) and can be used as a First action.'
+                        }
                       >
-                        {actionReminder}
+                        {w.weight === 'heavy' ? 'Last Action · 2H' : actionReminder}
                       </span>
                     )}
                     {!mod.proficient && (
@@ -118,20 +123,29 @@ export function WeaponsAndArmorPanel({
                       </span>
                     )}
                   </div>
+                  {w.weight === 'heavy' && (
+                    <div className="text-[10px] text-amber-400/80">
+                      Two hands · Moving immediate distance before/after hinders attack (−1)
+                    </div>
+                  )}
                   {w.notes && (
                     <div className="text-[10px] text-zinc-500">{w.notes}</div>
                   )}
                 </div>
                 <button
-                  onClick={() =>
-                    isAttackTaskFocused && focusedTask
+                  onClick={() => {
+                    const heavyNote =
+                      w.weight === 'heavy'
+                        ? ['Heavy weapon: two hands, Last action (moving immediate distance hinders attack −1)']
+                        : [];
+                    return isAttackTaskFocused && focusedTask
                       ? onOpenRoller(
                           buildGmTaskPreset(focusedTask, character, {
                             label: `Attack: ${w.name} — ${focusedTask.title ?? focusedTask.description.slice(0, 32)}`,
                             stat: mod.stat,
                             skillSteps: mod.skillSteps,
                             situationalSteps: mod.steps,
-                            situationalNotes: mod.notes,
+                            situationalNotes: [...mod.notes, ...heavyNote],
                             weaponId: w.id,
                             weaponBaseDamage: mod.totalBaseDamage,
                             weaponTraits: w.traits,
@@ -145,14 +159,14 @@ export function WeaponsAndArmorPanel({
                           baseDifficulty: 3,
                           skillSteps: mod.skillSteps,
                           situationalSteps: mod.steps,
-                          situationalNotes: mod.notes,
+                          situationalNotes: [...mod.notes, ...heavyNote],
                           weaponId: w.id,
                           weaponBaseDamage: mod.totalBaseDamage,
                           weaponTraits: w.traits,
                           isAreaAttack: mod.isExplosive,
                           isAttack: true,
-                        })
-                  }
+                        });
+                  }}
                   className={`px-2.5 py-1 rounded text-white text-[10px] font-bold shrink-0 ${
                     isAttackTaskFocused
                       ? 'bg-amber-600 hover:bg-amber-500'
@@ -188,7 +202,7 @@ export function WeaponsAndArmorPanel({
                   <div className="text-[10px] text-zinc-400">
                     Block {a.blockModifier >= 0 ? `+${a.blockModifier}` : a.blockModifier} · Dodge{' '}
                     −{Math.abs(a.dodgePenalty)}
-                    {a.reducesWoundSeverity ? ' · Reduces wound severity' : ''}
+                    <span className="text-zinc-500"> · Eases Block to reduce wound severity</span>
                   </div>
                 </div>
                 <span

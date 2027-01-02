@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   applyDescriptorToCharacter,
+  applySpeciesToCharacter,
+  applyTypeToCharacter,
   buildCharacterFromWizard,
   catalogAbilityToCharacterAbility,
   catalogArtifactToArtifactItem,
@@ -18,11 +20,13 @@ import {
   getGenreTierRewardNote,
   matchesGenre,
   mergeCatalogEntries,
+  parseStartingEquipmentToInventory,
   pickCypherFormForGenre,
   rollArtifactQuirk,
   rollCypherLevelFormula,
 } from './cypherCatalog';
 import {
+  GENRE_OPTIONS,
   createDefaultCypherCharacter,
   formatCharacterSentence,
   rollArtifactDepletion,
@@ -644,5 +648,168 @@ describe('2026 audit regression checks', () => {
     assert.equal(swapped.stats.might.maxPool, 10);
     assert.equal(swapped.stats.speed.maxPool, 12);
     assert.ok(!swapped.skills.some((s) => s.level === 'inability'));
+  });
+
+  it('reverts choice descriptor pools, 2026 skillChoices, species extraMinorWounds, and type wound bonuses cleanly (1.3)', () => {
+    const gloomy = crdPack.descriptors.find((d) => d.name === 'Gloomy')!;
+    const appealing = crdPack.descriptors.find((d) => d.name === 'Appealing')!;
+    const base = createDefaultCypherCharacter({ name: 'CleanSwap' });
+
+    const withGloomy = applyDescriptorToCharacter(base, gloomy, {
+      chosenPoolStat: 'speed',
+      chosenSkill: 'History',
+      crdPack,
+    });
+    assert.equal(withGloomy.stats.speed.maxPool, 12);
+    assert.ok(withGloomy.skills.some((s) => s.name === 'History'));
+    assert.equal(withGloomy.sentence.descriptor.chosenPoolStat, 'speed');
+    assert.equal(withGloomy.sentence.descriptor.chosenSkill, 'History');
+
+    const withAppealing = applyDescriptorToCharacter(withGloomy, appealing, {
+      chosenSkill: 'Charm',
+      crdPack,
+      previousDescriptor: gloomy,
+      previousDescriptorRef: withGloomy.sentence.descriptor,
+    });
+    assert.equal(withAppealing.stats.speed.maxPool, 10);
+    assert.equal(withAppealing.stats.intellect.maxPool, 12);
+    assert.ok(!withAppealing.skills.some((s) => s.name === 'History'));
+    assert.ok(withAppealing.skills.some((s) => s.name === 'Charm'));
+
+    const orc = crdPack.species.find((s) => s.name === 'Orc')!;
+    const elf = crdPack.species.find((s) => s.name === 'Elf')!;
+    const asOrc = applySpeciesToCharacter(base, orc, { crdPack });
+    assert.equal(asOrc.wounds.minor.max, 4);
+    const reappliedOrc = applySpeciesToCharacter(asOrc, orc, {
+      crdPack,
+      previousSpecies: orc,
+      previousSpeciesRef: asOrc.sentence.species,
+    });
+    assert.equal(reappliedOrc.wounds.minor.max, 4);
+    const asElf = applySpeciesToCharacter(reappliedOrc, elf, {
+      crdPack,
+      previousSpecies: orc,
+      previousSpeciesRef: reappliedOrc.sentence.species,
+    });
+    assert.equal(asElf.wounds.minor.max, 3);
+    assert.ok(!asElf.skills.some((s) => s.name.toLowerCase().includes('intimidation')));
+    assert.ok(asElf.skills.some((s) => s.name.toLowerCase().includes('stealth')));
+
+    const warrior = crdPack.types.find((t) => t.name === 'Warrior')!;
+    const wizard = crdPack.types.find((t) => t.name === 'Wizard')!;
+    const withWarrior = applyTypeToCharacter(base, warrior, { crdPack, csrdPack });
+    assert.equal(withWarrior.wounds.minor.max, 3 + warrior.woundsBonus.minor);
+    const withWizard = applyTypeToCharacter(withWarrior, wizard, {
+      previousType: warrior,
+      applyStatsAndAbilities: true,
+      crdPack,
+      csrdPack,
+    });
+    assert.equal(withWizard.wounds.minor.max, 3 + wizard.woundsBonus.minor);
+    assert.ok(withWizard.abilities.some((a) => a.grantedBy === 'type'));
+  });
+
+  it('fixes OG-CRD/CSRD ability timings, CSRD casing, and syncs dropped reference data (3.1–3.5)', () => {
+    const expectedExtended = [
+      'Always Tinkering',
+      'Brew Potion',
+      'Craft Device',
+      'Eye for Detail',
+      'Inspiring Ease',
+    ];
+    for (const name of expectedExtended) {
+      assert.equal(crdPack.abilities.find((a) => a.name === name)?.actionType, 'extended', name);
+    }
+    assert.equal(
+      crdPack.abilities.find((a) => a.name === 'Vindictive Performance')?.actionType,
+      'action'
+    );
+    assert.equal(
+      crdPack.abilities.find((a) => a.name === 'Grandiose Illusion')?.actionType,
+      'last_action'
+    );
+    assert.equal(crdPack.abilities.find((a) => a.name === 'Shrink')?.actionType, 'first_action');
+    assert.equal(
+      csrdPack.abilities.find((a) => a.name === 'Gun Jammer')?.actionText,
+      'Action or enabler'
+    );
+
+    // Zero CSRD exact-name casing misses
+    const csrdNames = new Set(csrdPack.abilities.map((a) => a.name));
+    for (const t of csrdPack.types) {
+      for (const abs of Object.values(t.tierAbilities ?? {})) {
+        for (const n of abs) assert.ok(csrdNames.has(n), `CSRD type casing miss: ${t.name} -> ${n}`);
+      }
+    }
+    for (const fl of csrdPack.flavors) {
+      for (const abs of Object.values(fl.tiers ?? {})) {
+        for (const n of abs) assert.ok(csrdNames.has(n), `CSRD flavor casing miss: ${fl.name} -> ${n}`);
+      }
+    }
+    for (const f of csrdPack.foci) {
+      for (const tr of f.tiers) {
+        for (const a of tr.abilities) {
+          assert.ok(csrdNames.has(a.name), `CSRD focus casing miss: ${f.name} -> ${a.name}`);
+          for (const alt of a.alternatives ?? []) {
+            assert.ok(csrdNames.has(alt), `CSRD focus alt casing miss: ${f.name} -> ${alt}`);
+          }
+        }
+      }
+    }
+
+    assert.equal(crdRefPack.minorEffects?.length, 5);
+    assert.equal(crdRefPack.majorEffects?.length, 4);
+    assert.equal(crdRefPack.specialDamage?.length, 7);
+    assert.equal(crdRefPack.modifications?.length, 11);
+    assert.equal(crdRefPack.resourceActivities?.length, 12);
+    assert.equal(crdRefPack.characteristics?.length, 21);
+    assert.equal(crdRefPack.genres.filter((g) => g.equipment?.length).length, 6);
+    assert.equal(crdRefPack.genres.filter((g) => g.typeOptions?.length).length, 9);
+    assert.equal(crdRefPack.genres.filter((g) => g.speciesOptions?.length).length, 3);
+  });
+
+  it('includes all 17 OG-CRD genres and parses wizard starting gear / background skill / origin ability (4.1, 4.4)', () => {
+    assert.equal(GENRE_OPTIONS.length, 17);
+    assert.ok(GENRE_OPTIONS.some((g) => g.id === 'real_world_espionage'));
+    assert.ok(GENRE_OPTIONS.some((g) => g.id === 'science_fiction'));
+
+    const parsed = parseStartingEquipmentToInventory([
+      'broadsword',
+      'chainmail',
+      'shield',
+      'backpack',
+    ]);
+    assert.equal(parsed.weapons.length, 1);
+    assert.equal(parsed.weapons[0].weight, 'medium');
+    assert.equal(parsed.armor.length, 1);
+    assert.equal(parsed.armor[0].weight, 'medium');
+    assert.equal(parsed.shields.length, 1);
+    assert.equal(parsed.gear.length, 1);
+
+    const warrior = crdPack.types.find((t) => t.name === 'Warrior')!;
+    const heroOrigin =
+      crdRefPack.genres.find((g) => g.id === 'superheroes')?.abilitiesOrigin[0] ?? 'Super Strength';
+    const pc = buildCharacterFromWizard({
+      name: 'Origin Hero',
+      genre: 'superheroes',
+      selectedType: warrior,
+      selectedDescriptor: crdPack.descriptors[0],
+      selectedFocus: crdPack.foci[0],
+      chosenFocusTier1Abilities: [],
+      chosenTypeTier1Abilities: [],
+      edgeChoiceStat: 'might',
+      flexPoolAllocation: { might: 2, speed: 2, intellect: 2 },
+      genreSkills: ['Perception', 'Stealth'],
+      backgroundSkillName: 'Perception',
+      superheroOriginAbility: heroOrigin,
+      includeStartingGear: true,
+      crdPack,
+      csrdPack,
+    });
+    assert.ok(pc.skills.some((s) => s.name === 'Perception' && s.isBackgroundSkill));
+    assert.ok(pc.abilities.some((a) => a.name === heroOrigin && a.grantedBy === 'genre'));
+    assert.ok(pc.inventory.weapons.length >= 1);
+    assert.ok(pc.inventory.armor.length >= 1);
+    assert.ok(pc.inventory.shields.length >= 1);
   });
 });

@@ -21,6 +21,7 @@ import { DiceRollerModal } from './components/DiceRollerModal';
 import { GmTaskModal } from './components/GmTaskModal';
 import { NpcCreateModal } from './components/NpcCreateModal';
 import { NpcSheetView } from './components/NpcSheetView';
+import { ReferenceModal } from './components/ReferenceModal';
 import { RollLog } from './components/RollLog';
 import { useCharacters } from './hooks/useCharacters';
 import { useNpcs } from './hooks/useNpcs';
@@ -44,6 +45,7 @@ export default function CypherDashboard() {
   const [showRollSidebar, setShowRollSidebar] = useState(true);
   const [mobileView, setMobileView] = useState<'sheet' | 'log'>('sheet');
   const [showGmModal, setShowGmModal] = useState(false);
+  const [showRefModal, setShowRefModal] = useState(false);
   const [rollerSession, setRollerSession] = useState<RollerSession | null>(null);
   const [expandedNpcId, setExpandedNpcId] = useState<string | null>(null);
   const [showNpcModal, setShowNpcModal] = useState(false);
@@ -339,6 +341,7 @@ export default function CypherDashboard() {
         onOpenNpcModal={() => setShowNpcModal(true)}
         onOpenGmModal={() => setShowGmModal(true)}
         onOpenCustomRoller={handleOpenCustomRoller}
+        onOpenReference={() => setShowRefModal(true)}
       />
 
       {/* Main Content + Desktop Collapsible Activity Sidebar */}
@@ -614,6 +617,14 @@ export default function CypherDashboard() {
         <NpcCreateModal
           onClose={() => setShowNpcModal(false)}
           onCreate={handleCreateNpc}
+        />
+      )}
+
+      {/* OG-CRD (2026) Quick Reference Modal */}
+      {showRefModal && (
+        <ReferenceModal
+          onClose={() => setShowRefModal(false)}
+          defaultFocusName={expandedChar?.sentence.focus?.name}
         />
       )}
     </div>

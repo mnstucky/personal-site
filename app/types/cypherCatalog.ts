@@ -292,19 +292,32 @@ export interface ArtifactCatalogPack {
 
 export type OgCrdWoundPacing = 'realistic' | 'standard' | 'heroic';
 
+export interface OgCrdGenreAlert {
+  name: string;
+  description: string;
+}
+
 export interface OgCrdGenreEntry {
   id: string;
   genre: string;
   subgenre?: string;
   summary: string;
   touchstones: string[];
+  character?: string[];
   skills?: string;
   skillsOptions: string[];
   species?: string;
+  speciesOptions?: string[];
   types?: string;
+  typeOptions?: string[];
   focus?: string;
   focusOptions: string[];
   currency?: string;
+  equipment?: string[];
+  equipmentTable?: string;
+  manifestCyphers?: string;
+  backgroundOptions?: string[];
+  alert?: OgCrdGenreAlert;
   wounds?: string;
   woundPacing?: OgCrdWoundPacing;
   advancement?: string;
@@ -318,6 +331,26 @@ export interface OgCrdNamedEntry {
   name: string;
   description: string;
   effortAllowed?: boolean;
+}
+
+export interface OgCrdResourceActivity {
+  name: string;
+  cost: number;
+  plus?: boolean;
+  description: string;
+  sidebar?: string[];
+}
+
+export interface OgCrdModificationGroup {
+  name: string;
+  items: string[];
+}
+
+export interface OgCrdCharacteristicEntry {
+  term: string;
+  description: string[];
+  sidebar?: string[];
+  ref: string[];
 }
 
 export interface OgCrdTableEntry {
@@ -345,6 +378,12 @@ export interface OgCrdReferencePack {
   powerShifts: OgCrdNamedEntry[];
   playerIntrusions: OgCrdNamedEntry[];
   gmIntrusions: string[];
+  minorEffects?: OgCrdNamedEntry[];
+  majorEffects?: OgCrdNamedEntry[];
+  specialDamage?: OgCrdNamedEntry[];
+  modifications?: OgCrdModificationGroup[];
+  resourceActivities?: OgCrdResourceActivity[];
+  characteristics?: OgCrdCharacteristicEntry[];
   tables: OgCrdTableEntry[];
   glossary: OgCrdGlossaryEntry[];
   differences: OgCrdNamedEntry[];

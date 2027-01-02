@@ -12,7 +12,7 @@ import {
   CatalogSpecies,
   CatalogType,
 } from '../../types/cypherCatalog';
-import type { GenreId } from '../../types/cypher';
+import type { GenreId, StatName } from '../../types/cypher';
 import {
   formatAbilityCost,
   formatActionTimingLabel,
@@ -37,14 +37,39 @@ export type CatalogPickerKind =
   | 'cypher'
   | 'artifact';
 
+export interface DescriptorSelectOptions {
+  chosenPoolStat?: StatName;
+  chosenSkill?: string;
+}
+
+export interface SpeciesSelectOptions {
+  chosenSkill?: string;
+}
+
+export interface TypeSelectOptions {
+  chosenEdgeStat?: StatName;
+}
+
 interface CatalogPickerModalProps {
   kind: CatalogPickerKind;
   characterGenre?: GenreId;
   defaultApplyModifiers?: boolean;
   onClose: () => void;
-  onSelectDescriptor?: (item: CatalogDescriptor, applyModifiers: boolean) => void;
-  onSelectSpecies?: (item: CatalogSpecies, applyModifiers: boolean) => void;
-  onSelectType?: (item: CatalogType, applyProficiencies: boolean) => void;
+  onSelectDescriptor?: (
+    item: CatalogDescriptor,
+    applyModifiers: boolean,
+    options?: DescriptorSelectOptions
+  ) => void;
+  onSelectSpecies?: (
+    item: CatalogSpecies,
+    applyModifiers: boolean,
+    options?: SpeciesSelectOptions
+  ) => void;
+  onSelectType?: (
+    item: CatalogType,
+    applyProficiencies: boolean,
+    options?: TypeSelectOptions
+  ) => void;
   onSelectFocus?: (item: CatalogFocus) => void;
   onSelectSkill?: (item: CatalogSkill) => void;
   onSelectAbility?: (item: CatalogAbility) => void;
@@ -83,6 +108,10 @@ export function CatalogPickerModal({
   const [search, setSearch] = useState('');
   const [includeLegacy, setIncludeLegacy] = useState(false);
   const [applyStats, setApplyStats] = useState(defaultApplyModifiers);
+  const [descPoolChoices, setDescPoolChoices] = useState<Record<string, StatName>>({});
+  const [descSkillChoices, setDescSkillChoices] = useState<Record<string, string>>({});
+  const [speciesSkillChoices, setSpeciesSkillChoices] = useState<Record<string, string>>({});
+  const [typeEdgeChoices, setTypeEdgeChoices] = useState<Record<string, StatName>>({});
   const [cypherCategory, setCypherCategory] = useState<'all' | CatalogCypherCategory>('all');
   const [cypherGenrePack, setCypherGenrePack] = useState<string>('all');
   const [artifactGenrePack, setArtifactGenrePack] = useState<string>('all');
@@ -501,7 +530,15 @@ export function CatalogPickerModal({
                       <button
                         type="button"
                         onClick={() => {
-                          onSelectDescriptor?.(item, applyStats);
+                          const chosenPoolStat =
+                            item.poolBonus.kind === 'choice' && item.poolBonus.stats?.length
+                              ? (descPoolChoices[item.id] ?? item.poolBonus.stats[0])
+                              : undefined;
+                          const chosenSkill =
+                            item.skillChoices && item.skillChoices.length > 0
+                              ? (descSkillChoices[item.id] ?? item.skillChoices[0])
+                              : undefined;
+                          onSelectDescriptor?.(item, applyStats, { chosenPoolStat, chosenSkill });
                           onClose();
                         }}
                         className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
@@ -509,6 +546,54 @@ export function CatalogPickerModal({
                         Select
                       </button>
                     </div>
+                    {applyStats &&
+                      ((item.poolBonus.kind === 'choice' && (item.poolBonus.stats?.length ?? 0) > 1) ||
+                        (item.skillChoices?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {item.poolBonus.kind === 'choice' && (item.poolBonus.stats?.length ?? 0) > 1 && (
+                            <label className="flex items-center gap-1 text-[10px] text-zinc-400">
+                              Pool +2:
+                              <select
+                                value={descPoolChoices[item.id] ?? item.poolBonus.stats![0]}
+                                onChange={(e) =>
+                                  setDescPoolChoices((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value as StatName,
+                                  }))
+                                }
+                                className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] text-zinc-100"
+                              >
+                                {item.poolBonus.stats!.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st[0].toUpperCase() + st.slice(1)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {item.skillChoices && item.skillChoices.length > 0 && (
+                            <label className="flex items-center gap-1 text-[10px] text-zinc-400">
+                              Skill:
+                              <select
+                                value={descSkillChoices[item.id] ?? item.skillChoices[0]}
+                                onChange={(e) =>
+                                  setDescSkillChoices((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value,
+                                  }))
+                                }
+                                className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] text-zinc-100"
+                              >
+                                {item.skillChoices.map((sk) => (
+                                  <option key={sk} value={sk}>
+                                    {sk}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        </div>
+                      )}
                     {item.conversionNotes && item.conversionNotes.length > 0 && (
                       <div>
                         <button
@@ -538,57 +623,14 @@ export function CatalogPickerModal({
               {speciesList.map((item) => (
                 <div
                   key={item.id}
-                  className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 flex items-start justify-between gap-2"
+                  className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 space-y-1"
                 >
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-zinc-100">{item.name}</span>
-                      <span className="text-[10px] text-zinc-500">
-                        {item.genres.length > 0 ? item.genres.join(', ') : 'All Genres'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5">
-                      {item.summary}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectSpecies?.(item, applyStats);
-                      onClose();
-                    }}
-                    className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
-                  >
-                    Select
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!isLoadingCrd && kind === 'type' && (
-            <div className="space-y-1.5">
-              {types.map(({ item }) => {
-                const isLegacy = item.sourcePack === 'csrd_2015';
-                return (
-                  <div
-                    key={item.id}
-                    className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 flex items-start justify-between gap-2"
-                  >
+                  <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex items-center gap-1.5">
                         <span className="font-bold text-zinc-100">{item.name}</span>
-                        <span
-                          className={`text-[9px] px-1.5 py-0.5 rounded border ${
-                            isLegacy
-                              ? 'bg-amber-950/50 border-amber-800 text-amber-300'
-                              : 'bg-emerald-950/40 border-emerald-900 text-emerald-300'
-                          }`}
-                        >
-                          {isLegacy ? 'Legacy' : '2026'}
-                        </span>
                         <span className="text-[10px] text-zinc-500">
-                          {item.genres.join(', ')}
+                          {item.genres.length > 0 ? item.genres.join(', ') : 'All Genres'}
                         </span>
                       </div>
                       <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5">
@@ -598,13 +640,113 @@ export function CatalogPickerModal({
                     <button
                       type="button"
                       onClick={() => {
-                        onSelectType?.(item, applyStats);
+                        const chosenSkill =
+                          item.skillChoice && item.skillChoice.length > 0
+                            ? (speciesSkillChoices[item.id] ?? item.skillChoice[0])
+                            : undefined;
+                        onSelectSpecies?.(item, applyStats, { chosenSkill });
                         onClose();
                       }}
                       className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
                     >
                       Select
                     </button>
+                  </div>
+                  {applyStats && item.skillChoice && item.skillChoice.length > 0 && (
+                    <label className="flex items-center gap-1 text-[10px] text-zinc-400 pt-1">
+                      Bonus Skill:
+                      <select
+                        value={speciesSkillChoices[item.id] ?? item.skillChoice[0]}
+                        onChange={(e) =>
+                          setSpeciesSkillChoices((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] text-zinc-100"
+                      >
+                        {item.skillChoice.map((sk) => (
+                          <option key={sk} value={sk}>
+                            {sk}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!isLoadingCrd && kind === 'type' && (
+            <div className="space-y-1.5">
+              {types.map(({ item }) => {
+                const isLegacy = item.sourcePack === 'csrd_2015';
+                const edgeChoices = item.edge.choiceAmount
+                  ? (item.edge.choiceBetween ?? (['might', 'speed', 'intellect'] as StatName[]))
+                  : [];
+                return (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded border border-zinc-800 bg-zinc-950/60 hover:border-zinc-600 space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-zinc-100">{item.name}</span>
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded border ${
+                              isLegacy
+                                ? 'bg-amber-950/50 border-amber-800 text-amber-300'
+                                : 'bg-emerald-950/40 border-emerald-900 text-emerald-300'
+                            }`}
+                          >
+                            {isLegacy ? 'Legacy' : '2026'}
+                          </span>
+                          <span className="text-[10px] text-zinc-500">
+                            {item.genres.join(', ')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5">
+                          {item.summary}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chosenEdgeStat =
+                            edgeChoices.length > 0
+                              ? (typeEdgeChoices[item.id] ?? edgeChoices[0])
+                              : undefined;
+                          onSelectType?.(item, applyStats, { chosenEdgeStat });
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white font-bold text-[11px] shrink-0"
+                      >
+                        Select
+                      </button>
+                    </div>
+                    {applyStats && edgeChoices.length > 1 && (
+                      <label className="flex items-center gap-1 text-[10px] text-zinc-400 pt-1">
+                        +{item.edge.choiceAmount} Edge:
+                        <select
+                          value={typeEdgeChoices[item.id] ?? edgeChoices[0]}
+                          onChange={(e) =>
+                            setTypeEdgeChoices((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value as StatName,
+                            }))
+                          }
+                          className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] text-zinc-100"
+                        >
+                          {edgeChoices.map((st) => (
+                            <option key={st} value={st}>
+                              {st[0].toUpperCase() + st.slice(1)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
                 );
               })}
