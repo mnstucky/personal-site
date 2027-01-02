@@ -14,11 +14,18 @@ export type Tier = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type GenreId =
   | 'real_world'
+  | 'real_world_espionage'
+  | 'real_world_crime_thriller'
+  | 'real_world_action_and_adventure'
+  | 'real_world_rescue'
+  | 'real_world_historical'
+  | 'real_world_horror'
   | 'real_world_magic'
   | 'fantasy'
   | 'fantasy_dungeon'
   | 'fantasy_swords_sorcery'
   | 'fantasy_epic'
+  | 'science_fiction'
   | 'hard_sci_fi'
   | 'space_opera'
   | 'postapocalypse'
@@ -126,6 +133,8 @@ export interface SkillEntry {
     | { kind: 'defense'; target: DefenseKind }
     | { kind: 'subskill'; label: string };
   tierRestrictionBypassed?: boolean;
+  /** True when chosen as the OG-CRD 2026 Core Character background skill. */
+  isBackgroundSkill?: boolean;
 }
 
 // ============================================================================
@@ -142,6 +151,10 @@ export interface CharacterOptionRef {
   sourcePack?: SourcePackId;
   conversionNotes?: string[];
   rawSourceText?: string;
+  /** Tracks which pool stat was chosen when applying a choice descriptor (for clean revert on swap). */
+  chosenPoolStat?: StatName;
+  /** Tracks which skill was chosen when applying a descriptor/species (for clean revert on swap). */
+  chosenSkill?: string;
 }
 
 export interface FocusSelection extends CharacterOptionRef {
@@ -430,11 +443,22 @@ export interface TierAdvancementRecord {
   completedChoices: TierAdvancementChoice[];
 }
 
+export interface CharacterArc {
+  id: string;
+  name: string;
+  goal?: string;
+  stepsCompleted: number;
+  status: 'active' | 'succeeded' | 'failed';
+  notes?: string;
+}
+
 export interface AdvancementState {
   xpCurrent: number;
   xpTotalEarned: number;
   resourcePoints: number;
   tierHistory: TierAdvancementRecord[];
+  /** OG-CRD Character Arcs (up to 4 active arcs; 1 XP/step, 4 XP success / 2 XP fail). */
+  arcs?: CharacterArc[];
 }
 
 // ============================================================================

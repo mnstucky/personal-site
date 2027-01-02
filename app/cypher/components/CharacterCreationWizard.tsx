@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CypherCharacter,
   GenreId,
@@ -12,10 +12,12 @@ import {
   CatalogFocus,
   CatalogSpecies,
   CatalogType,
+  OgCrdReferencePack,
 } from '../../types/cypherCatalog';
 import {
   PROFICIENCY_LABELS,
 } from '../../lib/cypherRules';
+import { loadOgCrdReference } from '../../lib/cypherCatalogLoader';
 import {
   buildCharacterFromWizard,
   collectCharacterConversionNotes,
@@ -23,6 +25,7 @@ import {
   formatAbilityCost,
   formatActionTimingLabel,
   formatPoolBonusSummary,
+  getGenreReferenceEntry,
   matchesGenre,
   mergeCatalogEntries,
 } from '../../lib/cypherCatalog';
@@ -48,6 +51,21 @@ export function CharacterCreationWizard({
 
   const { crdPack, csrdPack, isLoadingCrd, isLoadingCsrd, error } =
     useCypherCatalog(includeLegacy);
+  const [crdRefPack, setCrdRefPack] = useState<OgCrdReferencePack | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadOgCrdReference()
+      .then((pack) => {
+        if (active) setCrdRefPack(pack);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Step 1: Identity & Genre
   const [name, setName] = useState('');
@@ -55,11 +73,12 @@ export function CharacterCreationWizard({
   const [genre, setGenre] = useState<GenreId>('fantasy');
   const [background, setBackground] = useState('');
 
-  // Step 2: Type (+ optional legacy Flavor)
+  // Step 2: Type (+ optional legacy Flavor / Superheroes Origin ability)
   const [typeSearch, setTypeSearch] = useState('');
   const [selectedType, setSelectedType] = useState<CatalogType | null>(null);
   const [selectedFlavor, setSelectedFlavor] = useState<CatalogFlavor | null>(null);
   const [chosenTypeTier1Abilities, setChosenTypeTier1Abilities] = useState<string[]>([]);
+  const [superheroOriginAbility, setSuperheroOriginAbility] = useState('');
 
   // Step 3: Descriptor
   const [descSearch, setDescSearch] = useState('');
@@ -80,7 +99,7 @@ export function CharacterCreationWizard({
   const [selectedFocus, setSelectedFocus] = useState<CatalogFocus | null>(null);
   const [chosenFocusTier1Abilities, setChosenFocusTier1Abilities] = useState<string[]>([]);
 
-  // Step 6: Flex Pools, Edge, Genre Skills, Gear
+  // Step 6: Flex Pools, Edge, Genre Skills, Background Skill, Gear
   const [edgeChoiceStat, setEdgeChoiceStat] = useState<StatName>('might');
   const [flexPool, setFlexPool] = useState<Record<StatName, number>>({
     might: 2,
@@ -92,6 +111,7 @@ export function CharacterCreationWizard({
   const [useSkillTrade, setUseSkillTrade] = useState(false);
   const [bonusGenreSkill, setBonusGenreSkill] = useState('');
   const [inabilitySkill, setInabilitySkill] = useState('');
+  const [backgroundSkillName, setBackgroundSkillName] = useState('');
   const [includeStartingGear, setIncludeStartingGear] = useState(true);
 
   // Filtered merged lists
@@ -218,6 +238,8 @@ export function CharacterCreationWizard({
       genreSkills: [genreSkill1, genreSkill2].filter(Boolean),
       bonusGenreSkill: useSkillTrade ? bonusGenreSkill : undefined,
       inabilitySkill: useSkillTrade ? inabilitySkill : undefined,
+      backgroundSkillName: backgroundSkillName || undefined,
+      superheroOriginAbility: genre === 'superheroes' ? superheroOriginAbility || undefined : undefined,
       background,
       includeStartingGear,
       crdPack,
@@ -252,6 +274,8 @@ export function CharacterCreationWizard({
     useSkillTrade,
     bonusGenreSkill,
     inabilitySkill,
+    backgroundSkillName,
+    superheroOriginAbility,
     background,
     includeStartingGear,
   ]);
@@ -738,9 +762,69 @@ export function CharacterCreationWizard({
                   </div>
                 )}
 
+                {genre === 'superheroes' && (() => {
+                  const originOptions =
+                    getGenreReferenceEntry('superheroes', crdRefPack)?.abilitiesOrigin ?? [];
+                  if (originOptions.length === 0) return null;
+                  const pickedAb = superheroOriginAbility && crdPack
+                    ? findAbilityByName(superheroOriginAbility, 'crd_2026', crdPack, csrdPack)
+                    : undefined;
+                  return (
+                    <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                        Superheroes Tier 1 Origin Ability (OG-CRD)
+                      </div>
+                      <select
+                        value={superheroOriginAbility}
+                        onChange={(e) => setSuperheroOriginAbility(e.target.value)}
+                        className={inputCls}
+                      >
+                        <option value="">Choose 1 Origin ability (optional)…</option>
+                        {originOptions.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                      {pickedAb && (
+                        <p className="text-[10px] text-amber-100/80 leading-relaxed bg-amber-950/30 border border-amber-900/50 rounded p-2">
+                          <strong>{pickedAb.name}</strong> ({formatAbilityCost(pickedAb)} ·{' '}
+                          {formatActionTimingLabel(pickedAb.actionType)}): {pickedAb.summary}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {selectedType.backgrounds && selectedType.backgrounds.length > 0 && (
+                  <div className="space-y-1 pt-2 border-t border-zinc-800">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      Suggested Backgrounds (click to fill)
+                    </div>
+                    <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                      {selectedType.backgrounds.map((bg, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setBackground(bg)}
+                          className="block w-full text-left text-[10px] px-2 py-1 rounded border border-zinc-800 bg-zinc-900/60 hover:border-violet-500 text-zinc-300 transition-colors"
+                        >
+                          {bg}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {selectedType.equipment.length > 0 && (
                   <div className="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800">
                     <strong className="text-zinc-300">Starting Equipment:</strong>{' '}
+                    {selectedType.startingWeaponCount ? (
+                      <span className="text-amber-300 font-semibold">
+                        ({selectedType.startingWeaponCount} starting weapon
+                        {selectedType.startingWeaponCount > 1 ? 's' : ''}) {' '}
+                      </span>
+                    ) : null}
                     {selectedType.equipment.join(', ')}
                   </div>
                 )}
@@ -1552,6 +1636,40 @@ export function CharacterCreationWizard({
                         requires Tier 2+ (unless granted by Type/Focus or GM override).
                       </div>
                     )}
+                    {(() => {
+                      const candidateBgSkills = [
+                        genreSkill1,
+                        genreSkill2,
+                        useSkillTrade ? bonusGenreSkill : '',
+                        descriptorSkillChoice,
+                        secondaryDescSkillChoice,
+                        selectedSpecies?.skill ?? '',
+                        speciesSkillChoice,
+                      ]
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const uniqueBgSkills = [...new Set(candidateBgSkills)];
+                      if (uniqueBgSkills.length === 0) return null;
+                      return (
+                        <label className="block space-y-1 pt-1">
+                          <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                            Background Skill (OG-CRD Core Character)
+                          </span>
+                          <select
+                            value={backgroundSkillName}
+                            onChange={(e) => setBackgroundSkillName(e.target.value)}
+                            className={inputCls}
+                          >
+                            <option value="">None selected…</option>
+                            {uniqueBgSkills.map((sk) => (
+                              <option key={sk} value={sk}>
+                                {sk}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    })()}
                     <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer pt-1">
                       <input
                         type="checkbox"
@@ -1565,6 +1683,16 @@ export function CharacterCreationWizard({
                         (selectedDescriptor?.equipment?.length ?? 0)}{' '}
                       items)
                     </label>
+                    {includeStartingGear && previewCharacter && (
+                      <div className="text-[10px] text-zinc-500 pl-5">
+                        Auto-sorted: {previewCharacter.inventory.weapons.length} weapon
+                        {previewCharacter.inventory.weapons.length === 1 ? '' : 's'},{' '}
+                        {previewCharacter.inventory.armor.length} armor,{' '}
+                        {previewCharacter.inventory.shields.length} shield
+                        {previewCharacter.inventory.shields.length === 1 ? '' : 's'},{' '}
+                        {previewCharacter.inventory.gear.length} gear
+                      </div>
+                    )}
                   </div>
                 </div>
 

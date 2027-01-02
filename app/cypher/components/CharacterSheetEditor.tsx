@@ -28,6 +28,7 @@ import {
 import {
   applyDescriptorToCharacter,
   applySpeciesToCharacter,
+  applyTypeToCharacter,
   catalogAbilityToCharacterAbility,
   catalogArtifactToArtifactItem,
   catalogCypherToCypherItem,
@@ -978,7 +979,7 @@ export function CharacterSheetEditor({
           characterGenre={form.genre}
           defaultApplyModifiers={isNew}
           onClose={() => setPickerKind(null)}
-          onSelectDescriptor={(desc, applyModifiers) => {
+          onSelectDescriptor={(desc, applyModifiers, opts) => {
             if (applyModifiers) {
               setForm((prev) => {
                 const prevRef = prev.sentence.descriptor;
@@ -994,8 +995,11 @@ export function CharacterSheetEditor({
                       ))
                     : undefined;
                 return applyDescriptorToCharacter(prev, desc, {
+                  chosenPoolStat: opts?.chosenPoolStat,
+                  chosenSkill: opts?.chosenSkill,
                   crdPack: crdPack ?? undefined,
                   previousDescriptor,
+                  previousDescriptorRef: prevRef,
                 });
               });
             } else {
@@ -1015,9 +1019,24 @@ export function CharacterSheetEditor({
               }));
             }
           }}
-          onSelectSpecies={(sp, applyModifiers) => {
+          onSelectSpecies={(sp, applyModifiers, opts) => {
             if (applyModifiers) {
-              setForm((prev) => applySpeciesToCharacter(prev, sp, { crdPack }));
+              setForm((prev) => {
+                const prevSpRef = prev.sentence.species;
+                const previousSpecies =
+                  prevSpRef?.name?.trim()
+                    ? (crdPack?.species.find((s) => s.id === prevSpRef.id) ??
+                      crdPack?.species.find(
+                        (s) => s.name.trim().toLowerCase() === prevSpRef.name.trim().toLowerCase()
+                      ))
+                    : undefined;
+                return applySpeciesToCharacter(prev, sp, {
+                  chosenSkill: opts?.chosenSkill,
+                  crdPack,
+                  previousSpecies,
+                  previousSpeciesRef: prevSpRef,
+                });
+              });
             } else {
               setForm((prev) => ({
                 ...prev,
@@ -1033,40 +1052,53 @@ export function CharacterSheetEditor({
               }));
             }
           }}
-          onSelectType={(tp, applyModifiers) => {
-            setForm((prev) => ({
-              ...prev,
-              proficiencies: applyModifiers
-                ? [...new Set([...prev.proficiencies, ...tp.proficiencies])]
-                : prev.proficiencies,
-              cypherLimit:
-                applyModifiers && tp.cypherLimit
-                  ? Math.max(prev.cypherLimit, tp.cypherLimit)
-                  : prev.cypherLimit,
-              wounds: applyModifiers
-                ? {
-                    ...prev.wounds,
-                    minor: {
-                      ...prev.wounds.minor,
-                      max: Math.max(prev.wounds.minor.max, 3 + (tp.woundsBonus.minor || 0)),
-                    },
-                    moderate: {
-                      ...prev.wounds.moderate,
-                      max: Math.max(prev.wounds.moderate.max, 3 + (tp.woundsBonus.moderate || 0)),
-                    },
-                  }
-                : prev.wounds,
-              sentence: {
-                ...prev.sentence,
-                type: {
-                  id: tp.id,
-                  name: tp.name,
-                  summary: tp.summary,
-                  sourcePack: tp.sourcePack,
-                  ...(tp.conversionNotes ? { conversionNotes: tp.conversionNotes } : {}),
+          onSelectType={(tp, applyModifiers, opts) => {
+            if (applyModifiers) {
+              setForm((prev) => {
+                const prevTypeRef = prev.sentence.type;
+                const previousType =
+                  prevTypeRef?.name?.trim()
+                    ? (crdPack?.types.find((t) => t.id === prevTypeRef.id) ??
+                      csrdPack?.types.find((t) => t.id === prevTypeRef.id) ??
+                      crdPack?.types.find(
+                        (t) => t.name.trim().toLowerCase() === prevTypeRef.name.trim().toLowerCase()
+                      ) ??
+                      csrdPack?.types.find(
+                        (t) => t.name.trim().toLowerCase() === prevTypeRef.name.trim().toLowerCase()
+                      ))
+                    : undefined;
+                const prevSpRef = prev.sentence.species;
+                const previousSpecies =
+                  prevSpRef?.name?.trim()
+                    ? (crdPack?.species.find((s) => s.id === prevSpRef.id) ??
+                      crdPack?.species.find(
+                        (s) => s.name.trim().toLowerCase() === prevSpRef.name.trim().toLowerCase()
+                      ))
+                    : undefined;
+                return applyTypeToCharacter(prev, tp, {
+                  previousType,
+                  previousSpecies,
+                  chosenEdgeStat: opts?.chosenEdgeStat,
+                  applyStatsAndAbilities: isNew || Boolean(previousType),
+                  crdPack,
+                  csrdPack,
+                });
+              });
+            } else {
+              setForm((prev) => ({
+                ...prev,
+                sentence: {
+                  ...prev.sentence,
+                  type: {
+                    id: tp.id,
+                    name: tp.name,
+                    summary: tp.summary,
+                    sourcePack: tp.sourcePack,
+                    ...(tp.conversionNotes ? { conversionNotes: tp.conversionNotes } : {}),
+                  },
                 },
-              },
-            }));
+              }));
+            }
           }}
           onSelectFocus={(fc) => {
             setForm((prev) => ({

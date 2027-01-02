@@ -81,6 +81,7 @@ import { AdvancementModal } from './AdvancementModal';
 import { FocusTreeModal } from './FocusTreeModal';
 import { PendingGmTasksPanel } from './sheet/PendingGmTasksPanel';
 import { CounterBox } from './sheet/CounterBox';
+import { ArcsAndDowntimePanel } from './sheet/ArcsAndDowntimePanel';
 import { FollowersAndNotesPanel } from './sheet/FollowersAndNotesPanel';
 import {
   RecoveryResultModal,
@@ -1875,6 +1876,14 @@ export function CharacterSheetView({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className="font-bold text-zinc-100">{s.name}</span>
+                          {s.isBackgroundSkill && (
+                            <span
+                              className="text-[9px] px-1 py-0.5 rounded bg-sky-950/60 border border-sky-700/60 text-sky-300 font-bold uppercase"
+                              title="Background Skill (OG-CRD 2026 Core Character)"
+                            >
+                              BG
+                            </span>
+                          )}
                           {isRelevant && (
                             <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-200 font-bold uppercase">
                               Suggested
@@ -3052,6 +3061,14 @@ export function CharacterSheetView({
       </div>
 
       {/* Followers & Notes */}
+      <ArcsAndDowntimePanel
+        character={character}
+        crdRefPack={crdRefPack}
+        onUpdate={onUpdate}
+        onLogRoll={onLogRoll}
+        onFlashNotice={flashNotice}
+      />
+
       <FollowersAndNotesPanel character={character} />
       </div>
 

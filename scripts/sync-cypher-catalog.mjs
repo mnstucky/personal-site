@@ -127,20 +127,42 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
   if (/^reaction$/i.test(lastSentence)) {
     return { actionType: 'reaction', actionText: 'Reaction' };
   }
+  // Mixed / multi-mode timing declarations (preserve exact text for players)
+  if (/^last action\b/i.test(lastSentence)) {
+    return { actionType: 'last_action', actionText: cleanText(lastSentence) };
+  }
+  if (/^first action\b/i.test(lastSentence)) {
+    return { actionType: 'first_action', actionText: cleanText(lastSentence) };
+  }
+  if (/^action\s+(?:or|to\s+[^;]+;)\s*last action\b/i.test(lastSentence) || /^action;\s*last action\b/i.test(lastSentence)) {
+    return { actionType: 'last_action', actionText: cleanText(lastSentence) };
+  }
+  if (/^action\s+or\s+enabler$/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: 'Action or enabler' };
+  }
+  if (/^enabler\b[^.]*;\s*action\b/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: cleanText(lastSentence) };
+  }
   if (/^action;\s*enabler\b/i.test(lastSentence)) {
-    return { actionType: 'action', actionText: lastSentence };
+    return { actionType: 'action', actionText: cleanText(lastSentence) };
   }
   if (/^action\s+to\s+initiate\b/i.test(lastSentence)) {
-    return { actionType: 'action', actionText: 'Action to initiate' };
+    return { actionType: 'action', actionText: cleanText(lastSentence) };
+  }
+  if (/^one\s+or\s+more\s+actions?\s+to\s+initiate\b/i.test(lastSentence)) {
+    return { actionType: 'action', actionText: cleanText(lastSentence) };
   }
   if (/^action$/i.test(lastSentence)) {
     return { actionType: 'action', actionText: 'Action' };
   }
   if (
-    /^(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i.test(
+    /^(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare|build|brew|explore)\b/i.test(
       lastSentence
     )
   ) {
+    return { actionType: 'extended', actionText: cleanText(lastSentence) };
+  }
+  if (/^(?:ten-hour|one-hour|ten-minute)\s+recovery\s+to\s+initiate\b/i.test(lastSentence)) {
     return { actionType: 'extended', actionText: cleanText(lastSentence) };
   }
   if (/^part of (?:the |your )?action$/i.test(lastSentence)) {
@@ -149,17 +171,24 @@ function parseAbilityActionTiming(effectsText, explicitAction) {
 
   // Fallback heuristics for abilities whose timing sits mid-paragraph
   if (
-    /\b(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i.test(
+    /\b(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare|build|brew|explore)\b/i.test(
       tail
     )
   ) {
     const m = tail.match(
-      /\b(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare)\b/i
+      /\b(?:action\s+to\s+initiate;\s*)?(?:one|two|three|five|ten|fifteen|thirty|\d+)\s+(?:minutes?|hours?|days?)\s+to\s+(?:initiate|activate|complete|perform|cast|prepare|build|brew|explore)\b/i
     );
+    return { actionType: 'extended', actionText: m ? cleanText(m[0]) : 'Extended' };
+  }
+  if (/\b(?:ten-hour|one-hour|ten-minute)\s+recovery\s+to\s+initiate\b/i.test(tail)) {
+    const m = tail.match(/\b(?:ten-hour|one-hour|ten-minute)\s+recovery\s+to\s+initiate\b/i);
     return { actionType: 'extended', actionText: m ? cleanText(m[0]) : 'Extended' };
   }
   if (/\bAction to initiate\b/i.test(tail)) {
     return { actionType: 'action', actionText: 'Action to initiate' };
+  }
+  if (/\bOne\s+or\s+more\s+actions?\s+to\s+initiate\b/i.test(tail)) {
+    return { actionType: 'action', actionText: 'One or more actions to initiate' };
   }
   if (/\bReaction\b/i.test(tail)) {
     return { actionType: 'reaction', actionText: 'Reaction' };
@@ -263,7 +292,7 @@ function buildOgCrdCatalog(jsSource) {
   const ctx = { localStorage: { getItem: () => null }, window: {}, document: {} };
   vm.createContext(ctx);
   vm.runInContext(
-    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList, cypherList, genreList, powershiftList, playerintrusionList, gmintrusionList, tableList, glossaryList, differenceList, arcideasList };`,
+    `${dataPart}\nthis._export = { version, updated, skillList, descriptorList, speciesList, typeList, focusList, abilityList, cypherList, genreList, powershiftList, playerintrusionList, gmintrusionList, minoreffectsList, majoreffectsList, specialdamageList, modificationList, resourceList, characteristicList, tableList, glossaryList, differenceList, arcideasList };`,
     ctx
   );
 
@@ -568,19 +597,51 @@ function buildOgCrdCatalog(jsSource) {
       else if (/\bstandard\b/i.test(woundsText)) woundPacing = 'standard';
     }
     const idSlug = subgenre ? `${slugify(genreName)}_${slugify(subgenre)}` : slugify(genreName);
+    const characterBlocks = [
+      ...extractTextBlocks(g.character),
+      ...extractTextBlocks(g.characters),
+    ];
+    const speciesOptions = Array.isArray(g.speciesoptions)
+      ? g.speciesoptions.map(cleanText).filter(Boolean)
+      : [];
+    const typeOptions = Array.isArray(g.typeoptions)
+      ? g.typeoptions.map(cleanText).filter(Boolean)
+      : [];
+    const equipmentBlocks = extractTextBlocks(g.equipment);
+    const equipmentTable = g.equipmenttable ? cleanText(g.equipmenttable) : undefined;
+    const manifestCyphers = g.manifestcyphers
+      ? extractTextBlocks(g.manifestcyphers).join(' ')
+      : undefined;
+    const backgroundOptions = extractTextBlocks(g.backgroundoptions);
+    const alertObj =
+      g.alert && (g.alert.name || g.alert.description)
+        ? {
+            name: cleanText(g.alert.name ?? ''),
+            description: extractTextBlocks(g.alert.description).join(' '),
+          }
+        : undefined;
+
     return {
       id: idSlug.replace(/-/g, '_'),
       genre: genreName,
       ...(subgenre ? { subgenre } : {}),
       summary: extractTextBlocks(g.summary).join(' '),
       touchstones: extractTextBlocks(g.touchstones),
+      ...(characterBlocks.length > 0 ? { character: characterBlocks } : {}),
       ...(g.skills ? { skills: extractTextBlocks(g.skills).join(' ') } : {}),
       skillsOptions: extractTextBlocks(g.skillsoptions),
       ...(g.species ? { species: extractTextBlocks(g.species).join(' ') } : {}),
+      ...(speciesOptions.length > 0 ? { speciesOptions } : {}),
       ...(g.type ? { types: extractTextBlocks(g.type).join(' ') } : {}),
+      ...(typeOptions.length > 0 ? { typeOptions } : {}),
       ...(g.focus ? { focus: extractTextBlocks(g.focus).join(' ') } : {}),
       focusOptions: extractTextBlocks(g.focusoptions),
       ...(g.currency ? { currency: extractTextBlocks(g.currency).join(' ') } : {}),
+      ...(equipmentBlocks.length > 0 ? { equipment: equipmentBlocks } : {}),
+      ...(equipmentTable ? { equipmentTable } : {}),
+      ...(manifestCyphers ? { manifestCyphers } : {}),
+      ...(backgroundOptions.length > 0 ? { backgroundOptions } : {}),
+      ...(alertObj ? { alert: alertObj } : {}),
       ...(woundsText ? { wounds: woundsText } : {}),
       ...(woundPacing ? { woundPacing } : {}),
       ...(g.advancement ? { advancement: extractTextBlocks(g.advancement).join(' ') } : {}),
@@ -607,6 +668,33 @@ function buildOgCrdCatalog(jsSource) {
     }))
     .filter((entry) => entry.term);
 
+  const minorEffects = mapNamed(raw.minoreffectsList);
+  const majorEffects = mapNamed(raw.majoreffectsList);
+  const specialDamage = mapNamed(raw.specialdamageList);
+  const modifications = (Array.isArray(raw.modificationList) ? raw.modificationList : [])
+    .map((m) => ({
+      name: cleanText(m.name ?? ''),
+      items: extractTextBlocks(m.description),
+    }))
+    .filter((m) => m.name);
+  const resourceActivities = (Array.isArray(raw.resourceList) ? raw.resourceList : [])
+    .map((r) => ({
+      name: cleanText(r.name ?? ''),
+      cost: Number(r.cost ?? 0),
+      ...(r.plus ? { plus: true } : {}),
+      description: extractTextBlocks(r.description).join(' '),
+      ...(r.sidebar ? { sidebar: extractTextBlocks(r.sidebar) } : {}),
+    }))
+    .filter((r) => r.name);
+  const characteristics = (Array.isArray(raw.characteristicList) ? raw.characteristicList : [])
+    .map((c) => ({
+      term: cleanText(c.dt ?? ''),
+      description: extractTextBlocks(c.dd),
+      ...(c.sidebar ? { sidebar: extractTextBlocks(c.sidebar) } : {}),
+      ref: cleanRef(c.ref),
+    }))
+    .filter((c) => c.term);
+
   const reference = {
     schemaVersion: 'og-crd-reference-v1',
     sourcePack: 'crd_2026',
@@ -621,6 +709,12 @@ function buildOgCrdCatalog(jsSource) {
     powerShifts: mapNamed(raw.powershiftList),
     playerIntrusions: mapNamed(raw.playerintrusionList),
     gmIntrusions: extractTextBlocks(raw.gmintrusionList),
+    minorEffects,
+    majorEffects,
+    specialDamage,
+    modifications,
+    resourceActivities,
+    characteristics,
     tables,
     glossary,
     differences: mapNamed(raw.differenceList),
@@ -1092,6 +1186,35 @@ function buildOgCsrdCatalog(html, crdCyphers = []) {
       ...(conversionNotes.length > 0 ? { conversionNotes } : {}),
       ref: refMatches,
     });
+  }
+
+  // Normalize ability reference casing across types, flavors, and foci to match canonical ability names
+  const canonicalAbilityName = new Map();
+  for (const ab of abilities) {
+    const key = ab.name.trim().toLowerCase();
+    if (!canonicalAbilityName.has(key)) {
+      canonicalAbilityName.set(key, ab.name);
+    }
+  }
+  const normalizeRefName = (name) => canonicalAbilityName.get(name.trim().toLowerCase()) ?? name;
+  for (const t of types) {
+    for (const tierKey of Object.keys(t.tierAbilities ?? {})) {
+      t.tierAbilities[tierKey] = t.tierAbilities[tierKey].map(normalizeRefName);
+    }
+  }
+  for (const fl of flavors) {
+    for (const tierKey of Object.keys(fl.tiers ?? {})) {
+      fl.tiers[tierKey] = fl.tiers[tierKey].map(normalizeRefName);
+    }
+  }
+  for (const f of foci) {
+    for (const tr of f.tiers ?? []) {
+      tr.abilities = tr.abilities.map((ab) => ({
+        ...ab,
+        name: normalizeRefName(ab.name),
+        ...(ab.alternatives ? { alternatives: ab.alternatives.map(normalizeRefName) } : {}),
+      }));
+    }
   }
 
   const cyphers = parseCsrdCyphers(html, crdCyphers);

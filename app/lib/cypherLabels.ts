@@ -19,11 +19,18 @@ import type {
 
 export const GENRE_OPTIONS: Array<{ id: GenreId; label: string }> = [
   { id: 'real_world', label: 'Real World / Modern' },
+  { id: 'real_world_espionage', label: 'Real World / Espionage' },
+  { id: 'real_world_crime_thriller', label: 'Real World / Crime Thriller' },
+  { id: 'real_world_action_and_adventure', label: 'Real World / Action & Adventure' },
+  { id: 'real_world_rescue', label: 'Real World / Rescue' },
+  { id: 'real_world_historical', label: 'Real World / Historical' },
+  { id: 'real_world_horror', label: 'Real World / Horror' },
   { id: 'real_world_magic', label: "Real World / …and there's Magic" },
   { id: 'fantasy', label: 'Fantasy (General)' },
   { id: 'fantasy_dungeon', label: 'Fantasy / Dungeon Fantasy' },
   { id: 'fantasy_swords_sorcery', label: 'Fantasy / Swords & Sorcery' },
   { id: 'fantasy_epic', label: 'Fantasy / Epic Fantasy' },
+  { id: 'science_fiction', label: 'Science Fiction (General)' },
   { id: 'hard_sci_fi', label: 'Hard Sci-Fi' },
   { id: 'space_opera', label: 'Space Opera' },
   { id: 'postapocalypse', label: 'Postapocalypse' },

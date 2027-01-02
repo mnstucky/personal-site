@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CypherCharacter,
   GmModifier,
@@ -9,6 +9,8 @@ import {
   NpcTarget,
   StatName,
 } from '../../types/cypher';
+import type { OgCrdReferencePack } from '../../types/cypherCatalog';
+import { loadOgCrdReference } from '../../lib/cypherCatalogLoader';
 import {
   GM_TASK_TYPE_META,
   PRESET_GM_MODIFIERS,
@@ -18,6 +20,7 @@ import {
   gmModifierToEaseSteps,
   makeId,
 } from '../../lib/cypherRules';
+import { useCypherCatalog } from '../hooks/useCypherCatalog';
 import { STAT_META } from '../constants';
 import { ModalShell } from './ui/ModalShell';
 
@@ -97,6 +100,23 @@ export function GmTaskModal({
   );
   const [intrusionDescription, setIntrusionDescription] = useState('');
   const [intrusionAwardXp, setIntrusionAwardXp] = useState(true);
+  const [refPack, setRefPack] = useState<OgCrdReferencePack | null>(null);
+  const { crdPack } = useCypherCatalog(false);
+
+  useEffect(() => {
+    if (tab !== 'intrusion' || refPack) return;
+    let active = true;
+    loadOgCrdReference()
+      .then((pack) => {
+        if (active) setRefPack(pack);
+      })
+      .catch(() => {
+        // Non-fatal: GM can still enter custom intrusion text
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, refPack]);
 
   const isInitiative = taskType === 'initiative';
   const selectableNpcs = npcs.filter((n) => n.kind === 'npc');
@@ -697,6 +717,65 @@ export function GmTaskModal({
               />
               Award 1 XP to target PC &amp; 1 XP to chosen ally (uncheck for natural 1 intrusion)
             </label>
+
+            {(() => {
+              const targetPc = characters.find((c) => c.id === intrusionTargetId);
+              const focusRef = targetPc?.sentence.focus;
+              const matchedFocus =
+                focusRef && crdPack
+                  ? (crdPack.foci.find((f) => f.id === focusRef.id) ??
+                    crdPack.foci.find(
+                      (f) => f.name.trim().toLowerCase() === focusRef.name.trim().toLowerCase()
+                    ))
+                  : undefined;
+              const focusGmis = matchedFocus?.gmIntrusions ?? [];
+              const generalGmis = refPack?.gmIntrusions ?? [];
+              if (focusGmis.length === 0 && generalGmis.length === 0) return null;
+              return (
+                <div className="space-y-2">
+                  {focusGmis.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] uppercase tracking-widest text-violet-300 font-bold">
+                        {matchedFocus!.name} Intrusions
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {focusGmis.map((gi, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setIntrusionDescription(gi)}
+                            title={gi}
+                            className="text-left px-2 py-1 rounded bg-violet-950/40 border border-violet-800/70 hover:border-violet-400 text-[10px] text-violet-200 line-clamp-1 max-w-full"
+                          >
+                            {gi.length > 84 ? `${gi.slice(0, 84)}…` : gi}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {generalGmis.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] uppercase tracking-widest text-zinc-400 font-bold">
+                        General OG-CRD Intrusions
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {generalGmis.map((gi, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setIntrusionDescription(gi)}
+                            title={gi}
+                            className="text-left px-2 py-1 rounded bg-zinc-950/80 border border-zinc-800 hover:border-red-500/60 text-[10px] text-zinc-300 line-clamp-1 max-w-full"
+                          >
+                            {gi.length > 84 ? `${gi.slice(0, 84)}…` : gi}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <textarea
               rows={3}

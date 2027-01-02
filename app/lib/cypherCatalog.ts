@@ -1,17 +1,23 @@
 import {
   AbilityActionTiming,
   AbilityActionType,
+  ArmorItem,
   ArtifactItem,
   CharacterAbility,
+  CharacterOptionRef,
   CypherCharacter,
   CypherItem,
   CypherPowerTier,
   GearItem,
   GenreId,
   ProficiencyCategory,
+  ShieldItem,
   SkillEntry,
   StatName,
   Tier,
+  WeaponItem,
+  WeaponTrait,
+  WeaponWeight,
 } from '../types/cypher';
 import {
   ArtifactQuirkEntry,
@@ -44,11 +50,18 @@ import { extractAbilityMechanicsFromText } from './cypherMechanics';
 
 const GENRE_MATCH_KEYWORDS: Record<string, string[]> = {
   real_world: ['real world', 'historical', 'modern', 'crime', 'spy', 'any genre'],
+  real_world_espionage: ['espionage', 'spy', 'real world', 'modern', 'crime', 'any genre'],
+  real_world_crime_thriller: ['crime thriller', 'crime', 'real world', 'modern', 'any genre'],
+  real_world_action_and_adventure: ['action and adventure', 'action', 'adventure', 'real world', 'modern', 'any genre'],
+  real_world_rescue: ['rescue', 'real world', 'modern', 'any genre'],
+  real_world_historical: ['historical', 'real world', 'any genre'],
+  real_world_horror: ['horror', 'real world', 'modern', 'any genre'],
   real_world_magic: ['real world', 'modern', 'fantasy', 'magic', 'any genre'],
   fantasy: ['fantasy', 'dungeon fantasy', 'swords & sorcery', 'epic fantasy', 'any genre'],
   fantasy_dungeon: ['dungeon fantasy', 'fantasy', 'any genre'],
   fantasy_swords_sorcery: ['swords & sorcery', 'fantasy', 'any genre'],
   fantasy_epic: ['epic fantasy', 'fantasy', 'any genre'],
+  science_fiction: ['science fiction', 'hard science fiction', 'space opera', 'sci-fi', 'any genre'],
   hard_sci_fi: ['hard science fiction', 'science fiction', 'sci-fi', 'any genre'],
   space_opera: ['space opera', 'science fiction', 'sci-fi', 'any genre'],
   postapocalypse: ['postapocalypse', 'survivor', 'any genre'],
@@ -353,6 +366,169 @@ function mergeProficiencies(
 // Apply Individual Catalog Options onto an Existing Character (for Edit Mode)
 // ============================================================================
 
+function revertPoolStat(
+  stats: CypherCharacter['stats'],
+  stat: StatName,
+  delta: number
+) {
+  if (delta === 0) return;
+  stats[stat].maxPool = Math.max(1, stats[stat].maxPool - delta);
+  stats[stat].currentPool = Math.max(
+    0,
+    Math.min(stats[stat].maxPool, stats[stat].currentPool - delta)
+  );
+}
+
+/**
+ * Classifies starting equipment text lines (from OG-CRD Types / Foci) into
+ * structured Weapons, Armor, Shields, and remaining general Gear.
+ */
+export function parseStartingEquipmentToInventory(rawItems: string[]): {
+  weapons: WeaponItem[];
+  armor: ArmorItem[];
+  shields: ShieldItem[];
+  gear: GearItem[];
+} {
+  const weapons: WeaponItem[] = [];
+  const armor: ArmorItem[] = [];
+  const shields: ShieldItem[] = [];
+  const gear: GearItem[] = [];
+
+  for (const raw of rawItems) {
+    const name = raw.trim();
+    if (!name) continue;
+    const lower = name.toLowerCase();
+
+    // Skip bundle/currency/clothing prose items
+    if (
+      /\b(currency|appropriate clothing|backpack|bedroll|rope|torch|rations|waterskin|tinderbox|spellbook|matchsticks|pipe|pouch|spikes|disguise kit|healer'?s kit|tool\s*kit|medkit|communicator|flashlight|binoculars|smartphone|notebook|pen|ink|book|journal|amulet|charm|talisman|holy symbol|arrows|bolts|ammunition|bullets|ammo)\b/i.test(
+        lower
+      ) &&
+      !/\b(bow|crossbow|pistol|rifle|shotgun|gun|sword|axe|dagger|knife|spear|staff|armor|chainmail|plate|leather|shield)\b/i.test(
+        lower
+      )
+    ) {
+      gear.push(makeGearFromText(name));
+      continue;
+    }
+
+    // Shields
+    if (/\bshields?\b/i.test(lower) && !/\b(energy|force)\s+shield\s+generator\b/i.test(lower)) {
+      shields.push({
+        id: makeId('shd'),
+        name,
+        status: 'intact',
+        wounds: { minor: 0, moderate: 0, major: 0 },
+        equipped: true,
+      });
+      continue;
+    }
+
+    // Armor
+    if (
+      /\b(full plate|plate armor|heavy armor|powered armor)\b/i.test(lower)
+    ) {
+      armor.push({
+        id: makeId('arm'),
+        name,
+        weight: 'heavy',
+        blockModifier: 3,
+        dodgePenalty: 3,
+        reducesWoundSeverity: false,
+        equipped: true,
+      });
+      continue;
+    }
+    if (
+      /\b(chainmail|chain mail|scale mail|breastplate|medium armor|brigandine|riot armor|tactical armor|kevlar vest)\b/i.test(
+        lower
+      )
+    ) {
+      armor.push({
+        id: makeId('arm'),
+        name,
+        weight: 'medium',
+        blockModifier: 2,
+        dodgePenalty: 2,
+        reducesWoundSeverity: false,
+        equipped: true,
+      });
+      continue;
+    }
+    if (
+      /\b(leather armor|padded armor|studded leather|light armor|hide armor|bulletproof vest|armored jacket|environmental suit|space suit|vacuum suit)\b/i.test(
+        lower
+      )
+    ) {
+      armor.push({
+        id: makeId('arm'),
+        name,
+        weight: 'light',
+        blockModifier: 1,
+        dodgePenalty: 1,
+        reducesWoundSeverity: false,
+        equipped: true,
+      });
+      continue;
+    }
+
+    // Weapons (Heavy / Medium / Light)
+    const heavyWeaponRe =
+      /\b(greatsword|greataxe|greatclub|halberd|glaive|heavy crossbow|longbow|sniper rifle|assault rifle|battle rifle|laser rifle|plasma rifle|pulse rifle|rifle|shotgun|rocket launcher|heavy weapon|chainsaw|maul|warhammer|polearm|pike)\b/i;
+    const mediumWeaponRe =
+      /\b(broadsword|longsword|battleaxe|battle axe|war axe|morningstar|flail|mace|rapier|scimitar|katana|saber|sabre|quarterstaff|spear|trident|javelin|crossbow|shortbow|bow|handgun|pistol|revolver|sidearm|blaster|phaser|submachine gun|smg|sawed-off|sword|axe|club|hammer|baton|nightstick)\b/i;
+    const lightWeaponRe =
+      /\b(dagger|knife|handaxe|hatchet|dart|sling|brass knuckles|knuckles|small handgun|derringer|pocket pistol|shuriken|whip|shiv|scalpel|stiletto|dirk|kukri|crowbar)\b/i;
+
+    // Exclude "sawed-off shotgun" from heavy by testing medium before heavy when sawed-off is present
+    let weight: WeaponWeight | null = null;
+    if (/\bsawed-off\b/i.test(lower)) {
+      weight = 'medium';
+    } else if (heavyWeaponRe.test(lower)) {
+      weight = 'heavy';
+    } else if (lightWeaponRe.test(lower)) {
+      weight = 'light';
+    } else if (mediumWeaponRe.test(lower)) {
+      weight = 'medium';
+    }
+
+    if (weight && !/\b(box of|case of|pack of|sheath|holster|belt|quiver|case)\b/i.test(lower)) {
+      const traits: WeaponTrait[] = [];
+      const isGun = /\b(gun|pistol|revolver|rifle|shotgun|sidearm|smg|blaster|phaser|derringer|firearm)\b/i.test(
+        lower
+      );
+      const isRanged =
+        isGun ||
+        /\b(bow|crossbow|dart|sling|shuriken|rocket|launcher|spear-gun)\b/i.test(lower);
+      traits.push(isRanged ? 'ranged' : 'melee');
+      if (isGun) traits.push('gun');
+      if (/\b(sword|axe|dagger|knife|halberd|glaive|rapier|scimitar|katana|saber|sabre|hatchet|shiv|scalpel|stiletto|dirk|kukri)\b/i.test(lower)) {
+        traits.push('bladed');
+      } else if (/\b(club|hammer|mace|staff|quarterstaff|morningstar|flail|baton|nightstick|knuckles|maul|crowbar)\b/i.test(lower)) {
+        traits.push('bashing');
+      }
+      if (/\b(javelin|dagger|knife|handaxe|hatchet|dart|shuriken)\b/i.test(lower)) {
+        traits.push('thrown');
+      }
+      weapons.push({
+        id: makeId('wpn'),
+        name,
+        weight,
+        traits,
+        baseDamage: weight === 'heavy' ? 6 : weight === 'medium' ? 4 : 2,
+        range: isRanged ? (weight === 'heavy' ? 'Long' : 'Short') : 'Immediate',
+        equipped: true,
+        quantity: 1,
+      });
+      continue;
+    }
+
+    gear.push(makeGearFromText(name));
+  }
+
+  return { weapons, armor, shields, gear };
+}
+
 export function applyDescriptorToCharacter(
   character: CypherCharacter,
   descriptor: CatalogDescriptor,
@@ -362,6 +538,7 @@ export function applyDescriptorToCharacter(
     isSecondary?: boolean;
     crdPack?: CypherCatalogPack;
     previousDescriptor?: CatalogDescriptor;
+    previousDescriptorRef?: CharacterOptionRef;
   }
 ): CypherCharacter {
   const nextStats = {
@@ -376,34 +553,32 @@ export function applyDescriptorToCharacter(
 
   // Revert previous descriptor's deterministic bonuses when swapping in Edit Mode
   const prevDesc = options?.previousDescriptor;
+  const prevRef =
+    options?.previousDescriptorRef ??
+    (options?.isSecondary ? character.sentence.secondaryDescriptor : character.sentence.descriptor);
   if (prevDesc) {
     if (prevDesc.poolBonus.kind === 'single' && prevDesc.poolBonus.stats?.[0]) {
-      const stat = prevDesc.poolBonus.stats[0];
-      const amt = prevDesc.poolBonus.amount ?? 2;
-      nextStats[stat].maxPool = Math.max(1, nextStats[stat].maxPool - amt);
-      nextStats[stat].currentPool = Math.max(
-        0,
-        Math.min(nextStats[stat].maxPool, nextStats[stat].currentPool - amt)
-      );
+      revertPoolStat(nextStats, prevDesc.poolBonus.stats[0], prevDesc.poolBonus.amount ?? 2);
+    } else if (prevDesc.poolBonus.kind === 'choice' && prevDesc.poolBonus.stats?.length) {
+      const prevStat =
+        prevRef?.chosenPoolStat && prevDesc.poolBonus.stats.includes(prevRef.chosenPoolStat)
+          ? prevRef.chosenPoolStat
+          : prevDesc.poolBonus.stats[0];
+      revertPoolStat(nextStats, prevStat, prevDesc.poolBonus.amount ?? 2);
     } else if (prevDesc.poolBonus.kind === 'modifiers' && prevDesc.poolBonus.modifiers) {
       for (const stat of ['might', 'speed', 'intellect'] as StatName[]) {
-        const delta = prevDesc.poolBonus.modifiers[stat] ?? 0;
-        if (delta !== 0) {
-          nextStats[stat].maxPool = Math.max(1, nextStats[stat].maxPool - delta);
-          nextStats[stat].currentPool = Math.max(
-            0,
-            Math.min(nextStats[stat].maxPool, nextStats[stat].currentPool - delta)
-          );
-        }
+        revertPoolStat(nextStats, stat, prevDesc.poolBonus.modifiers[stat] ?? 0);
       }
     }
     if (prevDesc.recoveryBonus) {
       nextRecoveryBonus = Math.max(0, nextRecoveryBonus - prevDesc.recoveryBonus);
     }
     const prevSkillNames = new Set(
-      [...(prevDesc.skills ?? []), ...(prevDesc.inabilities ?? [])].map((s) =>
-        s.trim().toLowerCase()
-      )
+      [
+        ...(prevDesc.skills ?? []),
+        ...(prevDesc.inabilities ?? []),
+        ...(prevRef?.chosenSkill ? [prevRef.chosenSkill] : []),
+      ].map((s) => s.trim().toLowerCase())
     );
     if (prevSkillNames.size > 0) {
       nextSkills = nextSkills.filter((sk) => !prevSkillNames.has(sk.name.trim().toLowerCase()));
@@ -414,14 +589,20 @@ export function applyDescriptorToCharacter(
     }
   }
 
+  let appliedPoolStat: StatName | undefined;
   if (descriptor.poolBonus.kind === 'single' && descriptor.poolBonus.stats?.[0]) {
     const stat = descriptor.poolBonus.stats[0];
     const amt = descriptor.poolBonus.amount ?? 2;
+    appliedPoolStat = stat;
     nextStats[stat].maxPool += amt;
     nextStats[stat].currentPool += amt;
   } else if (descriptor.poolBonus.kind === 'choice' && descriptor.poolBonus.stats?.length) {
-    const stat = options?.chosenPoolStat ?? descriptor.poolBonus.stats[0];
+    const stat =
+      options?.chosenPoolStat && descriptor.poolBonus.stats.includes(options.chosenPoolStat)
+        ? options.chosenPoolStat
+        : descriptor.poolBonus.stats[0];
     const amt = descriptor.poolBonus.amount ?? 2;
+    appliedPoolStat = stat;
     nextStats[stat].maxPool += amt;
     nextStats[stat].currentPool += amt;
   } else if (descriptor.poolBonus.kind === 'modifiers' && descriptor.poolBonus.modifiers) {
@@ -437,7 +618,11 @@ export function applyDescriptorToCharacter(
   const pushUniqueDescSkill = (raw: string, level: SkillEntry['level']) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
-    if (nextSkills.some((s) => s.name.trim().toLowerCase() === trimmed.toLowerCase() && s.level === level)) {
+    if (
+      nextSkills.some(
+        (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase() && s.level === level
+      )
+    ) {
       return;
     }
     const flags = options?.crdPack
@@ -452,8 +637,13 @@ export function applyDescriptorToCharacter(
     });
   };
 
-  if (options?.chosenSkill?.trim()) {
-    pushUniqueDescSkill(options.chosenSkill, 'trained');
+  const appliedSkill =
+    options?.chosenSkill?.trim() ||
+    (descriptor.skillChoices && descriptor.skillChoices.length > 0
+      ? descriptor.skillChoices[0]
+      : undefined);
+  if (appliedSkill) {
+    pushUniqueDescSkill(appliedSkill, 'trained');
   }
   if (descriptor.skills?.length) {
     for (const s of descriptor.skills) {
@@ -505,13 +695,15 @@ export function applyDescriptorToCharacter(
     appendUniqueNote(`${descriptor.name} — ${tr.label}: ${tr.text}`);
   }
 
-  const ref = {
+  const ref: CharacterOptionRef = {
     id: descriptor.id,
     name: descriptor.name,
     summary: descriptor.description,
     sourcePack: descriptor.sourcePack,
     ...(descriptor.conversionNotes ? { conversionNotes: descriptor.conversionNotes } : {}),
     ...(descriptor.rawSourceText ? { rawSourceText: descriptor.rawSourceText } : {}),
+    ...(appliedPoolStat ? { chosenPoolStat: appliedPoolStat } : {}),
+    ...(appliedSkill ? { chosenSkill: appliedSkill } : {}),
   };
 
   return {
@@ -540,11 +732,45 @@ export function applySpeciesToCharacter(
   options?: {
     chosenSkill?: string;
     crdPack?: CypherCatalogPack | null;
+    previousSpecies?: CatalogSpecies;
+    previousSpeciesRef?: CharacterOptionRef;
   }
 ): CypherCharacter {
-  const nextSkills = [...character.skills];
-  const existingSkillNames = new Set(nextSkills.map((s) => s.name.trim().toLowerCase()));
+  let nextSkills = [...character.skills];
+  let nextMinorMax = character.wounds.minor.max;
+  const prevSp = options?.previousSpecies;
+  const prevRef = options?.previousSpeciesRef ?? character.sentence.species;
 
+  // Revert previous species' skills, extraMinorWounds, and notes cleanly
+  if (prevSp) {
+    const prevSkillNames = new Set<string>();
+    if (prevSp.skill) {
+      prevSkillNames.add(
+        (prevSp.skillQualifier ? `${prevSp.skill} (${prevSp.skillQualifier})` : prevSp.skill)
+          .trim()
+          .toLowerCase()
+      );
+      prevSkillNames.add(prevSp.skill.trim().toLowerCase());
+    }
+    if (prevRef?.chosenSkill) {
+      prevSkillNames.add(prevRef.chosenSkill.trim().toLowerCase());
+    }
+    for (const sc of prevSp.skillChoice ?? []) {
+      prevSkillNames.add(sc.trim().toLowerCase());
+    }
+    if (prevSkillNames.size > 0) {
+      nextSkills = nextSkills.filter(
+        (sk) =>
+          !(sk.tierRestrictionBypassed && prevSkillNames.has(sk.name.trim().toLowerCase())) &&
+          !prevSkillNames.has(sk.name.trim().toLowerCase())
+      );
+    }
+    if (prevSp.extraMinorWounds) {
+      nextMinorMax = Math.max(3, nextMinorMax - prevSp.extraMinorWounds);
+    }
+  }
+
+  const existingSkillNames = new Set(nextSkills.map((s) => s.name.trim().toLowerCase()));
   const pushUniqueSkill = (name: string) => {
     const trimmed = name.trim();
     if (!trimmed || existingSkillNames.has(trimmed.toLowerCase())) return;
@@ -576,37 +802,54 @@ export function applySpeciesToCharacter(
     pushUniqueSkill(skillPick);
   }
 
-  const nextNotes = [character.notes?.trim() ?? ''];
+  const prevNoteLines = (character.notes ?? '')
+    .split('\n')
+    .filter((line) => {
+      if (!prevSp) return true;
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      if (
+        trimmed.startsWith(`Species damage (${prevSp.name}):`) ||
+        trimmed.startsWith(`Species No-GMI on 1 (${prevSp.name}):`) ||
+        trimmed.startsWith(`Species benefit (${prevSp.name}):`) ||
+        (prevSp.resistance && trimmed === `Species resistance: ${prevSp.resistance}`)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  const appendUniqueNote = (line: string) => {
+    if (!prevNoteLines.some((l) => l.trim() === line.trim())) {
+      prevNoteLines.push(line);
+    }
+  };
   if (species.damage) {
-    const line = `Species damage (${species.name}): +1 damage with ${species.damage}`;
-    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+    appendUniqueNote(`Species damage (${species.name}): +1 damage with ${species.damage}`);
   }
   if (species.noGmiDefense) {
-    const line = `Species No-GMI on 1 (${species.name}): ${species.noGmiDefense}`;
-    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+    appendUniqueNote(`Species No-GMI on 1 (${species.name}): ${species.noGmiDefense}`);
   }
   if (species.resistance) {
-    const line = `Species resistance: ${species.resistance}`;
-    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+    appendUniqueNote(`Species resistance: ${species.resistance}`);
   }
   for (const b of species.benefits ?? []) {
-    const line = `Species benefit (${species.name}): ${b}`;
-    if (!nextNotes.some((n) => n.includes(line))) nextNotes.push(line);
+    appendUniqueNote(`Species benefit (${species.name}): ${b}`);
   }
 
-  const nextWounds = species.extraMinorWounds
-    ? {
-        ...character.wounds,
-        minor: {
-          ...character.wounds.minor,
-          max: Math.max(3 + species.extraMinorWounds, character.wounds.minor.max + species.extraMinorWounds),
-        },
-      }
-    : character.wounds;
+  if (species.extraMinorWounds) {
+    nextMinorMax = Math.max(3 + species.extraMinorWounds, nextMinorMax + species.extraMinorWounds);
+  }
 
   return {
     ...character,
-    wounds: nextWounds,
+    wounds: {
+      ...character.wounds,
+      minor: {
+        ...character.wounds.minor,
+        max: nextMinorMax,
+        current: Math.min(character.wounds.minor.current, nextMinorMax),
+      },
+    },
     sentence: {
       ...character.sentence,
       species: {
@@ -614,10 +857,151 @@ export function applySpeciesToCharacter(
         name: species.name,
         summary: species.summary,
         sourcePack: species.sourcePack,
+        ...(skillPick ? { chosenSkill: skillPick } : {}),
       },
     },
     skills: nextSkills,
-    notes: nextNotes.filter(Boolean).join('\n'),
+    notes: prevNoteLines.filter((l) => l.trim().length > 0).join('\n'),
+  };
+}
+
+export function applyTypeToCharacter(
+  character: CypherCharacter,
+  type: CatalogType,
+  options?: {
+    previousType?: CatalogType;
+    previousSpecies?: CatalogSpecies;
+    chosenEdgeStat?: StatName;
+    applyStatsAndAbilities?: boolean;
+    crdPack?: CypherCatalogPack | null;
+    csrdPack?: CypherCatalogPack | null;
+  }
+): CypherCharacter {
+  const prevType = options?.previousType;
+  const applyFull = options?.applyStatsAndAbilities ?? false;
+
+  // 1. Wounds: revert old type bonus while keeping base 3 + species extraMinorWounds + any custom delta
+  const speciesExtraMinor = options?.previousSpecies?.extraMinorWounds ?? 0;
+  const baseMinor = prevType
+    ? Math.max(3 + speciesExtraMinor, character.wounds.minor.max - (prevType.woundsBonus.minor || 0))
+    : Math.max(3 + speciesExtraMinor, character.wounds.minor.max);
+  const baseModerate = prevType
+    ? Math.max(3, character.wounds.moderate.max - (prevType.woundsBonus.moderate || 0))
+    : Math.max(3, character.wounds.moderate.max);
+
+  const nextMinorMax = baseMinor + (type.woundsBonus.minor || 0);
+  const nextModerateMax = baseModerate + (type.woundsBonus.moderate || 0);
+
+  // 2. Proficiencies: remove old type-only proficiencies (never remove light_weapon or ability-granted ones)
+  const newTypeProfs = new Set(type.proficiencies);
+  const prevTypeOnlyProfs = prevType
+    ? new Set(prevType.proficiencies.filter((p) => p !== 'light_weapon' && !newTypeProfs.has(p)))
+    : new Set<ProficiencyCategory>();
+  const keptProfs = character.proficiencies.filter((p) => !prevTypeOnlyProfs.has(p));
+  const nextProfs = mergeProficiencies(keptProfs, type.proficiencies);
+
+  // 3. Stats & Edge (when previousType is known and full swap is requested)
+  const nextStats = {
+    might: { ...character.stats.might },
+    speed: { ...character.stats.speed },
+    intellect: { ...character.stats.intellect },
+  };
+  if (applyFull && prevType) {
+    const prevIsLegacy = prevType.sourcePack === 'csrd_2015';
+    const nextIsLegacy = type.sourcePack === 'csrd_2015';
+    for (const stat of ['might', 'speed', 'intellect'] as StatName[]) {
+      const prevBase = prevIsLegacy ? prevType.basePools[stat] : 8 + prevType.basePools[stat];
+      const nextBase = nextIsLegacy ? type.basePools[stat] : 8 + type.basePools[stat];
+      const delta = nextBase - prevBase;
+      if (delta !== 0) {
+        nextStats[stat].maxPool = Math.max(1, nextStats[stat].maxPool + delta);
+        nextStats[stat].currentPool = Math.max(
+          0,
+          Math.min(nextStats[stat].maxPool, nextStats[stat].currentPool + delta)
+        );
+      }
+      nextStats[stat].edge = Math.max(
+        0,
+        nextStats[stat].edge - prevType.edge[stat] + type.edge[stat]
+      );
+    }
+    const prevChoiceAmt = prevType.edge.choiceAmount ?? 0;
+    const prevChoiceStat = character.sentence.type.chosenPoolStat;
+    if (prevChoiceAmt > 0 && prevChoiceStat) {
+      nextStats[prevChoiceStat].edge = Math.max(0, nextStats[prevChoiceStat].edge - prevChoiceAmt);
+    }
+  }
+  let appliedEdgeStat: StatName | undefined;
+  if (applyFull && type.edge.choiceAmount && type.edge.choiceAmount > 0) {
+    const allowed = type.edge.choiceBetween ?? ['might', 'speed', 'intellect'];
+    appliedEdgeStat =
+      options?.chosenEdgeStat && allowed.includes(options.chosenEdgeStat)
+        ? options.chosenEdgeStat
+        : allowed[0];
+    nextStats[appliedEdgeStat].edge += type.edge.choiceAmount;
+  }
+
+  // 4. Starting abilities (swap grantedBy === 'type' entries cleanly if requested)
+  let nextAbilities = [...character.abilities];
+  if (applyFull && type.progressionMode === 'auto_scale') {
+    nextAbilities = nextAbilities.filter((ab) => ab.grantedBy !== 'type');
+    for (const abName of type.startingAbilities) {
+      const found = options?.crdPack
+        ? findAbilityByName(abName, type.sourcePack, options.crdPack, options.csrdPack)
+        : undefined;
+      if (found) {
+        nextAbilities.push(catalogAbilityToCharacterAbility(found, { tier: 1, grantedBy: 'type' }));
+      } else {
+        nextAbilities.push({
+          id: makeId('ab'),
+          name: abName,
+          tier: 1,
+          actionType: 'enabler',
+          actionTiming: 'enabler',
+          description: 'Granted by type.',
+          sourcePack: type.sourcePack,
+          grantedBy: 'type',
+        });
+      }
+    }
+  }
+
+  // 5. Cypher limit: adjust by type delta when previousType known, else default to new type's limit
+  const nextCypherLimit = prevType
+    ? Math.max(1, character.cypherLimit - (prevType.cypherLimit || 2) + (type.cypherLimit || 2))
+    : Math.max(2, type.cypherLimit || 2);
+
+  return {
+    ...character,
+    stats: nextStats,
+    proficiencies: nextProfs,
+    cypherLimit: nextCypherLimit,
+    superheroRank: type.superheroRank,
+    abilities: nextAbilities,
+    wounds: {
+      ...character.wounds,
+      minor: {
+        ...character.wounds.minor,
+        max: nextMinorMax,
+        current: Math.min(character.wounds.minor.current, nextMinorMax),
+      },
+      moderate: {
+        ...character.wounds.moderate,
+        max: nextModerateMax,
+        current: Math.min(character.wounds.moderate.current, nextModerateMax),
+      },
+    },
+    sentence: {
+      ...character.sentence,
+      type: {
+        id: type.id,
+        name: type.name,
+        summary: type.summary,
+        sourcePack: type.sourcePack,
+        ...(type.conversionNotes ? { conversionNotes: type.conversionNotes } : {}),
+        ...(appliedEdgeStat ? { chosenPoolStat: appliedEdgeStat } : {}),
+      },
+    },
   };
 }
 
@@ -656,8 +1040,14 @@ export interface WizardBuildInput {
   /** Optional 3rd genre skill traded for an inability */
   bonusGenreSkill?: string;
   inabilitySkill?: string;
+  /** Optional OG-CRD 2026 Core Character background skill name */
+  backgroundSkillName?: string;
+  /** Optional Superheroes Tier 1 Origin ability */
+  superheroOriginAbility?: string;
   background?: string;
   includeStartingGear: boolean;
+  /** When true (default), parses recognizable weapons/armor/shields into structured inventory slots. */
+  parseStructuredEquipment?: boolean;
   crdPack: CypherCatalogPack;
   csrdPack?: CypherCatalogPack | null;
 }
@@ -696,41 +1086,54 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     },
   };
 
-  if (input.selectedType.edge.choiceAmount && input.selectedType.edge.choiceAmount > 0) {
-    const allowed = input.selectedType.edge.choiceBetween ?? ['might', 'speed', 'intellect'];
-    const target = allowed.includes(input.edgeChoiceStat) ? input.edgeChoiceStat : allowed[0];
-    stats[target].edge += input.selectedType.edge.choiceAmount;
+  const edgeChoiceApplied =
+    input.selectedType.edge.choiceAmount && input.selectedType.edge.choiceAmount > 0
+      ? (input.selectedType.edge.choiceBetween ?? ['might', 'speed', 'intellect']).includes(
+          input.edgeChoiceStat
+        )
+        ? input.edgeChoiceStat
+        : (input.selectedType.edge.choiceBetween ?? ['might', 'speed', 'intellect'])[0]
+      : undefined;
+  if (edgeChoiceApplied && input.selectedType.edge.choiceAmount) {
+    stats[edgeChoiceApplied].edge += input.selectedType.edge.choiceAmount;
   }
 
   // Apply Descriptor pool bonuses (primary & optional secondary for Human)
-  const applyDescPool = (desc: CatalogDescriptor, choiceStat?: StatName) => {
+  const applyDescPool = (
+    desc: CatalogDescriptor,
+    choiceStat?: StatName
+  ): StatName | undefined => {
     if (desc.poolBonus.kind === 'single' && desc.poolBonus.stats?.[0]) {
       const s = desc.poolBonus.stats[0];
       const amt = desc.poolBonus.amount ?? 2;
       stats[s].maxPool += amt;
       stats[s].currentPool += amt;
+      return s;
     } else if (desc.poolBonus.kind === 'choice' && desc.poolBonus.stats?.length) {
-      const s = choiceStat && desc.poolBonus.stats.includes(choiceStat)
-        ? choiceStat
-        : desc.poolBonus.stats[0];
+      const s =
+        choiceStat && desc.poolBonus.stats.includes(choiceStat)
+          ? choiceStat
+          : desc.poolBonus.stats[0];
       const amt = desc.poolBonus.amount ?? 2;
       stats[s].maxPool += amt;
       stats[s].currentPool += amt;
+      return s;
     } else if (desc.poolBonus.kind === 'modifiers' && desc.poolBonus.modifiers) {
       for (const s of ['might', 'speed', 'intellect'] as StatName[]) {
         const delta = desc.poolBonus.modifiers[s] ?? 0;
         if (delta !== 0) {
           stats[s].maxPool = Math.max(1, stats[s].maxPool + delta);
-          stats[s].currentPool = Math.max(1, stats[s].currentPool + delta);
+          stats[s].currentPool = Math.max(0, stats[s].currentPool + delta);
         }
       }
     }
+    return undefined;
   };
 
-  applyDescPool(input.selectedDescriptor, input.descriptorPoolChoice);
-  if (input.secondaryDescriptor) {
-    applyDescPool(input.secondaryDescriptor, input.secondaryDescriptorPoolChoice);
-  }
+  const primaryDescPoolStat = applyDescPool(input.selectedDescriptor, input.descriptorPoolChoice);
+  const secondaryDescPoolStat = input.secondaryDescriptor
+    ? applyDescPool(input.secondaryDescriptor, input.secondaryDescriptorPoolChoice)
+    : undefined;
 
   // 2. Wounds (always 2026 rules: base 3/3/3 + Type bonus + Species extra minor)
   const minorMax =
@@ -745,6 +1148,8 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
 
   // 4. Skills
   const skills: SkillEntry[] = [];
+  const bgSkillTarget = input.backgroundSkillName?.trim().toLowerCase() ?? '';
+  let bgSkillMarked = false;
   const addSkill = (
     name: string,
     level: SkillEntry['level'] = 'trained',
@@ -753,6 +1158,12 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     const trimmed = name.trim();
     if (!trimmed) return;
     const flags = isSkillNameCombatOrRestricted(trimmed, input.crdPack);
+    const isBg =
+      !bgSkillMarked &&
+      level !== 'inability' &&
+      bgSkillTarget.length > 0 &&
+      trimmed.toLowerCase() === bgSkillTarget;
+    if (isBg) bgSkillMarked = true;
     skills.push({
       id: makeId('sk'),
       name: trimmed,
@@ -760,6 +1171,7 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
       isCombatSkill: flags.isCombat,
       isTierRestricted: flags.isTierRestricted,
       ...(bypassed ? { tierRestrictionBypassed: true } : {}),
+      ...(isBg ? { isBackgroundSkill: true } : {}),
     });
   };
 
@@ -862,19 +1274,26 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
   ) {
     addAbilityByName(input.mutantBonusAbility.trim(), 'crd_2026', 'species');
   }
+  if (input.genre === 'superheroes' && input.superheroOriginAbility?.trim()) {
+    addAbilityByName(input.superheroOriginAbility.trim(), 'crd_2026', 'genre');
+  }
 
-  // 6. Equipment
-  const gear: GearItem[] = [];
+  // 6. Equipment (optionally parse weapons/armor/shields into structured inventory slots)
+  const rawEquipment: string[] = [];
   if (input.includeStartingGear) {
-    for (const item of input.selectedType.equipment) gear.push(makeGearFromText(item));
-    for (const item of input.selectedFocus.equipment) gear.push(makeGearFromText(item));
+    rawEquipment.push(...input.selectedType.equipment);
+    rawEquipment.push(...input.selectedFocus.equipment);
     if (input.selectedDescriptor.equipment) {
-      for (const item of input.selectedDescriptor.equipment) gear.push(makeGearFromText(item));
+      rawEquipment.push(...input.selectedDescriptor.equipment);
     }
     if (input.secondaryDescriptor?.equipment) {
-      for (const item of input.secondaryDescriptor.equipment) gear.push(makeGearFromText(item));
+      rawEquipment.push(...input.secondaryDescriptor.equipment);
     }
   }
+  const parsedInv =
+    input.parseStructuredEquipment !== false
+      ? parseStartingEquipmentToInventory(rawEquipment)
+      : { weapons: [], armor: [], shields: [], gear: rawEquipment.map(makeGearFromText) };
 
   // 7. Recovery bonus (e.g. legacy Tough / Naive)
   const recoveryBonus =
@@ -955,10 +1374,10 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
     abilities,
     cypherLimit: input.selectedType.cypherLimit || 2,
     inventory: {
-      weapons: [],
-      armor: [],
-      shields: [],
-      gear,
+      weapons: parsedInv.weapons,
+      armor: parsedInv.armor,
+      shields: parsedInv.shields,
+      gear: parsedInv.gear,
       currency: { unitName: 'Currency', amount: 0 },
     },
     background: input.background?.trim() ?? '',
@@ -975,6 +1394,10 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
         ...(input.selectedDescriptor.rawSourceText
           ? { rawSourceText: input.selectedDescriptor.rawSourceText }
           : {}),
+        ...(primaryDescPoolStat ? { chosenPoolStat: primaryDescPoolStat } : {}),
+        ...(input.descriptorSkillChoice?.trim()
+          ? { chosenSkill: input.descriptorSkillChoice.trim() }
+          : {}),
       },
       ...(input.secondaryDescriptor
         ? {
@@ -986,6 +1409,10 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
               ...(input.secondaryDescriptor.conversionNotes
                 ? { conversionNotes: input.secondaryDescriptor.conversionNotes }
                 : {}),
+              ...(secondaryDescPoolStat ? { chosenPoolStat: secondaryDescPoolStat } : {}),
+              ...(input.secondaryDescriptorSkillChoice?.trim()
+                ? { chosenSkill: input.secondaryDescriptorSkillChoice.trim() }
+                : {}),
             },
           }
         : {}),
@@ -996,6 +1423,9 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
               name: input.selectedSpecies.name,
               summary: input.selectedSpecies.summary,
               sourcePack: input.selectedSpecies.sourcePack,
+              ...(input.speciesSkillChoice?.trim()
+                ? { chosenSkill: input.speciesSkillChoice.trim() }
+                : {}),
             },
           }
         : {}),
@@ -1007,6 +1437,7 @@ export function buildCharacterFromWizard(input: WizardBuildInput): CypherCharact
         ...(input.selectedType.conversionNotes
           ? { conversionNotes: input.selectedType.conversionNotes }
           : {}),
+        ...(edgeChoiceApplied ? { chosenPoolStat: edgeChoiceApplied } : {}),
       },
       ...(input.selectedFlavor
         ? {
@@ -1208,11 +1639,18 @@ export function catalogArtifactToArtifactItem(
 
 const GENRE_ID_TO_CRD_REF_KEY: Record<string, string> = {
   real_world: 'real_world',
+  real_world_espionage: 'real_world_espionage',
+  real_world_crime_thriller: 'real_world_crime_thriller',
+  real_world_action_and_adventure: 'real_world_action_and_adventure',
+  real_world_rescue: 'real_world_rescue',
+  real_world_historical: 'real_world_historical',
+  real_world_horror: 'real_world_horror',
   real_world_magic: 'real_world_and_there_s_magic',
   fantasy: 'fantasy',
   fantasy_dungeon: 'fantasy',
   fantasy_swords_sorcery: 'fantasy',
   fantasy_epic: 'fantasy',
+  science_fiction: 'science_fiction',
   hard_sci_fi: 'science_fiction',
   space_opera: 'science_fiction',
   postapocalypse: 'science_fiction',
@@ -1289,7 +1727,16 @@ export function getGenreAbilitySuggestions(
 }
 
 export function getGenreTierRewardNote(genre: GenreId, targetTier: Tier): string | null {
-  if (genre === 'real_world' && (targetTier === 3 || targetTier === 6)) {
+  if (
+    (genre === 'real_world' ||
+      genre === 'real_world_espionage' ||
+      genre === 'real_world_crime_thriller' ||
+      genre === 'real_world_action_and_adventure' ||
+      genre === 'real_world_rescue' ||
+      genre === 'real_world_historical' ||
+      genre === 'real_world_horror') &&
+    (targetTier === 3 || targetTier === 6)
+  ) {
     return `Real World (Tier ${targetTier}): OG-CRD grants training in an additional skill.`;
   }
   if (genre === 'real_world_magic') {
@@ -1308,7 +1755,12 @@ export function getGenreTierRewardNote(genre: GenreId, targetTier: Tier): string
       return 'Fantasy (Tier 6): OG-CRD grants 1 High-Tier Fantasy ability (and you may swap your Tier 3 Mid-Tier pick).';
     }
   }
-  if (genre === 'hard_sci_fi' || genre === 'space_opera' || genre === 'postapocalypse') {
+  if (
+    genre === 'science_fiction' ||
+    genre === 'hard_sci_fi' ||
+    genre === 'space_opera' ||
+    genre === 'postapocalypse'
+  ) {
     if (targetTier === 3) {
       return 'Science Fiction (Tier 3): OG-CRD grants 1 Mid-Tier Sci-Fi ability.';
     }

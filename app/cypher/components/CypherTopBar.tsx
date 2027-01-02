@@ -33,6 +33,7 @@ interface CypherTopBarProps {
   onOpenNpcModal: () => void;
   onOpenGmModal: () => void;
   onOpenCustomRoller: () => void;
+  onOpenReference: () => void;
 }
 
 export function CypherTopBar({
@@ -59,6 +60,7 @@ export function CypherTopBar({
   onOpenNpcModal,
   onOpenGmModal,
   onOpenCustomRoller,
+  onOpenReference,
 }: CypherTopBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const realtimeStatus = useSyncExternalStore(
@@ -376,6 +378,14 @@ export function CypherTopBar({
         </button>
         <button
           type="button"
+          onClick={onOpenReference}
+          className="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-[11px] font-bold transition-colors whitespace-nowrap"
+          title="Open OG-CRD (2026) Quick Reference"
+        >
+          Ref
+        </button>
+        <button
+          type="button"
           onClick={onOpenGmModal}
           className="px-2.5 py-1 rounded-md bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold transition-colors whitespace-nowrap flex items-center gap-1"
           title="GM: Request a roll or trigger an intrusion"
@@ -519,6 +529,16 @@ export function CypherTopBar({
                   Roll
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  closeMobileMenu();
+                  onOpenReference();
+                }}
+                className="col-span-2 px-3 py-1.5 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 text-xs font-bold transition-colors"
+              >
+                OG-CRD Quick Reference
+              </button>
             </div>
 
             {/* Active Characters */}

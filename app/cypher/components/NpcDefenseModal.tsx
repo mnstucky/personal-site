@@ -109,10 +109,8 @@ export function NpcDefenseModal({
 
   const handleModeChange = (next: DefenseMode) => {
     setDefenseMode(next);
-    if (next === 'conventional') {
-      setDamageKind('wound');
-    } else {
-      setDamageKind('pool');
+    setDamageKind('wound');
+    if (next !== 'conventional') {
       setPoolStat(DEFENSE_MODE_META[next].stat);
     }
   };
